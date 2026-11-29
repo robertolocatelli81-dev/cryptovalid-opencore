@@ -49,7 +49,7 @@ jobs:
           set +e; "$RUNNER_TEMP/noap2/bin/python" verify_evidence.py ap2 "$RUNNER_TEMP/x.json" > "$RUNNER_TEMP/noap2.txt" 2>&1; rc=$?; set -e
           cat "$RUNNER_TEMP/noap2.txt"
           test "$rc" = 1
-          ! grep -q Traceback "$RUNNER_TEMP/noap2.txt"
+          if grep -q Traceback "$RUNNER_TEMP/noap2.txt"; then echo "::error::Traceback in the output"; exit 1; fi
           grep -q "ap2-evidence-pack not installed" "$RUNNER_TEMP/noap2.txt"
 
       - name: Conformance — the reference verifier MUST match every test vector
