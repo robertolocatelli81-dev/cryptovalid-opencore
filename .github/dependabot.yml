@@ -5,6 +5,17 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # every step of github/codeql-action must run the same version (the analyze step fails otherwise, 30/11/2026):
+    # init, analyze and upload-sarif in one pull request, for version and for security updates
+    groups:
+      codeql-action:
+        applies-to: version-updates
+        patterns:
+          - "github/codeql-action*"
+      codeql-action-security:
+        applies-to: security-updates
+        patterns:
+          - "github/codeql-action*"
   - package-ecosystem: pip
     directory: /
     schedule:
