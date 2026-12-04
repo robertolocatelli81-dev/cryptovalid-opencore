@@ -3,6 +3,7 @@
 """evidence_pack._rfc3161_stamp() records anchored: True ONLY for a granted RFC 3161 token whose imprint is the requested digest
 (2026-10-03: any HTTP body — an error page, a rejection, a token for another digest — was recorded as anchored: True).
 A local TSA built with openssl answers over a local HTTP server; nothing leaves the machine."""
+import base64
 import hashlib
 import http.server
 import os
@@ -47,6 +48,10 @@ def _read(path):
 
 def _run(*a):
     subprocess.run(list(a), check=True, capture_output=True)
+
+
+def _len(n):
+    return bytes([n]) if n < 128 else bytes([0x81, n]) if n < 256 else bytes([0x82]) + n.to_bytes(2, "big")
 
 
 @unittest.skipUnless(EXE, "openssl absent: the local TSA cannot be built, so stamp() is not measured")
@@ -117,6 +122,17 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
             r = cls._reply(q)
             i = r.find(b"\x02\x01\x00")                      # the first INTEGER 0 is the PKIStatus (granted)
             return r[:i] + b"\x02\x01\x02" + r[i + 3:]
+        if cls.mode.startswith("rejection-text-mimicking-granted"):   # hostile, 0.29.2: a REJECTION (status 2) whose
+            # statusString imitates openssl's lines for THIS digest; openssl prints the TSA's free text as it is
+            d = bytes.fromhex(q[q.find(b"\x04\x20") + 2:][:32].hex())
+            nl = {"": "\n", "-crlf": "\r\n", "-cr": "\r"}[cls.mode[len("rejection-text-mimicking-granted"):]]
+            rows = "".join("    %04x - %s-%s   ................%s" % (o, " ".join("%02x" % x for x in d[o:o + 8]),
+                           " ".join("%02x" % x for x in d[o + 8:o + 16]), nl) for o in (0, 16))
+            text = ("x" + nl + "Status: Granted." + nl + nl + "TST info:" + nl + "Message data:" + nl + rows).encode()
+            free = b"\x0c" + bytes([len(text)]) + text if len(text) < 128 else b"\x0c\x81" + bytes([len(text)]) + text
+            info = b"\x02\x01\x02" + b"\x30" + _len(len(free)) + free
+            body = b"\x30" + _len(len(info)) + info
+            return b"\x30" + _len(len(body)) + body
         if cls.mode == "granted-with-modifications":        # PKIStatus 1 (RFC 3161 §2.4.2): a token is present and valid
             r = cls._reply(q)
             i = r.find(b"\x02\x01\x00")
@@ -144,11 +160,76 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
     def test_anything_else_is_not_anchored(self):
         # a token with a broken CMS signature is NOT refused here: proving the signature needs the TSA's trust anchor,
         # which is the verifier's job (stated limit, 2026-10-03)
-        for mode in ("other-digest", "rejection", "html", "rejection-carrying-a-token"):
+        for mode in ("other-digest", "rejection", "html", "rejection-carrying-a-token", "rejection-text-mimicking-granted",
+                     "rejection-text-mimicking-granted-crlf", "rejection-text-mimicking-granted-cr"):
             with self.subTest(mode=mode):
                 r = self._stamp(mode)
                 self.assertIs(r["anchored"], False, r)
                 self.assertNotIn("tsr_b64", r)
+                if mode.startswith("rejection-text-mimicking-granted"):   # what verify_pack puts in the receipt (0.29.2)
+                    x = hashlib.sha256(b"x").hexdigest()
+                    v = _M._verify_rfc3161(base64.b64encode(self._answer(self._query(x))).decode(), x)
+                    self.assertEqual((v["verified"], v["granted"], v["imprint_ok"]), (False, False, False), v)
+
+    def test_real_token_that_section_11_does_not_read_binds_as_before(self):
+        # SPEC §10: without a pin a token §11 refuses is `tsa_not_checked`, the pack valid. Sectigo's qualified TSA
+        # (spec/vectors/rfc3161, real, 17/11/2026) writes a DEFAULT value in an Extension: not DER, bound on 0.29.1
+        vec = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spec", "vectors", "rfc3161")
+        with open(os.path.join(vec, "data.txt"), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        with open(os.path.join(vec, "sectigo_qualified.tsr"), "rb") as f:
+            tsr = f.read()
+        v = _M._verify_rfc3161(base64.b64encode(tsr).decode(), digest)
+        self.assertEqual((v["verified"], v["granted"], v["imprint_ok"], v["imprint_read"]), (True, True, True, True), v)
+        v = _M._verify_rfc3161(base64.b64encode(tsr).decode(), hashlib.sha256(b"x").hexdigest())
+        self.assertEqual((v["verified"], v["imprint_ok"], v["imprint_read"]), (False, False, True), v)   # binding_mismatch
+        i = tsr.find(b"\x02\x01\x00")                       # the same token under a rejection: openssl takes none out
+        v = _M._verify_rfc3161(base64.b64encode(tsr[:i] + b"\x02\x01\x02" + tsr[i + 3:]).decode(), digest)
+        self.assertEqual((v["verified"], v["granted"], v["imprint_read"]), (False, False, False), v)
+        from verifiers import pack_states_bench as B         # and the bench's own reader (invariant C5) agrees
+        self.assertIs(B._token_binds(base64.b64encode(tsr).decode(), digest), True)
+        self.assertIs(_M._verify_rfc3161(base64.b64encode(tsr).decode(), digest.upper())["verified"], True)   # same digest
+        import subprocess                                    # openssl ended by a signal while it takes the token out:
+        import cryptovalid_tsa as T                          # a check not run here (SPEC §10), never a verdict on the token
+        from unittest import mock
+        real, calls = T._run_openssl, []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return real(cmd, **kw) if len(calls) == 1 else subprocess.CompletedProcess(cmd, -11, b"", b"")
+        with mock.patch.object(T, "_run_openssl", run), self.assertRaises(_M.CheckNotRun):
+            _M._verify_rfc3161(base64.b64encode(tsr).decode(), digest)
+        self.assertIn("-token_out", calls[1])
+
+    def test_bench_reader_reads_only_the_imprint_rows(self):
+        # verifiers/pack_states_bench._token_binds with a stand-in openssl: a later hex dump in the token's text is not
+        # part of the imprint; openssl failing on the token, or a text without "Message data:", never binds
+        from unittest import mock
+        from verifiers import pack_states_bench as B
+        imp = "e096e86e45dae3f20c6c1fe0da9eeec7aa9ad73b412c5bbae491cad24ae4ea2b"
+        text = ("Version: 1\nMessage data:\n    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......\n"
+                "    0010 - aa 9a d7 3b 41 2c 5b ba-e4 91 ca d2 4a e4 ea 2b   ...;A,[.....J..+\nSerial number: 0x02\n"
+                "Extensions:\n    0000 - 01 02 03 04                                       ....\n")
+
+        def done(rc, out=""):
+            return subprocess.CompletedProcess([], rc, out, "")
+        for results, digest, want in (([done(0), done(0, text)], imp, True), ([done(0), done(0, text)], imp.upper(), True),
+                                      ([done(0), done(0, text)], "0" * 64, False), ([done(0), done(1, text)], imp, False),
+                                      ([done(0), done(0, "Version: 1\n")], imp, False),
+                                      ([done(1)], imp, False)):   # openssl takes no token out: a reply not granted
+            with mock.patch.object(B.subprocess, "run", side_effect=results):
+                self.assertIs(B._token_binds("eA==", digest), want)
+
+    def test_hexdump_row(self):
+        for row, want in (("    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......", True),
+                          ("    0010 - ab cd ef 01                                        ....", True), ("    0000 - e0 96", True),
+                          ("    0000 - e096 e8", False), ("0000 - e0 96 e8 6e", False), ("    00g0 - e0 96 ", False)):
+            self.assertIs(bool(_M._HEXDUMP_ROW.match(row)), want, row)
+
+    def test_unreadable_token_is_never_verified(self):   # the generic error path (bad base64 before openssl runs)
+        v = _M._verify_rfc3161("a", hashlib.sha256(b"x").hexdigest())
+        self.assertIs(v["verified"], False, v)
+        self.assertIn("Error", v["note"])
 
 
 if __name__ == "__main__":

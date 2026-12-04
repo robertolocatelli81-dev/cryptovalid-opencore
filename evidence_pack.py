@@ -57,6 +57,7 @@ try:  # depth bound shared with the reference verifier (same repo, flat layout)
 except Exception:  # noqa: BLE001 — packaged/relative layouts
     from .verifier import MAX_JSON_DEPTH as _MAX_JSON_DEPTH, json_nesting_depth as _json_depth  # type: ignore
 import os
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -116,8 +117,34 @@ def _entries_and_head_data(data: bytes):
     return n, head
 
 
+_HEXDUMP_ROW = re.compile(r"    [0-9a-f]{4} - ((?:[0-9a-f]{2}[ -]){0,15}[0-9a-f]{2})(?: |$)")
+
+
+def _imprint_openssl_reads(exe: str, tsr: str, d: str, timeout: int) -> str:
+    """The imprint (hex) of the token openssl takes out of a reply, "" when it takes none out (it refuses on a reply that
+    is not granted) or prints no imprint. Read from the TOKEN's text, consecutive hex rows right after the one line
+    "Message data:": there nothing the TSA writes freely comes before the block. For the replies SPEC §11 does not read."""
+    import cryptovalid_tsa as _T
+    tok, out = os.path.join(d, "t.tok"), []
+    for cmd in ([exe, "ts", "-reply", "-in", tsr, "-token_out", "-out", tok],
+                [exe, "ts", "-reply", "-token_in", "-in", tok, "-text"]):
+        r = _T._run_openssl(cmd, capture_output=True, timeout=timeout)  # nosec B603 - fixed args, no shell
+        if _T._crashed(r.returncode):
+            raise CheckNotRun(f"cannot run openssl here: {_T._crash_text(r.returncode)}")
+        if r.returncode != 0:
+            return ""
+    lines = r.stdout.decode("utf-8", "replace").splitlines()
+    for ln in lines[lines.index("Message data:") + 1:] if "Message data:" in lines else []:
+        m = _HEXDUMP_ROW.match(ln)
+        if not m:
+            break
+        out.append(m.group(1).replace("-", "").replace(" ", ""))
+    return "".join(out)
+
+
 def _verify_rfc3161(tsr_b64: str, expected_digest_hex: str, timeout: int = 15) -> Dict:
-    """Legame del token RFC 3161: status Granted E message-imprint == digest atteso. La firma della TSA NON è verificata qui
+    """Legame del token RFC 3161: status Granted E message-imprint == digest atteso, letti dal DER (SPEC §11 passi 1-4,
+    dalla 0.29.2); per una risposta concessa che §11 non legge, dal token che openssl ne estrae (SPEC §10). La firma della TSA NON è verificata qui
     (SPEC §10 `tsa_not_checked`; il controllo del token è `cryptovalid_tsa.verify_token`, SPEC §11).
     Chiude il buco 'token spazzatura creduto ancorato'. Se openssl assente: verified=None (onesto:
     'registrato ma NON verificato'), mai un falso True. openssl presente ma non avviabile qui, o nessun file
@@ -131,28 +158,25 @@ def _verify_rfc3161(tsr_b64: str, expected_digest_hex: str, timeout: int = 15) -
         tsr = os.path.join(d, "t.tsr")
         _T._tmp_write(tsr, base64.b64decode(tsr_b64))
         r = _T._run_openssl(  # nosec B603 - exe da verifier.which('openssl'), args FISSI, no shell
-            [exe, "ts", "-reply", "-in", tsr, "-text"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+            [exe, "ts", "-reply", "-in", tsr, "-text"], capture_output=True, timeout=timeout)   # classe-ok: C18 only its exit code is read
         if _T._crashed(r.returncode):   # 0.22.0 — SPEC §10, as ap2-evidence-pack 1.6.0 §6.10: a crashed tool is a check not run here
             raise CheckNotRun(f"cannot run openssl here: {_T._crash_text(r.returncode)}")
-        text = r.stdout or ""
-        granted = "Status: Granted" in text or "Granted." in text
-        # estrai i BYTE della sezione 'Message data' dal dump openssl:
-        #   "    0000 - 3d 56 2b 8b ... 8e   =V+.2(..F.4P.."  -> prendi solo i byte fra ' - ' e la colonna ASCII
-        grab, hexbytes = False, []
-        for ln in text.splitlines():
-            if "Message data:" in ln:
-                grab = True
-                continue
-            if grab:
-                if ln.strip() and ln[0] not in " \t":
-                    break
-                if " - " not in ln:
-                    continue
-                hexpart = ln.split(" - ", 1)[1].split("   ")[0]      # scarta offset e colonna ASCII
-                for tok in hexpart.replace("-", " ").split():
-                    if len(tok) == 2 and all(c in "0123456789abcdefABCDEF" for c in tok):
-                        hexbytes.append(tok.lower())
-        imprint = "".join(hexbytes)
+        # 0.29.2: status and imprint come from the DER, read closed by SPEC §11 steps 1-4 (cryptovalid_tsa.parse_token),
+        # never from openssl's text: openssl prints the TSA's free text (statusString) as it is, and a REJECTION whose
+        # text held a line break wrote "Status: Granted." and a "Message data" block of its own (measured on 0.29.1:
+        # verified True for a rejection). openssl still has to read the reply (exit 0), as before.
+        try:
+            facts = _T.parse_token(base64.b64decode(tsr_b64))       # the bytes openssl read above
+            granted, imprint = r.returncode == 0, facts["hashed_message"].hex()
+        except _T.TokenError as e:
+            # SPEC §10: without a pin, a token §11 refuses at steps 1-6 is `tsa_not_checked` when it is granted and its
+            # imprint is the digest (a real one: Sectigo's qualified TSA writes a DEFAULT value, which DER omits). So a
+            # reply §11 does not read, other than a rejection, binds by the token openssl takes out of it
+            granted = e.reason != "response_not_granted"
+            imprint = _imprint_openssl_reads(exe, tsr, d, timeout) if granted else ""
+            if not imprint:
+                return {"verified": False, "granted": None if granted else False,
+                        "imprint_ok": False, "imprint_read": False, "note": f"{e.reason}: {e.detail}"[:160]}
         imprint_ok = imprint == expected_digest_hex.lower()
         return {"verified": bool(granted and imprint_ok), "granted": granted, "imprint_ok": imprint_ok,
                 "imprint_read": bool(imprint)}   # 0.22.0: internal (binding_mismatch vs token_invalid, SPEC §10); not in the receipt

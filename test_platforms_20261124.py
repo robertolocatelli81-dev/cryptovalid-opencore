@@ -191,6 +191,9 @@ def peak_rss_kib():
         if not info(k.GetCurrentProcess(), ctypes.byref(c), c.cb):
             raise OSError("GetProcessMemoryInfo failed")
         return c.PeakWorkingSetSize // 1024
+    if sys.platform.startswith("linux"):   # VmHWM: this image only; ru_maxrss keeps the parent's resident set copied at fork
+        with open("/proc/self/status", encoding="ascii") as f:
+            return int(next(l for l in f if l.startswith("VmHWM:")).split()[1])
     import resource
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1024 if sys.platform == "darwin" else 1)
 """   # source for a child process: the peak memory of that process in KiB on Linux, macOS and Windows

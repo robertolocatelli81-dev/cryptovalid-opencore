@@ -272,22 +272,35 @@ def _independent(pack, m):
 
 
 def _token_binds(tsr_b64, digest_hex):
-    """Independent of evidence_pack: openssl ts -reply -text on the bytes; granted and the imprint is this digest."""
+    """Independent of evidence_pack: openssl takes the token out of the reply (granted only) and reads its imprint."""
     try:
         raw = base64.b64decode(tsr_b64, validate=True)
     except Exception:  # noqa: BLE001
         return False
     if not raw or not (isinstance(digest_hex, str) and len(digest_hex) == 64):
         return False
-    with tempfile.NamedTemporaryFile(suffix=".tsr") as f:
-        f.write(raw)
-        f.flush()
-        r = subprocess.run(["openssl", "ts", "-reply", "-in", f.name, "-text"], capture_output=True, text=True, encoding="utf-8")
+    # 0.29.2: the token is taken out first (openssl refuses -token_out on a reply that is not granted) and only the TOKEN's
+    # text is read: the reply's text prints the TSA's free statusString as it is, and a rejection could write its own
+    # "Status: Granted." and "Message data" lines. In the token's text nothing the TSA writes freely comes before them.
+    with tempfile.TemporaryDirectory() as d:
+        tsr, tok = os.path.join(d, "r.tsr"), os.path.join(d, "t.der")
+        with open(tsr, "wb") as f:
+            f.write(raw)
+        if subprocess.run(["openssl", "ts", "-reply", "-in", tsr, "-token_out", "-out", tok], capture_output=True).returncode:
+            return False
+        r = subprocess.run(["openssl", "ts", "-reply", "-token_in", "-in", tok, "-text"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
     t = r.stdout
-    if "Granted" not in t or "Message data:" not in t:
+    if r.returncode or "Message data:" not in t:
         return False
-    hexs = "".join(t.split("Message data:", 1)[1].split("Serial number")[0].split())
-    return digest_hex.lower() in "".join(c for c in hexs.lower() if c in "0123456789abcdef")
+    # «    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......»: the bytes are between " - " and the
+    # ASCII column; until 0.29.1 the offset and the ASCII column were read too, and no real token ever bound (measured)
+    hexs = []
+    for ln in t.split("Message data:", 1)[1].splitlines()[1:]:
+        if not ln.startswith("    ") or " - " not in ln:
+            break
+        hexs.append(ln.split(" - ", 1)[1][:47].replace("-", " ").replace(" ", ""))
+    return "".join(hexs).lower() == digest_hex.lower()
 
 
 def sabotage(r, how):

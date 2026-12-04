@@ -7,6 +7,33 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.29.2 (not yet tagged): an RFC 3161 rejection is never a bound token
+
+Security. `evidence_pack.py` read the status and the imprint of an RFC 3161 reply from the text of `openssl ts -reply
+-text`, which prints the TSA's free text (statusString) as it is. A **rejection** (PKIStatus 2) whose free text held a line
+break — `\n`, `\r\n` or `\r` — wrote its own "Status: Granted." and a "Message data" block for the requested digest.
+Measured on the code of 0.29.1 (commit 3d69d0b, four CI commits after the tag v0.29.1, the same `evidence_pack.py`)
+on 2026-12-04 with such a reply served by a local HTTP server:
+
+- `build --tsa URL` recorded the pack as `rfc3161_timestamp.anchored: true` with that reply as its token;
+- `verify` without a pinned TSA reported `rfc3161.verified: true`, `granted: true`, `imprint_ok: true` and the state
+  `time_anchor: not_evaluated / tsa_not_checked`, where the reply deserved `contradicted / token_invalid`.
+
+With a pinned TSA (`--tsa-cert`, SPEC §11) the reply was refused as before: §11 reads the DER. Now the status and the
+imprint come from the DER in both paths, read by `cryptovalid_tsa.parse_token` (SPEC §11 steps 1–4); openssl still has
+to read the reply. A rejection is `contradicted / token_invalid` with `response_not_granted: PKIStatus 2`. Nothing in
+SPEC §10 changes: a granted reply that §11 does not read (a real one: the token of Sectigo's qualified TSA in
+`spec/vectors/rfc3161`, which is not DER) binds, without a pin, by the token openssl takes out of it and that token's
+imprint, and stays `tsa_not_checked` as on 0.29.1. The same reply with a harmless free text, and genuine tokens of
+status 0 and 1, behave as before (`test_stamp_tsa_locale.py`, three new hostile modes, red on 0.29.1).
+
+**If you verified packs without `--tsa-cert`:** a `tsa_not_checked` from 0.29.1 or earlier may have been a rejection.
+Verify again with 0.29.2, or with `--tsa-cert` and the TSA's certificate.
+
+The generative bench's own check of a token (`verifiers/pack_states_bench.py`, invariant C5) read the same text, and also
+read the hex dump's offset and ASCII column, so no genuine token ever bound there and C5 could not fire: it now takes
+the token out with openssl (refused on a reply that is not granted) and reads only the token's hex rows.
+
 ## 0.29.1 (2026-11-26): a secret that comes in never goes out (SPEC v0.16 §32)
 
 0.29.0 was tagged and not released: a review of the whole product for one class (a secret given to a command or to the
