@@ -1094,22 +1094,32 @@ class MemoryLimit(unittest.TestCase):
         """Until 2026-12-04 macOS read RUSAGE_CHILDREN, the largest of every child waited so far: a small child after
         a 400 MiB one read 422 MiB (measured here, that branch forced). Forced again, in a fresh small process: on
         Linux a child's ru_maxrss also starts at its parent's size (the whole suite: ~490 MiB, measured)."""
-        code = ("import subprocess, sys\n"
+        code = ("import os, subprocess, sys, time\n"
                 "sys.path.insert(0, sys.argv[1])\n"
                 "from test_platforms_20261124 import run_with_memory_limit as r\n"
                 "sys.platform = 'darwin'\n"
                 "big = r([sys.executable, '-c', \"b = bytearray(400 << 20); b[::4096] = b'1' * len(b[::4096])\"], 0)\n"
                 "small = r([sys.executable, '-c', 'print(7)'], 0)\n"
+                "three = r([sys.executable, '-c', 'raise SystemExit(3)'], 0)\n"
+                "t0 = time.monotonic()\n"
                 "try:\n"
-                "    r([sys.executable, '-c', 'import time; time.sleep(10)'], 0, 1)\n"
+                "    r([sys.executable, '-c', 'import time; time.sleep(30)'], 0, 1)\n"
                 "    late = 'no timeout'\n"
                 "except subprocess.TimeoutExpired:\n"
                 "    late = 'timeout'\n"
-                "print(big[0], small[0], small[1].strip(), late, big[3], small[3])\n")
+                "killed = time.monotonic() - t0 < 15\n"            # the child is killed, not waited to its end
+                "try:\n"
+                "    os.waitpid(-1, os.WNOHANG)\n"
+                "    left = 'a child is left'\n"
+                "except ChildProcessError:\n"
+                "    left = 'no child left'\n"
+                "print(big[0], small[0], three[0], small[1].strip(), late, killed, big[3], small[3], left)\n")
         out = subprocess.run([sys.executable, "-c", code, _HERE], capture_output=True, text=True, encoding="utf-8",
                              timeout=120)
-        rc_big, rc, printed, late, peak_big, peak = out.stdout.split()
-        self.assertEqual((rc_big, rc, printed, late), ("0", "0", "7", "timeout"), out.stderr)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        rc_big, rc, rc_three, printed, late, killed, peak_big, peak, left = out.stdout.split(None, 8)
+        self.assertEqual((rc_big, rc, rc_three, printed, late, killed, left.strip()),
+                         ("0", "0", "3", "7", "timeout", "True", "no child left"), out.stderr)
         self.assertLess(int(peak) * 4, int(peak_big), (peak, peak_big))  # the old reading gave peak >= peak_big
 
 
