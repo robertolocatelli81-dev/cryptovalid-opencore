@@ -280,13 +280,32 @@ def run_with_memory_limit(argv, limit, timeout=120):
     nor setrlimit: a Job Object with JOB_OBJECT_LIMIT_PROCESS_MEMORY, the child started suspended and put in the job
     before its first instruction (a venv's python.exe is a redirector that starts the base interpreter as its child:
     the job covers both), peak = the job's PeakProcessMemoryUsed (the way of agent-payment-chain b37f230, same author).
-    macOS, which neither sets nor enforces RLIMIT_DATA: no limit, peak = the children's ru_maxrss."""
-    if sys.platform.startswith("linux") or sys.platform == "darwin":
+    macOS, which neither sets nor enforces RLIMIT_DATA: no limit, peak = this child's ru_maxrss from wait4 (not
+    RUSAGE_CHILDREN, the largest of every child waited so far)."""
+    if sys.platform.startswith("linux"):
         import resource
-        cap = (lambda: resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))) if sys.platform.startswith("linux") else None
+        cap = lambda: resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))  # noqa: E731
         cp = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout, preexec_fn=cap)
-        peak = None if cap else resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss   # bytes on macOS
-        return cp.returncode, cp.stdout.decode("utf-8"), cp.stderr.decode("utf-8", "replace"), peak
+        return cp.returncode, cp.stdout.decode("utf-8"), cp.stderr.decode("utf-8", "replace"), None
+    if sys.platform == "darwin":
+        import tempfile
+        import time
+        with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+            p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe)
+            end = time.monotonic() + timeout
+            while True:
+                pid, st, ru = os.wait4(p.pid, os.WNOHANG)
+                if pid == p.pid:
+                    break
+                if time.monotonic() > end:
+                    p.kill()
+                    p.wait()
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                time.sleep(0.01)
+            p.returncode = os.waitstatus_to_exitcode(st)
+            fo.seek(0)
+            fe.seek(0)
+            return p.returncode, fo.read().decode("utf-8"), fe.read().decode("utf-8", "replace"), ru.ru_maxrss  # bytes
     import ctypes
     import tempfile
     from ctypes import wintypes
@@ -1069,6 +1088,29 @@ class MemoryLimit(unittest.TestCase):
         self.assertEqual((rc, out.strip()), (0, str(64 << 20)), err)
         if peak is not None:   # Windows: the job's own measure covers the allocation
             self.assertGreater(peak, 64 << 20)
+
+    @unittest.skipUnless(os.name == "posix", "the macOS branch uses wait4")
+    def test_the_macos_peak_is_this_childs_not_an_earlier_ones(self):
+        """Until 2026-12-04 macOS read RUSAGE_CHILDREN, the largest of every child waited so far: a small child after
+        a 400 MiB one read 422 MiB (measured here, that branch forced). Forced again, in a fresh small process: on
+        Linux a child's ru_maxrss also starts at its parent's size (the whole suite: ~490 MiB, measured)."""
+        code = ("import subprocess, sys\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from test_platforms_20261124 import run_with_memory_limit as r\n"
+                "sys.platform = 'darwin'\n"
+                "big = r([sys.executable, '-c', \"b = bytearray(400 << 20); b[::4096] = b'1' * len(b[::4096])\"], 0)\n"
+                "small = r([sys.executable, '-c', 'print(7)'], 0)\n"
+                "try:\n"
+                "    r([sys.executable, '-c', 'import time; time.sleep(10)'], 0, 1)\n"
+                "    late = 'no timeout'\n"
+                "except subprocess.TimeoutExpired:\n"
+                "    late = 'timeout'\n"
+                "print(big[0], small[0], small[1].strip(), late, big[3], small[3])\n")
+        out = subprocess.run([sys.executable, "-c", code, _HERE], capture_output=True, text=True, encoding="utf-8",
+                             timeout=120)
+        rc_big, rc, printed, late, peak_big, peak = out.stdout.split()
+        self.assertEqual((rc_big, rc, printed, late), ("0", "0", "7", "timeout"), out.stderr)
+        self.assertLess(int(peak) * 4, int(peak_big), (peak, peak_big))  # the old reading gave peak >= peak_big
 
 
 class FingerprintOnWindows(unittest.TestCase):

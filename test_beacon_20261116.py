@@ -2048,6 +2048,9 @@ class Command(unittest.TestCase):
         home = tempfile.mkdtemp()
         env = dict(os.environ, HOME=home, USERPROFILE=home)   # USERPROFILE: Windows reads ~ there
         env.pop("PYTHONPATH", None)
+        import site
+        if site.ENABLE_USER_SITE and not sys.flags.ignore_environment:   # another HOME hides the user packages
+            env["PYTHONUSERBASE"] = site.getuserbase()                    # (cryptography there: backend_missing)
         r = subprocess.run([sys.executable, os.path.join(ROOT, "verify_evidence.py"), "beacon", *args],
                            capture_output=True, text=True, encoding="utf-8", env=env, cwd=env["HOME"])
         shutil.rmtree(env["HOME"])
