@@ -87,6 +87,39 @@ class TmpNewName(unittest.TestCase):
         with self.assertRaises(PermissionError):
             rs.rewrite(self.sdist, 0)
 
+    def test_three_writes_take_three_names(self):
+        seen, real = [], os.replace
+
+        def spy(src, dst):
+            seen.append(src)
+            return real(src, dst)
+        with mock.patch("os.replace", side_effect=spy):
+            for _ in range(3):
+                rs.rewrite(self.sdist, 0)
+        self.assertEqual(len(set(seen)), 3)        # a name that does not change can be taken before us
+        for name in seen:                          # <file>.<pid>.<8 hex digits>.tmp
+            self.assertRegex(name[len(self.sdist):], r"\A\.%d\.[0-9a-f]{8}\.tmp\Z" % os.getpid())
+        self.assertEqual(os.listdir(self.d), ["pkg-1.tar.gz"])
+
+    def test_file_at_the_drawn_name_is_refused_and_left(self):      # every system: no link needed
+        drawn = f"{self.sdist}.{os.getpid()}.00000000.tmp"
+        with open(drawn, "wb") as f:
+            f.write(b"untouched")
+        with mock.patch("os.urandom", return_value=b"\0" * 4), self.assertRaises(FileExistsError):
+            rs.rewrite(self.sdist, 0)
+        with open(drawn, "rb") as f:
+            self.assertEqual(f.read(), b"untouched")
+
+    def test_refused_exclusive_open_keeps_its_own_error(self):      # every system: no permission bits needed
+        real = open
+
+        def refuse(name, mode="r", *a, **k):
+            if "x" in mode:
+                raise PermissionError(13, "refused", name)
+            return real(name, mode, *a, **k)
+        with mock.patch("builtins.open", side_effect=refuse), self.assertRaises(PermissionError):
+            rs.rewrite(self.sdist, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
