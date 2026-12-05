@@ -38,11 +38,21 @@ def rewrite(path: str, epoch: int) -> None:
                 dst.addfile(t, io.BytesIO(data))
             else:
                 dst.addfile(t)
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=epoch) as gz:
-            gz.write(buf.getvalue())
-    os.replace(tmp, path)
+    # a new name opened with "x": a link planted at a fixed name is refused, never followed (class C25, 05/12/2026)
+    tmp = f"{path}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+    try:
+        with open(tmp, "xb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=epoch) as gz:
+                gz.write(buf.getvalue())
+        os.replace(tmp, path)
+    except FileExistsError:
+        raise   # the name was not ours: it stays where it is
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def main(argv) -> int:
