@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -708,6 +709,8 @@ class Bench(_Tmp):
     def run_one(self, args, cwd):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CV_", "PYTHON"))}
         env.update(PYTHONPATH=HERE, PYTHONDONTWRITEBYTECODE="1", TMPDIR=self.tmp, TEMP=self.tmp, TMP=self.tmp, PYTHONIOENCODING="utf-8")
+        if site.ENABLE_USER_SITE:   # the user site stays where it is under another HOME (05/12/2026: cryptography lost)
+            env["PYTHONUSERBASE"] = site.getuserbase()
         r = subprocess.run([sys.executable, "-m"] + args, cwd=cwd, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
         return r
 
