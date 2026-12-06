@@ -122,7 +122,7 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
             r = cls._reply(q)
             i = r.find(b"\x02\x01\x00")                      # the first INTEGER 0 is the PKIStatus (granted)
             return r[:i] + b"\x02\x01\x02" + r[i + 3:]
-        if cls.mode.startswith("rejection-text-mimicking-granted"):   # hostile, 0.29.2: a REJECTION (status 2) whose
+        if cls.mode.startswith("rejection-text-mimicking-granted"):   # hostile, 0.30.0: a REJECTION (status 2) whose
             # statusString imitates openssl's lines for THIS digest; openssl prints the TSA's free text as it is
             d = bytes.fromhex(q[q.find(b"\x04\x20") + 2:][:32].hex())
             nl = {"": "\n", "-crlf": "\r\n", "-cr": "\r"}[cls.mode[len("rejection-text-mimicking-granted"):]]
@@ -166,7 +166,7 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
                 r = self._stamp(mode)
                 self.assertIs(r["anchored"], False, r)
                 self.assertNotIn("tsr_b64", r)
-                if mode.startswith("rejection-text-mimicking-granted"):   # what verify_pack puts in the receipt (0.29.2)
+                if mode.startswith("rejection-text-mimicking-granted"):   # what verify_pack puts in the receipt (0.30.0)
                     x = hashlib.sha256(b"x").hexdigest()
                     v = _M._verify_rfc3161(base64.b64encode(self._answer(self._query(x))).decode(), x)
                     self.assertEqual((v["verified"], v["granted"], v["imprint_ok"]), (False, False, False), v)
@@ -219,6 +219,30 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
                                       ([done(1)], imp, False)):   # openssl takes no token out: a reply not granted
             with mock.patch.object(B.subprocess, "run", side_effect=results):
                 self.assertIs(B._token_binds("eA==", digest), want)
+
+    def test_token_text_is_cut_at_line_feeds_only(self):
+        # evidence_pack._imprint_openssl_reads with a stand-in openssl: "Message data:" and its rows are lines ended by LF
+        # (CR LF on Windows); a field that held one of the other characters str.splitlines() cuts at does not make a
+        # line "Message data:" of its own (review of 2026-12-06; not printed by OpenSSL 3.0, measured)
+        from unittest import mock
+        import cryptovalid_tsa as T
+        real = "e096e86e45dae3f20c6c1fe0da9eeec7aa9ad73b412c5bbae491cad24ae4ea2b"
+        rows = ("    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......{nl}"
+                "    0010 - aa 9a d7 3b 41 2c 5b ba-e4 91 ca d2 4a e4 ea 2b   ...;A,[.....J..+{nl}")
+        fake = "    0000 - " + " ".join(["00"] * 8) + "-" + " ".join(["00"] * 8) + "   ................"
+
+        def reads(text):
+            out = iter([subprocess.CompletedProcess([], 0, b"", b""), subprocess.CompletedProcess([], 0, text, b"")])
+            with mock.patch.object(T, "_run_openssl", lambda *a, **k: next(out)):
+                return _M._imprint_openssl_reads("openssl", "t.tsr", tempfile.gettempdir(), 5)
+        for nl in ("\n", "\r\n"):
+            text = ("Version: 1" + nl + "Message data:" + nl + rows.format(nl=nl) + "Serial number: 0x02" + nl).encode()
+            self.assertEqual(reads(text), real, repr(nl))
+        for sep in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+            text = ("Policy OID: x" + sep + "Message data:" + sep + fake + sep + "\nMessage data:\n" + rows.format(nl="\n")
+                    + "Serial number: 0x02\n").encode("utf-8")
+            with self.subTest(sep=repr(sep)):
+                self.assertEqual(reads(text), real)
 
     def test_hexdump_row(self):
         for row, want in (("    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......", True),

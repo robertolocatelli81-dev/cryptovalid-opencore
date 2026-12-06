@@ -276,6 +276,12 @@ def sign_ledger(in_path: str, out_path: str, keyfile: Optional[str] = None,
             if unknown:
                 raise ValueError(f"refusing to sign line {n}: member(s) outside the entry schema (SPEC §2.1): "
                                  + ", ".join(map(repr, unknown))[:120])
+            missing = [k for k in ("data", "idx", "prev_hash", "ts") if k not in e]   # SPEC v0.17 §2.1, code-point order
+            if missing:
+                raise ValueError(f"refusing to sign line {n}: core field(s) missing (SPEC §2.1): " + ", ".join(missing))
+            bad = _verifier().bad_types(e)
+            if bad:
+                raise ValueError(f"refusing to sign line {n}: core field(s) of the wrong type (SPEC §2.1): " + ", ".join(bad))
             sh = e.get("self_hash")
             if not sh:
                 raise ValueError("entry without self_hash: sign a ledger that is already hash-chained")
@@ -340,6 +346,14 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
         unknown = sorted(k for k in e if k not in _ENTRY_KEYS)
         if unknown:
             failures.append({"idx": i, "reason": "unknown_field:" + ",".join(unknown)[:120]})
+            continue
+        missing = sorted(k for k in ("idx", "ts", "data", "prev_hash", "self_hash") if k not in e)   # SPEC v0.17 §2.1
+        if missing:
+            failures.append({"idx": i, "reason": "missing_field:" + ",".join(missing)})
+            continue
+        bad = _verifier().bad_types(e)   # SPEC v0.17 §2.1
+        if bad:
+            failures.append({"idx": i, "reason": "bad_type:" + ",".join(bad)})
             continue
         sig, signer, sh = e.get("signature"), e.get("signer"), e.get("self_hash")
         if not (sig and signer and sh):

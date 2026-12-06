@@ -7,7 +7,55 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.29.2 (not yet tagged): an RFC 3161 rejection is never a bound token
+## 0.30.0 (not yet tagged): verdicts change — an entry without a core field, or with `ts` / `data` of another type, is a FAIL (SPEC v0.17); an RFC 3161 rejection is never a bound token
+
+The RFC 3161 change below was first written as 0.29.2; with the format change of SPEC v0.17, which changes verdicts, the
+release is 0.30.0 (decided on 2026-12-06).
+
+### An entry without a core field is a FAIL (SPEC v0.17)
+
+Correctness. SPEC §2.1 says an entry's keys are "exactly the core fields plus the optional fields", and the verifiers read it
+as "no key outside" only. Measured on fc24a76 on 2026-12-06: an entry without `ts`, or without `data`, its `self_hash`
+recomputed over what was left, was PASS in `verifier.py`, in the JS, Go, Java and Rust verifiers and in `signer.py verify`
+(a changed entry was FAIL: the positive control). SPEC v0.17 requires every core field (`idx`, `ts`, `data`, `prev_hash`,
+`self_hash`); an absent one is the named failure `missing_field:<keys>` (code-point order) in `schema_failures` of
+`verifier.py` and of the JS verifier, `entry N: missing_field:<keys>` in Go and Java, the entry's idx in
+`schema_failures_idx` in Rust and Swift; `signer.py verify` fails the entry with the same reason and `signer.py sign` refuses
+to sign it. The receipt's failure classes gain `format.missing_field`. An absent `idx`, `prev_hash` or `self_hash` was
+already FAIL and keeps its other reasons. A core field present with the value `null` or of another type than §2's is
+present, not missing: its type is the next rule. Five normative vectors `missing_core_field_<field>`; seven cases in the
+differential oracle; the closed-schema bench generates removed subsets of the core fields
+(`test_missing_core_field_20261206.py`: 248 removed subsets, 24 of them PASS on fc24a76, all FAIL now). SPEC §1 now writes
+the line-end rule the verifiers already applied: CRLF is accepted (JSON Lines rule 3, RFC 8259 §2 whitespace).
+
+The types of §2 are now checked too (SPEC v0.17 §2.1): a present `ts` that is not a JSON string, or a present `data` that
+is not a JSON object (null, a number, a boolean, a string, an array), is the named failure `bad_type:<keys>` (code-point
+order) in the same six verifiers and in `signer.py` (verify fails the entry, sign refuses it); failure class
+`format.bad_type`. Measured on fc24a76: the 102 cases of `test_missing_core_field_20261206.py` (`TestTypes`: 17 values ×
+3 positions × 2 profiles, hashes recomputed) were PASS there, and the quick bench counted 18 silent passes in each of the
+five verifiers built here for the two rules together (4 of them for the missing fields alone); all FAIL and named now. Two more vectors, `bad_type_ts` and
+`bad_type_data` (18 vectors). The CONTENT of `ts` is not checked: §2 describes it as an ISO-8601 UTC timestamp, but no
+rule of the format makes that normative, and vectors and benches of this repository use `"ts": "t"`; a `ts` that is not
+a timestamp keeps its verdict (written in SPEC §2.1, not invented as a rule here).
+
+The two writers of this repository follow the rule: `cryptovalid_ingest` (`Ingestor.append`) and the Go `Append` /
+`cvappend` refuse a `data` that is not a JSON object and write nothing (until this change they wrote a list, a string, a
+number or null as `data`, and such an archive verified; with the type rule alone it was written and then failed:
+measured on 93998b0).
+
+**If you verified ledgers before:** a PASS on a ledger whose entries lack `ts` or `data`, or carry them with another JSON
+type, is now a FAIL. Of the 145 `.jsonl` files this repository tracked before the change (fc24a76) none changes verdict
+(measured on 2026-12-06 with `verifier.py` of fc24a76 and of the change); the 14 new ones are the seven vectors and their
+copy for Swift.
+
+New, EXPERIMENTAL: `cryptovalid_anomaly.py` (the `anomaly` extra, numpy) names the actors of a ledger whose use of
+resources departs from chance (heat kernel on the actor-resource graph, shuffle null, max-T family-wise p-value), read-only,
+never a verdict (SPEC §33, not part of the format). Its score is OMEGA's `chain/ledger_anomaly.py` (same author). Measured
+on 40 ledgers of OMEGA's benchmark generator: none flagged without collusion; a ring of 5 actors on 3 resources of their
+own seen in 40 of 40 ledgers (186 of 200 ring actors, 2 other actors); a ring on the 3 most popular resources not seen
+(0 of 200). Not measured on real operations ledgers. `test_anomaly_20261206.py`.
+
+### An RFC 3161 rejection is never a bound token (written as 0.29.2)
 
 Security. `evidence_pack.py` read the status and the imprint of an RFC 3161 reply from the text of `openssl ts -reply
 -text`, which prints the TSA's free text (statusString) as it is. A **rejection** (PKIStatus 2) whose free text held a line
@@ -28,7 +76,7 @@ imprint, and stays `tsa_not_checked` as on 0.29.1. The same reply with a harmles
 status 0 and 1, behave as before (`test_stamp_tsa_locale.py`, three new hostile modes, red on 0.29.1).
 
 **If you verified packs without `--tsa-cert`:** a `tsa_not_checked` from 0.29.1 or earlier may have been a rejection.
-Verify again with 0.29.2, or with `--tsa-cert` and the TSA's certificate.
+Verify again with 0.30.0, or with `--tsa-cert` and the TSA's certificate.
 
 The generative bench's own check of a token (`verifiers/pack_states_bench.py`, invariant C5) read the same text, and also
 read the hex dump's offset and ASCII column, so no genuine token ever bound there and C5 could not fire: it now takes

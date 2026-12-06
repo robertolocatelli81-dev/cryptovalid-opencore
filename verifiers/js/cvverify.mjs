@@ -25,6 +25,15 @@ export const ENTRY_KEYS = new Set(["idx", "ts", "data", "prev_hash", "self_hash"
 // the entry's top-level keys outside ENTRY_KEYS, sorted by code point (Python sorted()) — a LIST: the empty key "" is unknown too
 // (the differential oracle caught the first version, which tested the joined string for truth and let `""` through silently)
 export function unknownFields(entry) { return Object.keys(entry).filter((k) => !ENTRY_KEYS.has(k)).sort(cmp); }
+// SPEC v0.17 §2.1 (2026-12-06): every core field present, in code-point order; one absent is `missing_field:<keys>`
+export const CORE_KEYS = ["data", "idx", "prev_hash", "self_hash", "ts"];
+export function missingFields(entry) { return CORE_KEYS.filter((k) => !Object.prototype.hasOwnProperty.call(entry, k)); }
+// SPEC v0.17 §2.1: a present `data` is an object, a present `ts` a string; otherwise `bad_type:<keys>` (code-point order)
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+export function badTypes(entry) {
+  const has = (k) => Object.prototype.hasOwnProperty.call(entry, k);
+  return [["data", isObject], ["ts", (v) => typeof v === "string"]].filter(([k, ok]) => has(k) && !ok(entry[k])).map(([k]) => k);
+}
 const unknownReason = (u) => "unknown_field:" + [...u.join(",")].slice(0, 120).join("");   // cut to 120 code points like the reference
 
 // --- canonical JSON: identical to Python json.dumps(sort_keys=True,
@@ -467,7 +476,11 @@ export function verifyLedger(text, { algo = null, pubkey = null, tip = null, tru
   const use = algo || detectAlgo(entries) || "sha256";
   // SPEC §2.1: closed entry schema — same shape and reason text as the reference's schema_failures
   const schemaFailures = [];
-  entries.forEach((e, i) => { const u = unknownFields(e); if (u.length) schemaFailures.push({ idx: e.idx ?? i, reason: unknownReason(u) }); });
+  entries.forEach((e, i) => {
+    const u = unknownFields(e); if (u.length) schemaFailures.push({ idx: e.idx ?? i, reason: unknownReason(u) });
+    const m = missingFields(e); if (m.length) schemaFailures.push({ idx: e.idx ?? i, reason: "missing_field:" + m.join(",") });
+    const b = badTypes(e); if (b.length) schemaFailures.push({ idx: e.idx ?? i, reason: "bad_type:" + b.join(",") });
+  });
   const hashFailures = [], linkFailures = [];
   entries.forEach((e, i) => {
     if (!("self_hash" in e)) { hashFailures.push({ idx: e.idx ?? i, reason: "missing_self_hash" }); return; }

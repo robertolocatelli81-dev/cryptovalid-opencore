@@ -133,7 +133,10 @@ def _imprint_openssl_reads(exe: str, tsr: str, d: str, timeout: int) -> str:
             raise CheckNotRun(f"cannot run openssl here: {_T._crash_text(r.returncode)}")
         if r.returncode != 0:
             return ""
-    lines = r.stdout.decode("utf-8", "replace").splitlines()
+    # cut at LF only (CR LF on Windows): str.splitlines() also cuts at U+0085, U+2028 and six more characters. The
+    # token's text carries nothing the TSA writes freely before the block (measured on OpenSSL 3.0), so this is not a
+    # reading of an attack that works today: it keeps the reading the same if a later openssl prints such a field
+    lines = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")   # classe-ok: C33 cut at LF only
     for ln in lines[lines.index("Message data:") + 1:] if "Message data:" in lines else []:
         m = _HEXDUMP_ROW.match(ln)
         if not m:
@@ -144,7 +147,7 @@ def _imprint_openssl_reads(exe: str, tsr: str, d: str, timeout: int) -> str:
 
 def _verify_rfc3161(tsr_b64: str, expected_digest_hex: str, timeout: int = 15) -> Dict:
     """Legame del token RFC 3161: status Granted E message-imprint == digest atteso, letti dal DER (SPEC §11 passi 1-4,
-    dalla 0.29.2); per una risposta concessa che §11 non legge, dal token che openssl ne estrae (SPEC §10). La firma della TSA NON è verificata qui
+    dalla 0.30.0); per una risposta concessa che §11 non legge, dal token che openssl ne estrae (SPEC §10). La firma della TSA NON è verificata qui
     (SPEC §10 `tsa_not_checked`; il controllo del token è `cryptovalid_tsa.verify_token`, SPEC §11).
     Chiude il buco 'token spazzatura creduto ancorato'. Se openssl assente: verified=None (onesto:
     'registrato ma NON verificato'), mai un falso True. openssl presente ma non avviabile qui, o nessun file
@@ -161,7 +164,7 @@ def _verify_rfc3161(tsr_b64: str, expected_digest_hex: str, timeout: int = 15) -
             [exe, "ts", "-reply", "-in", tsr, "-text"], capture_output=True, timeout=timeout)   # classe-ok: C18 only its exit code is read
         if _T._crashed(r.returncode):   # 0.22.0 — SPEC §10, as ap2-evidence-pack 1.6.0 §6.10: a crashed tool is a check not run here
             raise CheckNotRun(f"cannot run openssl here: {_T._crash_text(r.returncode)}")
-        # 0.29.2: status and imprint come from the DER, read closed by SPEC §11 steps 1-4 (cryptovalid_tsa.parse_token),
+        # 0.30.0: status and imprint come from the DER, read closed by SPEC §11 steps 1-4 (cryptovalid_tsa.parse_token),
         # never from openssl's text: openssl prints the TSA's free text (statusString) as it is, and a REJECTION whose
         # text held a line break wrote "Status: Granted." and a "Message data" block of its own (measured on 0.29.1:
         # verified True for a rejection). openssl still has to read the reply (exit 0), as before.

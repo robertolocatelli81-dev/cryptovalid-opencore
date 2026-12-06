@@ -15,15 +15,16 @@ Mutation classes and the SPEC rule behind each expected class:
   data_unknown                                            §4: data is domain-specific → the base verdict (PASS)
   optional_known (tsa_token with a string)                §2 optional fields → PASS (the rule must not reject too much;
                                                           tsa_token is outside the canonical form since 0.20.2, §3)
-  wrong_type_idx / missing_idx                            §5 step 4: FAIL (idx must equal the position)
-  wrong_type_prev_hash / missing_prev_hash                §5 step 3: FAIL (chain rule)
+  wrong_type_idx                                          §5 step 4: FAIL (idx must equal the position)
+  wrong_type_prev_hash                                    §5 step 3: FAIL (chain rule)
+  missing_<core> / missing_subset                         §2.1 since v0.17 (2026-12-06): FAIL, named `missing_field:<keys>`
+                                                          (code-point order; Rust/Swift: a non-empty `schema_failures_idx`)
   wrong_type_self_hash                                    §5 step 2: FAIL
   dup_key_top / dup_key_data                              §3: duplicate object keys MUST be rejected → FAIL
   float_in_data / bigint_in_data                          §3 + acceptance profile (spec/CONFORMANCE.md) → FAIL
   reorder_top_keys / known_key_escaped                    §3 canonical form (sorted keys; \\u escape decodes to the same key) → base verdict
-  wrong_type_ts / wrong_type_data / missing_ts / missing_data   §2 gives the types, §5 does not verify them: NO class
-                                                          prescribed → the verifiers must only AGREE; the measured
-                                                          verdict is reported (see RAPPORTO_LINGUE.md, 11/10/2026)
+  wrong_type_ts / wrong_type_data                         §2.1 since v0.17 (2026-12-06): FAIL, named `bad_type:<key>`
+                                                          (until v0.16 no class: PASS in all six, 11/10/2026)
 
 Usage:
   python3 closed_schema_mutants.py [--quick | --n N] [--seed S] [--tree DIR] [--only python,js,...] [--js PATH] [--out FILE]
@@ -49,6 +50,7 @@ DEFAULT_TREE = os.path.dirname(HERE)
 # SPEC §2 core + optional fields (the closed schema of §2.1), copied from the SPEC tables — not read from a verifier
 ENTRY_KEYS = ("idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq")
 CORE = ("idx", "ts", "data", "prev_hash")
+REQUIRED = ("data", "idx", "prev_hash", "self_hash", "ts")   # SPEC v0.17 §2.1: present in every entry (code-point order)
 ATTEST = ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token")   # outside the canonical form (§3; tsa_token since 0.20.2)
 
 
@@ -126,7 +128,7 @@ def json_escape_key(k):
 def mutations(rng, srcs, n):
     out = []
     makers = [m_top_unknown, m_top_unknown_multi, m_top_unknown_all, m_top_unknown_escaped, m_top_unknown_no_rehash, m_data_unknown,
-              m_optional_known, m_wrong_type_idx, m_missing_core, m_wrong_type_prev, m_wrong_type_self, m_dup_key_top, m_dup_key_data,
+              m_optional_known, m_wrong_type_idx, m_missing_core, m_missing_subset, m_wrong_type_prev, m_wrong_type_self, m_dup_key_top, m_dup_key_data,
               m_float_in_data, m_bigint_in_data, m_reorder_top, m_known_key_escaped, m_wrong_type_ts, m_wrong_type_data]
     i = 0
     while len(out) < n:
@@ -214,7 +216,7 @@ def m_missing_core(rng, algo, base):
     # idx removed from the only entry: the reference took a native-schema path there until 0.19.0 (PASS, found by this bench
     # 2026-10-11, 7/1500); 0.20.0 removed it, so the mutation is generated again and is FAIL in all six (SPEC §5 step 4)
     del es[at][k]
-    cls = "FAIL" if k in ("idx", "prev_hash") else "AGREE"   # §5 checks idx and the chain rule; it never checks that ts/data exist
+    cls = "FAIL"   # SPEC v0.17 §2.1 (2026-12-06): every core field present; until v0.16 ts/data were AGREE (PASS in all six)
     es = rechain(es, algo)
     if k == "prev_hash":
         del es[at]["prev_hash"]; es[at]["self_hash"] = digest(algo, canon({kk: v for kk, v in es[at].items() if kk not in ATTEST}))
@@ -224,7 +226,22 @@ def m_missing_core(rng, algo, base):
                 es[j]["self_hash"] = digest(algo, canon({kk: v for kk, v in es[j].items() if kk not in ATTEST}))
                 if j + 1 < len(es):
                     es[j + 1]["prev_hash"] = es[j]["self_hash"]
-    return "missing_" + k, cls, text_of(es), None
+    return "missing_" + k, cls, text_of(es), "missing_field:" + k
+
+
+def m_missing_subset(rng, algo, base):
+    """A random non-empty subset of the five core fields removed from one entry, every hash recomputed over what is left
+    (self_hash too, when it stays): only the absence is wrong. SPEC v0.17 §2.1: FAIL, the subset named in code-point order."""
+    es = rechain(json.loads(json.dumps(base)), algo); at = rng.randrange(len(es))
+    gone = [k for k in REQUIRED if rng.random() < 0.5] or [rng.choice(REQUIRED)]
+    for k in gone:
+        es[at].pop(k, None)
+    if "self_hash" not in gone:
+        es[at]["self_hash"] = digest(algo, canon({kk: v for kk, v in es[at].items() if kk not in ATTEST}))
+    for j in range(at + 1, len(es)):
+        es[j]["prev_hash"] = es[j - 1].get("self_hash", es[j]["prev_hash"])
+        es[j]["self_hash"] = digest(algo, canon({kk: v for kk, v in es[j].items() if kk not in ATTEST}))
+    return "missing_subset", "FAIL", text_of(es), "missing_field:" + ",".join(gone)
 
 
 def m_wrong_type_prev(rng, algo, base):
@@ -290,12 +307,12 @@ def m_known_key_escaped(rng, algo, base):
 
 def m_wrong_type_ts(rng, algo, base):
     es = json.loads(json.dumps(base)); at = rng.randrange(len(es)); es[at]["ts"] = rng.choice([0, None, True, [], {"t": 1}])
-    return "wrong_type_ts", "AGREE", text_of(rechain(es, algo)), None
+    return "wrong_type_ts", "FAIL", text_of(rechain(es, algo)), "bad_type:ts"   # SPEC v0.17 §2.1
 
 
 def m_wrong_type_data(rng, algo, base):
     es = json.loads(json.dumps(base)); at = rng.randrange(len(es)); es[at]["data"] = rng.choice(["x", 0, None, True, [1, 2]])
-    return "wrong_type_data", "AGREE", text_of(rechain(es, algo)), None
+    return "wrong_type_data", "FAIL", text_of(rechain(es, algo)), "bad_type:data"   # SPEC v0.17 §2.1
 
 
 # ---------------------------------------------------------------- the verifiers of a tree
@@ -380,7 +397,7 @@ def named_in(kind, receipt, keys):
         return False
     if kind in ("rust", "swift"):
         return bool(receipt.get("schema_failures_idx"))
-    want = "unknown_field:" + ",".join(keys)
+    want = keys if isinstance(keys, str) else "unknown_field:" + ",".join(keys)   # a str: the whole reason (missing_field:)
     return any(want in s for s in _strings(receipt))
 
 

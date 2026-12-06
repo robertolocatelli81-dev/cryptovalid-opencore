@@ -1,0 +1,15 @@
+{
+ "input": "missing_core_field_self_hash.jsonl",
+ "normative": {
+  "algorithm": "sha256",
+  "chain_integrity": false,
+  "entries": 3,
+  "hash_failures_idx": [
+   1
+  ],
+  "link_failures_idx": [
+   2
+  ],
+  "verdict": "FAIL"
+ }
+}

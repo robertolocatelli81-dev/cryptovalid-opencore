@@ -1,0 +1,3 @@
+{"idx": 0, "ts": "2026-12-06T08:00:00Z", "data": {"n": 0}, "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000", "self_hash": "09d00580175cd682dc377ed29461d9ec6d290f5f6ef332d74c21f05eb257a0ee"}
+{"idx": 1, "ts": "2026-12-06T08:00:01Z", "data": {"n": 1}, "self_hash": "a6f601045079f117d5bea468fef5b25f28625fe81a7cbfdd29cf5b7ec663a3eb"}
+{"idx": 2, "ts": "2026-12-06T08:00:02Z", "data": {"n": 2}, "prev_hash": "a6f601045079f117d5bea468fef5b25f28625fe81a7cbfdd29cf5b7ec663a3eb", "self_hash": "606de20aadbd4c7f649b0800eb23d34712b59b859b21c4b559cfce2b250e7ebd"}

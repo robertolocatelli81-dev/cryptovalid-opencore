@@ -274,6 +274,27 @@ CORPUS["tsa-token-inside-hash"] = _rehashed({"tsa_token": "AAAA"})   # hashed as
 # agreement is not enough here: the verdict itself is the rule (all six could agree on the old rule)
 EXPECT_VERDICT = {"optional-tsa-token-attached": "PASS", "tsa-token-attached-entry-1-of-3": "PASS", "tsa-token-attached-sha3": "PASS",
                   "tsa-token-inside-hash": "FAIL"}
+# SPEC v0.17 §2.1 (2026-12-06): every core field is present. An entry without `ts` or `data`, self_hash recomputed over what is
+# left, was PASS in all six until then (measured on fc24a76); now FAIL, named `missing_field:<keys>`. A core field present with
+# the value null is present, not missing: since v0.17 it is `bad_type:<key>` (ts a string, data an object), FAIL too.
+def _missing(drop, n=3, at=1, algo="sha256"):
+    """An n-entry chain whose entry `at` lacks the core fields `drop`, every hash recomputed over what is left."""
+    out, prev = [], "0" * 64
+    h = hashlib.sha256 if algo == "sha256" else hashlib.sha3_256
+    for i in range(n):
+        e = {"idx": i, "ts": "t", "data": {"i": i}, "prev_hash": prev}
+        for k in (drop if i == at else ()):
+            e.pop(k, None)
+        e["self_hash"] = h(canon(e)).hexdigest(); prev = e["self_hash"]; out.append(e)
+    return "\n".join(json.dumps(x, ensure_ascii=False) for x in out)
+for _d in (("ts",), ("data",), ("data", "ts")):
+    CORPUS["missing-core-" + "-".join(_d)] = _missing(_d)
+    EXPECT_VERDICT["missing-core-" + "-".join(_d)] = "FAIL"
+CORPUS["missing-core-ts-sha3"] = _missing(("ts",), algo="sha3_256"); EXPECT_VERDICT["missing-core-ts-sha3"] = "FAIL"
+CORPUS["missing-core-ts-only-entry"] = _missing(("ts",), n=1, at=0); EXPECT_VERDICT["missing-core-ts-only-entry"] = "FAIL"
+for _k, _v in (("ts", None), ("ts", 5), ("ts", ["t"]), ("data", None), ("data", "x"), ("data", [1])):
+    _name = "core-%s-%s" % (_k, json.dumps(_v))
+    CORPUS[_name] = _rehashed({_k: _v}, n=3, at=1); EXPECT_VERDICT[_name] = "FAIL"   # bad_type, not missing_field
 # 11/10/2026 — found by closed_schema_mutants.py (full run: 7 of 1 500 mutations, all of this shape): a chain whose first three
 # entries lacked `idx` took the reference's native-schema path in 0.19.0 (PASS, SPEC §2.1 and §5 step 4 not applied: an unknown
 # top-level key passed, case missing-idx-first-three-unknown-key). 0.20.0 removed that path: FAIL in all six, no longer declared.

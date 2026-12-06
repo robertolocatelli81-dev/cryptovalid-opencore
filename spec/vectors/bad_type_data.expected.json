@@ -1,0 +1,11 @@
+{
+ "input": "bad_type_data.jsonl",
+ "normative": {
+  "algorithm": "sha256",
+  "chain_integrity": false,
+  "entries": 3,
+  "hash_failures_idx": [],
+  "link_failures_idx": [],
+  "verdict": "FAIL"
+ }
+}

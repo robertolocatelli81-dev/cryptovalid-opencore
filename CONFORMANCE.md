@@ -52,7 +52,20 @@ no `--algo` was given (a native-schema fallback that applied neither SPEC §5 st
 **closed in 0.20.0**: the fallback is removed, the two oracle cases (`missing-idx-every-entry`,
 `missing-idx-first-three-unknown-key`) are FAIL in all of them and no longer declared; (b) a
 missing or non-string `ts` / `data` is PASS in all six (SPEC §2 gives the types, §5 never checks them) — reported, not
-changed.
+changed. **The missing case is closed in SPEC v0.17 (2026-12-06)**: every core field is present (§2.1), an absent one is
+`missing_field:<keys>` (code-point order) in the reference, JS, Go and Java and the entry's idx in `schema_failures_idx` in
+Rust and Swift. Measured on fc24a76 before the change: 24 of the 248 cases of `test_missing_core_field_20261206.py` (every
+non-empty subset of the five core fields removed from every position, both profiles, hashes recomputed) were PASS in
+`verifier.py` — the subsets of {`ts`, `data`} — and the quick bench counted 4 silent passes in each of Python, JS, Go, Java
+and Rust; on the change 248/248 FAIL, named, the quick bench GREEN over the five (Swift was not built on the machine of the measure: its macOS CI job runs the
+vectors), before the type rule below, the differential oracle 0/123 over Python, JS, Go and Rust with seven new cases (five `missing-core-*`, FAIL; two `core-*-null-present`, where a present
+`null` must not count as missing). Five normative vectors, `missing_core_field_<field>`, one per core field.
+**The types are closed in the same version**: a non-string `ts` or a non-object `data` is `bad_type:<keys>` (SPEC v0.17
+§2.1), FAIL in the six; on fc24a76 the 102 cases of `TestTypes` were PASS. The oracle's `core-*` cases are six now (`ts`
+null, 5, `["t"]`; `data` null, `"x"`, `[1]`), all FAIL (0/127 disagreements over Python, JS, Go and Rust); the bench's
+`wrong_type_ts` / `wrong_type_data` are FAIL and named; the quick bench is GREEN over the five verifiers built here and
+counts 18 silent passes in each of them on fc24a76. Two more vectors, `bad_type_ts` and `bad_type_data` (18 vectors).
+The content of `ts` (ISO-8601) stays unchecked: SPEC §2.1 says why.
 
 ## Ledger vectors (spec/vectors/)
 Every independent verifier MUST reproduce the normative block (verdict, chain_integrity,

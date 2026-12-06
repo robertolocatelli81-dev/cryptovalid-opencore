@@ -67,6 +67,11 @@ func appendLocked(path string, ts time.Time, data any, algo string, after func(f
 	if err != nil {
 		return "", fmt.Errorf("data not admissible: %w", err)
 	}
+	// SPEC v0.17 §2.1: `data` is a JSON object. Without this check a list, a string, a number or null was written and
+	// the six verifiers then failed the ledger with bad_type:data (measured on 93998b0, 2026-12-06)
+	if _, isObj := dv.(*Object); !isObj {
+		return "", fmt.Errorf("data not admissible: not a JSON object (SPEC §2.1)")
+	}
 	f, err := openRegularLedger(path, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return "", err

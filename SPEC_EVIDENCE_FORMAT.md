@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.16 (2026-11-26; v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.17 (2026-12-06; v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -22,6 +22,15 @@ independent implementations welcome (open a PR to the conformance table).
 
 A ledger is a UTF-8 **JSONL** file: one JSON object per line, no blank lines
 required, order = chain order.
+
+Line ends (written in v0.17, 2026-12-06; the rule the six verifiers apply, Swift since 2026-10-12, CONFORMANCE.md; measured again on 2026-12-06 in Python, JS, Go, Java and Rust): a line ends at LF (`\n`). A CR
+(`\r`) before the LF is accepted: it is whitespace around the JSON value, which RFC 8259 §2 allows (`ws` includes `%x0D`;
+RFC 8259 = STD 90, status INTERNET STANDARD, not obsoleted or updated, rfc-editor.org metadata read on 2026-12-06) and which
+JSON Lines names in its rule 3, "Line Terminator is '\n'. This means '\r\n' is also supported because surrounding white
+space is implicitly ignored when parsing JSON values" (https://jsonlines.org/, read on 2026-12-06, SHA-256 of the page
+`387ff9caba28923e0e834423a9b88fb4de59cd9190769654d4d66b570a2d5016`). A CR elsewhere (a lone CR as a line end) is not a line
+end: it stays inside the line, and the line is refused if it is not JSON. A ledger written with CRLF verifies as the same
+ledger written with LF; `self_hash` is computed over the canonical form of §3, never over the line's bytes.
 
 ## 2. Entry schema (core fields)
 
@@ -47,7 +56,25 @@ line read "verified when present", which `verifier.py` and the Rust verifier do 
 ### 2.1 Closed entry schema (NORMATIVE since v0.3; written 2026-10-10 as v0.2.1)
 
 The entry is a CLOSED object: its top-level keys are exactly the core fields plus the optional fields of the two
-tables above. A top-level key outside that list is a verification FAIL with the named error `unknown_field:<key>`,
+tables above. **Every core field is present** in every entry (v0.17, 2026-12-06): an entry without one of them is a
+verification FAIL with the named error `missing_field:<keys>` (the absent core fields, in code-point order: `data`, `idx`,
+`prev_hash`, `self_hash`, `ts`), in `schema_failures` after the entry's `unknown_field` when it has both. Measured on
+2026-12-06 (cryptovalid-opencore fc24a76): an entry without `ts`, or without `data`, `self_hash` recomputed over what was
+left, was PASS in `verifier.py`, in the JS, Go, Java and Rust verifiers and in `signer.py verify`; a changed entry was FAIL
+(the positive control). Until v0.16 "exactly the core fields plus the optional fields" was read as "no key outside" only: an
+absent `idx`, `prev_hash` or `self_hash` already failed through §5 (steps 4, 3, 2) and keeps those reasons too; an absent
+`ts` or `data` failed nowhere. A core field present with the value `null` is present, not missing.
+**`ts` and `data` have §2's types** (v0.17, 2026-12-06): a present `ts` is a JSON string and a present `data` a JSON
+object; another JSON type (null, a number, a boolean, a string, an array) is a FAIL named `bad_type:<keys>` (code-point
+order: `data`, `ts`), in `schema_failures` after the entry's `missing_field`. Measured on fc24a76: such entries, hashes
+recomputed, were PASS in the six verifiers (written in CONFORMANCE.md since 2026-10-11 as "reported, not changed"). The
+other core fields have their checks already: `idx` §5 step 4, `prev_hash` step 3, `self_hash` step 2. The CONTENT of `ts`
+is not checked: the table of §2 describes it as an ISO-8601 UTC timestamp, no rule of this format makes that normative
+(§5 reports a `ts` that goes backwards, it does not refuse it), and the vectors and benches of this repository use
+`"ts": "t"`; making the content normative would be a new rule of a later version, not a reading of this one. Seven
+normative vectors fix the two rules: `missing_core_field_<field>` (FAIL), one per core field, `bad_type_ts` and
+`bad_type_data` (FAIL); `signer.py sign` refuses to sign such an entry.
+A top-level key outside that list is a verification FAIL with the named error `unknown_field:<key>`,
 never a silent pass — measured on 2026-10-10: a ledger whose entries were written with an extra top-level key (hash
 recomputed over it) verified PASS in the reference with no trace in the receipt. The `data` payload stays
 domain-specific (§4): keys inside `data` are not constrained by this section. The same rule applies to the evidence
@@ -56,7 +83,8 @@ closed objects (keys listed in `evidence_pack.MANIFEST_KEYS`, `LEDGER_ENTRY_KEYS
 is `manifest_unknown_field` and the pack is not valid (since v0.5 a refusal of class `unknown_member`, §10). The ledger rule is applied by every verifier of `verifiers/`
 (JS, Go, Java, Rust, Swift — aligned 2026-10-11, see CONFORMANCE.md): the same closed list, the failure named
 `unknown_field:<keys>` (keys in code-point order; Rust and Swift, whose receipts carry no reason text, name the entry in
-`schema_failures_idx`). The pack manifest is verified by the reference only (`evidence_pack.py`): the other verifiers do
+`schema_failures_idx`), and since v0.17 the same for `missing_field:<keys>` and `bad_type:<keys>` (Go and Java `entry N: missing_field:<keys>`,
+JS `schema_failures[].reason`, Rust and Swift the entry in `schema_failures_idx`). The pack manifest is verified by the reference only (`evidence_pack.py`): the other verifiers do
 not read packs. Two conformance vectors fix the rule: `unknown_top_level_key` (FAIL) and `unknown_key_in_data` (PASS). Since 0.20.0 the reference applies this
 section and §5 step 4 on every path: the fallback 0.19.0 declared (a ledger whose first three entries carried no `idx`, no
 algorithm forced, read by a generic path that applied neither) is removed; such a ledger is FAIL with `idx_mismatch` named.
@@ -224,8 +252,10 @@ link breaks among one `unknown_field` and one `idx_mismatch` per entry, and `cry
 10 reasons. The receipt of `verifier.py` for a FAIL of a file it read (zero entries included; not the FAILs of step 0) therefore
 carries `failure_classes`, counts over
 every entry (not capped like the lists), with a closed set of members:
-`{"chain": {"link_mismatch", "hash_mismatch"}, "format": {"unknown_field", "idx_mismatch", "missing_self_hash",
-"missing_prev_hash"}, "other"}`. `chain.link_mismatch` counts the entries that carry `prev_hash` and whose `prev_hash` is
+`{"chain": {"link_mismatch", "hash_mismatch"}, "format": {"unknown_field", "missing_field", "bad_type", "idx_mismatch",
+"missing_self_hash", "missing_prev_hash"}, "other"}` (`missing_field` and `bad_type` since v0.17: the entries without one
+or more core fields, and those whose `ts` or `data` has another JSON type, §2.1; an entry without `self_hash` or
+`prev_hash` is counted in `missing_field` and in its own member). `chain.link_mismatch` counts the entries that carry `prev_hash` and whose `prev_hash` is
 not the previous entry's `self_hash` (genesis: 64 zeros): it needs only those two fields, so it holds on any schema that
 names them so. `chain.hash_mismatch` counts the entries whose `self_hash` does not recompute under §3: on a ledger of
 another schema it may come from another canonical form, not from a change. `format` counts the entries outside §2
@@ -417,6 +447,12 @@ v0.16 (2026-11-26, cryptovalid-opencore 0.29.1) adds §32, nine rules: a secret 
 not appear in what it writes. No verdict on a ledger, a pack, an archive or a receipt changes; what changes is what the
 writers accept (a file given as a ledger to `evidence_pack.py build`, an output over a key file, a URL with credentials, a
 witness that cosigns with a log's own key) and what their errors repeat.
+v0.17 (2026-12-06, cryptovalid-opencore 0.30.0, not yet released) makes §2.1 require every core field
+(`missing_field:<keys>`) and §2's JSON types of `ts` (string) and `data` (object) (`bad_type:<keys>`), adds the members
+`missing_field` and `bad_type` to the format class of §5's failure classes, seven vectors (`missing_core_field_*`,
+`bad_type_ts`, `bad_type_data`), and writes in §1 the line-end rule the verifiers already applied (CRLF accepted). Not
+additive: a ledger whose entry lacks `ts` or `data`, or carries them with another JSON type, turns from PASS to FAIL in
+the six verifiers and in `signer.py verify`; every other input keeps its verdict.
 
 ## 7. Conformance (normative)
 
@@ -2838,3 +2874,10 @@ Held by `test_secrets_20261125.py`, which also runs the commands with a key in t
 and searches what they print and write for eleven forms of the seed. Not covered: what a process is made to keep in
 memory, in a core dump or in swap; the arguments of other programs; a key already in the folder a pack is built in (the
 manifest does not list it, but it is in the folder).
+
+## 33. Not part of the format: behavioural anomalies (EXPERIMENTAL, 2026-12-06)
+
+`cryptovalid_anomaly.py` reads a ledger and names the actors whose use of resources (two members of `data` the caller
+names) departs from chance on the actor-resource graph (its docstring gives the method and what was measured). It is not
+a verification step: it adds nothing to §5, changes no verdict, writes nothing, and a ledger it flags may be a valid
+chain while a ledger it does not flag may be a broken one. Its output is a list of candidates for investigation.

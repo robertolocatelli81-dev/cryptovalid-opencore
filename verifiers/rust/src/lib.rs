@@ -37,6 +37,26 @@ pub struct VerifyResult {
     pub signatures_not_checked: usize,
 }
 
+/// SPEC v0.17 §2.1 (2026-12-06): the core fields of §2 in code-point order; an entry without one of them is a schema failure.
+pub const CORE_KEYS: [&str; 5] = ["data", "idx", "prev_hash", "self_hash", "ts"];
+
+/// The core fields the entry does not carry, in code-point order.
+pub fn missing_fields(entry: &BTreeMap<String, Json>) -> Vec<&'static str> {
+    CORE_KEYS.iter().copied().filter(|k| !entry.contains_key(*k)).collect()
+}
+
+/// SPEC v0.17 §2.1: the present core fields whose JSON type is not §2's (data an object, ts a string), code-point order.
+pub fn bad_types(entry: &BTreeMap<String, Json>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if matches!(entry.get("data"), Some(v) if !matches!(v, Json::Object(_))) {
+        out.push("data");
+    }
+    if matches!(entry.get("ts"), Some(v) if !matches!(v, Json::Str(_))) {
+        out.push("ts");
+    }
+    out
+}
+
 /// The entry's top-level keys outside ENTRY_KEYS, in code-point order (BTreeMap order = Python sorted()).
 pub fn unknown_fields(entry: &BTreeMap<String, Json>) -> Vec<&str> {
     entry.keys().filter(|k| !ENTRY_KEYS.contains(&k.as_str())).map(|k| k.as_str()).collect()
@@ -105,7 +125,8 @@ pub fn verify_ledger(text: &str, algo: Option<&str>) -> VerifyResult {
     let mut schema_failures = Vec::new();
     for (i, e) in entries.iter().enumerate() {
         // SPEC §2.1: closed entry schema — a key nobody defined is a failure, never silence
-        if !unknown_fields(e).is_empty() {
+        // SPEC v0.17 §2.1 (2026-12-06): and every core field present (an entry without `ts` or `data` was PASS until then)
+        if !unknown_fields(e).is_empty() || !missing_fields(e).is_empty() || !bad_types(e).is_empty() {
             schema_failures.push(get_int(e, "idx").unwrap_or(i as i64));
         }
     }

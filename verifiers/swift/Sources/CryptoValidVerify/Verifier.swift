@@ -35,6 +35,22 @@ public enum CryptoValidVerifier {
         entry.keys.filter { !ENTRY_KEYS.contains($0) }.sorted().map { $0.string }   // JSONKey: scalar-exact, code-point order
     }
 
+    /// SPEC v0.17 §2.1 (2026-12-06): the core fields of §2 in code-point order; an entry without one of them is a schema
+    /// failure (an entry without `ts` or `data`, self_hash recomputed, was PASS until then).
+    public static let CORE_KEYS: [JSONKey] = ["data", "idx", "prev_hash", "self_hash", "ts"]
+    /// The core fields the entry does not carry, in code-point order.
+    public static func missingFields(_ entry: [JSONKey: JSONValue]) -> [String] {
+        CORE_KEYS.filter { entry[$0] == nil }.map { $0.string }
+    }
+
+    /// SPEC v0.17 §2.1: the present core fields whose JSON type is not §2's (data an object, ts a string), code-point order.
+    public static func badTypes(_ entry: [JSONKey: JSONValue]) -> [String] {
+        var out: [String] = []
+        if let v = entry["data"] { if case .object = v {} else { out.append("data") } }
+        if let v = entry["ts"] { if case .string = v {} else { out.append("ts") } }
+        return out
+    }
+
     /// The bytes of the file at `path`, read to its end through a file handle: a regular file, a FIFO or a process
     /// substitution (`cvverify <(cat ledger)`) alike, as the Python, JS, Go, Java and Rust verifiers read them; nil when it
     /// cannot be opened or read (missing, a directory, no permission). `FileManager.contents(atPath:)`, used until 0.20.1,
@@ -102,7 +118,7 @@ public enum CryptoValidVerifier {
         }
         let use = algo ?? detectAlgo(entries) ?? "sha256"
         var hashFail: [Int] = [], linkFail: [Int] = [], schemaFail: [Int] = []
-        for (i, e) in entries.enumerated() where !unknownFields(e).isEmpty {   // SPEC §2.1: closed entry schema, never silence
+        for (i, e) in entries.enumerated() where !unknownFields(e).isEmpty || !missingFields(e).isEmpty || !badTypes(e).isEmpty {   // SPEC §2.1 (v0.17: core fields present too), never silence
             schemaFail.append(Int(intVal(e["idx"]) ?? Int64(i)))
         }
         for (i, e) in entries.enumerated() {

@@ -279,7 +279,7 @@ def _token_binds(tsr_b64, digest_hex):
         return False
     if not raw or not (isinstance(digest_hex, str) and len(digest_hex) == 64):
         return False
-    # 0.29.2: the token is taken out first (openssl refuses -token_out on a reply that is not granted) and only the TOKEN's
+    # 0.30.0: the token is taken out first (openssl refuses -token_out on a reply that is not granted) and only the TOKEN's
     # text is read: the reply's text prints the TSA's free statusString as it is, and a rejection could write its own
     # "Status: Granted." and "Message data" lines. In the token's text nothing the TSA writes freely comes before them.
     with tempfile.TemporaryDirectory() as d:

@@ -36,6 +36,9 @@ public class CvVerify {
     // SPEC_EVIDENCE_FORMAT \u00a72.1 (2026-10-10): the CLOSED entry schema (core + optional fields of \u00a72), as verifier.py ENTRY_KEYS.
     // A top-level key outside it is the named failure `unknown_field:<keys>`, never a silent PASS (measured 2026-10-11 on this
     // verifier: an extra top-level key with self_hash recomputed over it was PASS with no trace). Keys inside `data` stay free (\u00a74).
+    // SPEC v0.17 \u00a72.1 (2026-12-06): the core fields, in code-point order; each one present in every entry, an absent one is
+    // the named failure `missing_field:<keys>` (an entry without `ts` or `data`, self_hash recomputed, was PASS until then)
+    static final String[] CORE_KEYS = {"data", "idx", "prev_hash", "self_hash", "ts"};
     static final Set<String> ENTRY_KEYS = Set.of("idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq");
     static final byte[] ED_SPKI = hex("302a300506032b6570032100");
     static final byte[] MLDSA65_SPKI = hex("308207b2300b0609608648016503040312038207a100");
@@ -423,6 +426,12 @@ public class CvVerify {
             Obj e = (Obj) val; objects.add(e);
             List<String> unk = unknownFields(e);   // SPEC \u00a72.1: closed entry schema \u2014 named, never silent (a LIST: the empty key "" is unknown too)
             if (!unk.isEmpty()) failures.add("entry " + i + ": unknown_field:" + joinCut(unk));
+            List<String> miss = new ArrayList<>(); for (String k : CORE_KEYS) if (!e.vals.containsKey(k)) miss.add(k);   // SPEC v0.17 \u00a72.1
+            if (!miss.isEmpty()) failures.add("entry " + i + ": missing_field:" + String.join(",", miss));
+            List<String> bad = new ArrayList<>();   // SPEC v0.17 \u00a72.1: data an object, ts a string
+            if (e.vals.containsKey("data") && !(e.vals.get("data") instanceof Obj)) bad.add("data");
+            if (e.vals.containsKey("ts") && !(e.vals.get("ts") instanceof String)) bad.add("ts");
+            if (!bad.isEmpty()) failures.add("entry " + i + ": bad_type:" + String.join(",", bad));
             Object shv = e.vals.get("self_hash"); String self = shv instanceof String ? (String) shv : null;
             if (algo.isEmpty()) {   // no early return (r5): fall back to sha256 like the Python reference and keep going
                 byte[] p0 = payload(e);

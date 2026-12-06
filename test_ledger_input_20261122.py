@@ -132,7 +132,7 @@ class TestTheLedgerInputInTheFourVerifiers(unittest.TestCase):
         was FAIL `token too long` on this ledger, which verifier.py and Java verify; one byte changed is FAIL in the four."""
         sys.path.insert(0, HERE)
         import verifier
-        e = {"idx": 0, "ts": "2026-11-22T15:00:00Z", "data": "x" * (65 << 20), "prev_hash": "0" * 64}
+        e = {"idx": 0, "ts": "2026-11-22T15:00:00Z", "data": {"s": "x" * (65 << 20)}, "prev_hash": "0" * 64}   # data an object (SPEC v0.17)
         e["self_hash"] = verifier.hash_with("sha256", verifier.canonical_payload(e))
         p = self.path("line65.jsonl")
         with open(p, "w", encoding="utf-8", newline="") as f:
@@ -150,7 +150,7 @@ class TestTheLedgerInputInTheFourVerifiers(unittest.TestCase):
         \\u007f), the short escapes and characters past the BMP give the bytes verifier.py hashes"""
         sys.path.insert(0, HERE)
         import verifier
-        e = {"idx": 0, "ts": "2026-11-22T15:00:00Z", "data": "".join(map(chr, range(0x80))) + "\x80\xff\u2028\ufeff\U0001f600",
+        e = {"idx": 0, "ts": "2026-11-22T15:00:00Z", "data": {"s": "".join(map(chr, range(0x80))) + "\x80\xff\u2028\ufeff\U0001f600"},
              "prev_hash": "0" * 64}
         e["self_hash"] = verifier.hash_with("sha256", verifier.canonical_payload(e))
         p = self.path("ascii.jsonl")

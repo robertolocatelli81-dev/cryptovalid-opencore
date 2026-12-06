@@ -317,7 +317,8 @@ class FailureClasses(unittest.TestCase):
         self.assertEqual(r["verdict"], "FAIL")
         self.assertEqual(r["failure_classes"], {
             "chain": {"link_mismatch": 2, "hash_mismatch": 0},
-            "format": {"unknown_field": 30, "idx_mismatch": 30, "missing_self_hash": 0, "missing_prev_hash": 0},
+            "format": {"unknown_field": 30, "missing_field": 30, "bad_type": 0, "idx_mismatch": 30, "missing_self_hash": 0,
+                       "missing_prev_hash": 0},   # missing_field (SPEC v0.17): no idx, no data in any entry
             "other": 0})
         lay = verify_evidence.verify_ledger(p)["layers"][0]
         self.assertEqual(lay["failure_classes"], r["failure_classes"])
@@ -331,7 +332,7 @@ class FailureClasses(unittest.TestCase):
 
     def test_generative_mutations(self):
         rnd = random.Random(1118)
-        kinds = ("extra_key", "drop_idx", "drop_prev", "drop_self", "alter_prev", "alter_data")
+        kinds = ("extra_key", "drop_idx", "drop_prev", "drop_self", "alter_prev", "alter_data", "drop_ts", "drop_data")
         for trial in range(300):
             n = rnd.randrange(1, 9)
             led = chain_of([{"idx": i, "ts": "2026-11-18T00:00:%02dZ" % i, "data": {"v": i}} for i in range(n)])
@@ -349,6 +350,8 @@ class FailureClasses(unittest.TestCase):
                     e["prev_hash"] = "f" * 64
                 elif k == "alter_data":
                     e["data"] = {"v": -1}
+                elif k in ("drop_ts", "drop_data"):   # SPEC v0.17 §2.1
+                    e.pop(k[5:], None)
             _, r = self.run_ledger(led, "g%d.jsonl" % trial)
             # the oracle, from §2 and §3, not from the verifier's lists
             prevs = [verifier.GENESIS_PREV] + [e.get("self_hash") for e in led[:-1]]
@@ -358,6 +361,8 @@ class FailureClasses(unittest.TestCase):
                     verifier.canonical_payload(e)).hexdigest())}
             want_format = {
                 "unknown_field": sum(1 for e in led if set(e) - set(verifier.ENTRY_KEYS)),
+                "missing_field": sum(1 for e in led if {"idx", "ts", "data", "prev_hash", "self_hash"} - set(e)),
+                "bad_type": 0,   # chain_of writes ts a string and data an object
                 "idx_mismatch": sum(1 for i, e in enumerate(led) if e.get("idx") != i),
                 "missing_self_hash": sum(1 for e in led if "self_hash" not in e),
                 "missing_prev_hash": sum(1 for e in led if "prev_hash" not in e)}

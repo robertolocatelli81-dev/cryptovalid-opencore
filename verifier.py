@@ -61,6 +61,14 @@ from typing import Dict, List, Optional
 GENESIS_PREV = "0" * 64
 SUPPORTED_ALGOS = ("sha256", "sha3_256")
 ENTRY_KEYS = frozenset({"idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq"})   # SPEC §2.1: the closed entry schema
+CORE_KEYS = ("idx", "ts", "data", "prev_hash", "self_hash")   # SPEC v0.17 §2.1: each one present in every entry
+
+
+def bad_types(e: Dict) -> List[str]:
+    """SPEC v0.17 §2.1: the present `data` / `ts` of an entry whose JSON type is not §2's (data an object, ts a string),
+    in code-point order. The other core fields have their own checks (§5 steps 2-4)."""
+    return [k for k, ok in (("data", lambda v: isinstance(v, dict)), ("ts", lambda v: isinstance(v, str)))
+            if k in e and not ok(e[k])]
 
 EX_IOERR = 74   # sysexits.h: the receipt could not be written whole (0.20.3); never the verdict's 0/1 in that case
 
@@ -1571,6 +1579,14 @@ def _verify_ledger(path, algo, tip, trusted_pubkey_hex, require_tip, tip_not_bef
         unknown = sorted(k for k in e if k not in ENTRY_KEYS)
         if unknown:
             schema_failures.append({"idx": e.get("idx", i), "reason": "unknown_field:" + ",".join(unknown)[:120]})
+        # SPEC v0.17 §2.1 (2026-12-06): a core field absent is a named FAIL too (measured: an entry without `ts` or `data`,
+        # self_hash recomputed, was PASS in the six verifiers)
+        missing = sorted(k for k in CORE_KEYS if k not in e)
+        if missing:
+            schema_failures.append({"idx": e.get("idx", i), "reason": "missing_field:" + ",".join(missing)})
+        bad = bad_types(e)   # SPEC v0.17 §2.1: `ts` a string, `data` an object (a list, null, a number: PASS until then)
+        if bad:
+            schema_failures.append({"idx": e.get("idx", i), "reason": "bad_type:" + ",".join(bad)})
 
     # Re-hash check
     hash_recomputed = 0
@@ -1761,7 +1777,10 @@ def _verify_ledger(path, algo, tip, trusted_pubkey_hex, require_tip, tip_not_bef
             "chain": {"link_mismatch": sum(1 for i, e in enumerate(entries) if "prev_hash" in e and e["prev_hash"] != (
                           entries[i - 1].get("self_hash") if i > 0 else GENESIS_PREV)),
                       "hash_mismatch": sum(1 for x in hash_failures if x.get("reason") == "hash_mismatch")},
-            "format": {"unknown_field": len(schema_failures), "idx_mismatch": idx_n,
+            "format": {"unknown_field": sum(1 for x in schema_failures if x["reason"].startswith("unknown_field:")),
+                       "missing_field": sum(1 for x in schema_failures if x["reason"].startswith("missing_field:")),
+                       "bad_type": sum(1 for x in schema_failures if x["reason"].startswith("bad_type:")),
+                       "idx_mismatch": idx_n,
                        "missing_self_hash": sum(1 for x in hash_failures if x.get("reason") == "missing_self_hash"),
                        "missing_prev_hash": sum(1 for e in entries if "prev_hash" not in e)},
             "other": len(errors) - idx_n,

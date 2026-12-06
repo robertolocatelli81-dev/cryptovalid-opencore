@@ -179,7 +179,8 @@ fn closed_entry_schema_spec_2_1() {
 #[test]
 fn nesting_bound_512() {
     let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
-    assert_eq!(verify_ledger(&entry_with(&nest(510)), None).verdict, "PASS", "510 levels inside data (512 total) is AT the bound");
+    // data is an object (SPEC v0.17 §2.1): {"a": 509 arrays} is the same 512 levels as the 510 arrays of before
+    assert_eq!(verify_ledger(&entry_with(&format!("{{\"a\":{}}}", nest(509))), None).verdict, "PASS", "512 levels in all is AT the bound");
     // beyond the bound the line cannot even be hashed the reference way (the reference refuses it too):
     // build it raw and expect a PARSE refusal, not a hash mismatch
     for n in [598usize, 2000] {

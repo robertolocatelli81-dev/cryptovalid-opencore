@@ -291,6 +291,10 @@ class Ingestor:
         """Queue one event. Returns {segment, idx}. Durable only after flush()."""
         with self._lock:
             def entry():
+                # SPEC v0.17 §2.1: `data` is a JSON object. Without this check a list, a string, a number or null was
+                # written and the archive then failed verification with bad_type:data (measured on 93998b0, 2026-12-06)
+                if not isinstance(data, dict):
+                    raise ValueError("the entry's data is not a JSON object (SPEC §2.1): a verifier would fail it (bad_type:data)")
                 e = {"idx": self._idx, "ts": _utc_now(), "data": data, "prev_hash": self._prev}
                 # the line is read back as verify_archive reads it (SPEC §3 and the acceptance profile of CONFORMANCE.md:
                 # no float, NaN, integer outside ±(2^53−1), lone surrogate, nesting past 512). Until 0.28.1 such data

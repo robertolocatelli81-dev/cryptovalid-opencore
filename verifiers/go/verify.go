@@ -89,6 +89,39 @@ func UnknownFields(e *Object) []string {
 	return out
 }
 
+// CoreKeys are the core fields of SPEC §2 in code-point order: since SPEC v0.17 §2.1 (2026-12-06) each one is present in
+// every entry, and an absent one is the named failure `missing_field:<keys>` (an entry without `ts` or `data`, self_hash
+// recomputed, was PASS here until then).
+var CoreKeys = []string{"data", "idx", "prev_hash", "self_hash", "ts"}
+
+// MissingFields returns the core fields the entry does not carry, in code-point order.
+func MissingFields(e *Object) []string {
+	var out []string
+	for _, k := range CoreKeys {
+		if _, ok := e.Vals[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// BadTypes returns the present core fields whose JSON type is not SPEC §2's (data an object, ts a string), in code-point
+// order: since SPEC v0.17 §2.1 the named failure `bad_type:<keys>`.
+func BadTypes(e *Object) []string {
+	var out []string
+	if v, ok := e.Vals["data"]; ok {
+		if _, isObj := v.(*Object); !isObj {
+			out = append(out, "data")
+		}
+	}
+	if v, ok := e.Vals["ts"]; ok {
+		if _, isStr := v.(string); !isStr {
+			out = append(out, "ts")
+		}
+	}
+	return out
+}
+
 // truncRunes cuts s to at most n code points, as the reference's `[:120]` slice does on a Python str.
 func truncRunes(s string, n int) string {
 	if r := []rune(s); len(r) > n {
@@ -171,6 +204,12 @@ func VerifyLedger(r io.Reader) Verdict {
 		v.objects = append(v.objects, e)
 		if unk := UnknownFields(e); len(unk) != 0 { // SPEC §2.1: closed entry schema — named, never silent
 			v.Failures = append(v.Failures, fmt.Sprintf("entry %d: unknown_field:%s", i, truncRunes(strings.Join(unk, ","), 120)))
+		}
+		if miss := MissingFields(e); len(miss) != 0 { // SPEC v0.17 §2.1: a core field absent — named, never silent
+			v.Failures = append(v.Failures, fmt.Sprintf("entry %d: missing_field:%s", i, strings.Join(miss, ",")))
+		}
+		if bad := BadTypes(e); len(bad) != 0 { // SPEC v0.17 §2.1: data an object, ts a string
+			v.Failures = append(v.Failures, fmt.Sprintf("entry %d: bad_type:%s", i, strings.Join(bad, ",")))
 		}
 		if v.Algo == "" { // profile auto-detection on the first PARSABLE entry (a garbage first line must not desynchronise it)
 			if p0, err := Payload(e); err == nil {
