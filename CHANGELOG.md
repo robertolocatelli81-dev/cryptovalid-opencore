@@ -7,7 +7,7 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.30.0 (not yet tagged): verdicts change — an entry without a core field, or with `ts` / `data` of another type, is a FAIL (SPEC v0.17); an RFC 3161 rejection is never a bound token
+## 0.30.0 (2026-12-06): verdicts change — an entry without a core field, or with `ts` / `data` of another type, is a FAIL (SPEC v0.17); an RFC 3161 rejection is never a bound token
 
 The RFC 3161 change below was first written as 0.29.2; with the format change of SPEC v0.17, which changes verdicts, the
 release is 0.30.0 (decided on 2026-12-06).
