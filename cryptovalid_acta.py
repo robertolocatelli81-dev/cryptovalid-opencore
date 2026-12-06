@@ -85,9 +85,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
-    from verifier import json_loads_bounded as json_loads, read_bounded, read_key_text, redact, seed_of
+    from verifier import json_loads_bounded as json_loads, nonempty, read_bounded, read_key_text, redact, seed_of
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import json_loads_bounded as json_loads, read_bounded, read_key_text, redact, seed_of
+    from opencore.verifier import json_loads_bounded as json_loads, nonempty, read_bounded, read_key_text, redact, seed_of
 
 DRAFT = "draft-farley-acta-signed-receipts-04 (2026-11-22, expires 2027-05-26; individual Internet-Draft)"
 DECISIONS = ("allow", "deny", "rate_limit", "require_approval")
@@ -1165,7 +1165,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     s = sub.add_parser("sign", help="sign a protectmcp:decision receipt")
     s.add_argument("--key", required=True, help="Ed25519 seed file (hex) — the cryptovalid signer keyfile")
     s.add_argument("--tool", required=True); s.add_argument("--decision", required=True, choices=DECISIONS)
-    s.add_argument("--policy-dir", help="directory of policy files: policy_digest per §5.8"); s.add_argument("--policy-ext", default=".cedar")
+    s.add_argument("--policy-dir", type=nonempty, help="directory of policy files: policy_digest per §5.8"); s.add_argument("--policy-ext", default=".cedar")
     s.add_argument("--session"); s.add_argument("--reason"); s.add_argument("--previous", help="preceding signed receipt (JSON file)")
     s.add_argument("--issued-at"); s.add_argument("--out", required=True)
     v = sub.add_parser("verify", help="verify one receipt or a chain (JSON files in order)")
@@ -1179,7 +1179,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     v.add_argument("--keys-are-complete", action="store_true",
                    help="declare this key set to be the whole trust list: an unknown kid is then reported as issuer_not_trusted "
                         "instead of key_not_supplied; the outcome stays undecidable (-04 §5.4: no trust-anchored key)")
-    v.add_argument("--policy-dir"); v.add_argument("--policy-ext", default=".cedar")
+    v.add_argument("--policy-dir", type=nonempty); v.add_argument("--policy-ext", default=".cedar")
     v.add_argument("--sequence", action="store_true",
                    help="read the files as a sequence that may hold several chains (§5.7.1): a receipt without a link, or with "
                         "null, begins a new chain instead of breaking the one before; without it each file is asserted to "
@@ -1195,9 +1195,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             seed = seed_of(read_key_text(a.key, lambda p: read_regular(p, 4096))).hex()      # a FIFO/device seed file no longer blocks
             pub = pubkey_from_seed(seed); kid = issuer_kid(pub)
             prev = None
-            if a.previous:
+            if a.previous:  # classe-ok: C35 verifier.Parser refuses the empty value of every free-string option at parse time
                 prev = load_json_strict(a.previous, "--previous")
-            pd = policy_digest_from_dir(a.policy_dir, "cedar", a.policy_ext) if a.policy_dir else None
+            pd = policy_digest_from_dir(a.policy_dir, "cedar", a.policy_ext) if a.policy_dir else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
             rec = sign_receipt(decision_payload(a.tool, a.decision, kid, a.issued_at, pd, a.session, a.reason, prev), seed, kid)
             write_output(a.out, json.dumps(rec, indent=2) + "\n")   # 0.20.3: whole at --out (temporary + rename), or exit 74
             emit(json.dumps({"ok": True, "kid": kid, "hash": receipt_hash(rec)})); return 0

@@ -52,9 +52,9 @@ import sys
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
-    from verifier import json_loads_bounded as json_loads
+    from verifier import json_loads_bounded as json_loads, nonempty
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import json_loads_bounded as json_loads
+    from opencore.verifier import json_loads_bounded as json_loads, nonempty
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cryptovalid_merkle as M  # noqa: E402
@@ -278,12 +278,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         from opencore import cryptovalid_tsa as _T_arg
     p = Parser(prog="eidas_ledger_check", description="self-assessment vs eIDAS 2.0 qualified electronic ledger rules (IR 2025/2531)")
     p.add_argument("ledger"); p.add_argument("--report", action="store_true"); p.add_argument("--practice-statement", action="store_true")
-    p.add_argument("--provider", default="<provider>"); p.add_argument("--deployment", help="JSON: qualified_certificates, qtsp_timestamps, signing_device, provider_is_qtsp")
+    p.add_argument("--provider", default="<provider>"); p.add_argument("--deployment", type=nonempty, help="JSON: qualified_certificates, qtsp_timestamps, signing_device, provider_is_qtsp")
     p.add_argument("--tsa-cert", action="append", default=None, metavar="PEM", type=_T_arg.tsa_cert_arg,
                    help="pin the TSA certificate (or a CA above it), repeatable: a tsa_token counts only when verified "
                         "against it (SPEC §11)")
     a = p.parse_args(argv)
-    dep = json_loads(a.deployment) if a.deployment else None
+    dep = json_loads(a.deployment) if a.deployment else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
     if a.report:
         emit(json.dumps(ledger_report(a.ledger, a.tsa_cert), indent=1)); return 0
     if a.practice_statement:

@@ -55,6 +55,28 @@ on 40 ledgers of OMEGA's benchmark generator: none flagged without collusion; a 
 own seen in 40 of 40 ledgers (186 of 200 ring actors, 2 other actors); a ring on the 3 most popular resources not seen
 (0 of 200). Not measured on real operations ledgers. `test_anomaly_20261206.py`.
 
+### An empty option is refused, never read as "absent"
+
+Hardening. An option tested for truth read an empty value (an unset shell variable) as the absent option, exit 0. At
+nine places in five commands the test stood beside the call (`f(a.x) if a.x else None`): `cryptovalid_witness.py
+cosign/serve --pq-key ""` cosigned without the ML-DSA-44 line, `cosign --proof ""` without the proof;
+`cryptovalid_report.py --lotl-ms ""` dropped the member-state restriction; `cryptovalid_scitt.py register/verify
+--statement ""` went on without the detached statement; `cryptovalid_acta.py sign/verify --policy-dir ""` without the
+policy digest; `eidas_ledger_check.py --deployment ""` without the deployment. Elsewhere it stood in an `if` or behind
+a function parameter: `signer.py sign --pq-key ""` and `--pq-kms ""` signed without the post-quantum line, `--backend ""`
+with the key file; `cryptovalid_tip.py sign --pq-key ""` signed the tip without it; `evidence_pack.py build --sign-key ""`
+built an unsigned pack and `--tsa ""` one without the time-stamp; `cryptovalid_receipt.py inclusion --tsa ""` and
+`--cose ""`, `cryptovalid_monitor.py --trusted-pubkey ""`, `--keyfile ""` and `--sth-file ""`, and `cryptovalid_acta.py
+sign --previous ""` (a receipt without the link) ran as if the option had not been given.
+
+Closed by construction: `verifier.Parser.add_argument` gives `verifier.nonempty` as the type of every option that takes
+a free string (no `type`, no `choices`, a default other than ""), in every command and subcommand, so "" is refused
+while parsing (exit 2, "an empty value is not accepted: leave the option out instead"), before any file is read or
+written. Not covered: positional arguments, a value of spaces only, and the three internal tools that use argparse's
+own parser (`tools/fuzz_readers.py`, `verifiers/closed_schema_mutants.py`, `verifiers/pack_states_bench.py`).
+`test_empty_options_20261206.py`: 25 command lines and the parser itself, all red before the change. Found by a new
+class of the maintainer's own repeated-defect checker and by running the free-string options empty.
+
 ### An RFC 3161 rejection is never a bound token (written as 0.29.2)
 
 Security. `evidence_pack.py` read the status and the imprint of an RFC 3161 reply from the text of `openssl ts -reply

@@ -899,10 +899,27 @@ def redact(text: str) -> str:
     return _WORD.sub(word, text)
 
 
+def nonempty(v: str) -> str:
+    """argparse type: an empty value is refused (exit 2), never read as \"option absent\" (class C34: `f(a.x) if a.x
+    else None` turned `--pq-key \"\"` into an unsigned PQ line and `--lotl-ms \"\"` into no restriction)."""
+    if v == "":
+        raise argparse.ArgumentTypeError("an empty value is not accepted: leave the option out instead")
+    return v
+
+
 class Parser(argparse.ArgumentParser):
     """argparse with its output through the writers above: usage and error lines (exit 2) go to stderr with a write that
     never raises (argparse's own exited 120 with stderr full, and with stderr closed it printed the usage to STDOUT);
     `--help` prints through write_all, and a help that is not written whole is exit 74."""
+
+    def add_argument(self, *names, **kw):
+        """Closed by construction (class C34): an option that takes a free string refuses "" while parsing, here and in
+        every subparser, unless it names its own type or its default is "" (there the empty value is the documented one).
+        Until 0.29.1 `--pq-key ""`, `--sign-key ""`, `--tsa ""`, `--previous ""` took the branch of the absent option."""
+        if (names and names[0].startswith("-") and "type" not in kw and "choices" not in kw
+                and kw.get("action", "store") in ("store", "append") and kw.get("default") != ""):
+            kw["type"] = nonempty
+        return super().add_argument(*names, **kw)
 
     def print_help(self, file=None):
         if file is not None:

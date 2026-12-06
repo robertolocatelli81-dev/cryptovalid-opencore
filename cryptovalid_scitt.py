@@ -329,9 +329,9 @@ def _read_bytes(path: str) -> bytes:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, say, write_output, read_seed
+    from verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, say, write_output, read_seed
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, say, write_output, read_seed
+    from opencore.verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, say, write_output, read_seed
 
 
 @receipt_cli
@@ -343,9 +343,9 @@ def main(argv=None) -> int:
     s.add_argument("--sub", required=True); s.add_argument("--key", required=True); s.add_argument("--out", required=True); s.add_argument("--detached", action="store_true")
     r = sub.add_parser("register"); r.add_argument("signed"); r.add_argument("--ledger", required=True); r.add_argument("--issuer-pubkey", required=True)
     r.add_argument("--ts-key", required=True); r.add_argument("--ts-iss", required=True); r.add_argument("--out", required=True, help="transparent statement")
-    r.add_argument("--statement", help="the Statement bytes when the payload is detached")
+    r.add_argument("--statement", type=nonempty, help="the Statement bytes when the payload is detached")
     v = sub.add_parser("verify"); v.add_argument("transparent"); v.add_argument("--issuer-pubkey", required=True); v.add_argument("--ts-pubkey", required=True)
-    v.add_argument("--ts-iss"); v.add_argument("--statement")
+    v.add_argument("--ts-iss"); v.add_argument("--statement", type=nonempty)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "sign":
@@ -357,7 +357,7 @@ def main(argv=None) -> int:
         if a.cmd == "register":
             refuse_directory(a.out, a.ts_key)   # 0.20.3: before the ledger line, never after it
             cose = _read_bytes(a.signed)
-            pl = _read_bytes(a.statement) if a.statement else None
+            pl = _read_bytes(a.statement) if a.statement else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
             reg = register(cose, a.ledger, a.issuer_pubkey, pl)
             rc = receipt(a.ledger, reg["index"], a.ts_key, a.ts_iss)
             ts = transparent_statement(cose, [rc])
@@ -368,7 +368,7 @@ def main(argv=None) -> int:
                                        "transparent statement was not written") from None
             emit(json.dumps({"stato": "OK", **reg, "transparent_bytes": len(ts)})); return 0
         ts = read_regular(a.transparent)   # SPEC §5 step 0: opened once without blocking
-        pl = read_regular(a.statement) if a.statement else None
+        pl = read_regular(a.statement) if a.statement else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
         res = verify_transparent_statement(ts, a.issuer_pubkey, a.ts_pubkey, pl, a.ts_iss)
         emit(json.dumps(res, ensure_ascii=False)); return 0 if res["ok"] else 1
     except OutputNotWritten:

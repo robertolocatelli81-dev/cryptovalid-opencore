@@ -418,7 +418,7 @@ def main(argv=None):
     muts = mutations(rng, srcs, n)
     tmp = tempfile.mkdtemp(prefix="closed-schema-mutants-")
     try:
-        verifiers = discover(os.path.abspath(a.tree), tmp, set(a.only.split(",")) if a.only else None, a.js)
+        verifiers = discover(os.path.abspath(a.tree), tmp, set(a.only.split(",")) if a.only else None, a.js)  # classe-ok: C34 internal tool, an empty --only means every verifier
         print(f"closed-schema bench: {n} mutations from {len(srcs)} sources, seed {a.seed}, tree {a.tree}")
         print(f"verifiers: {sorted(verifiers)}")
         out_of_class = {k: 0 for k in verifiers}

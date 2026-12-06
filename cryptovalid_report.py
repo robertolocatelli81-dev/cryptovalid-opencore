@@ -62,9 +62,9 @@ import sys
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
-    from verifier import json_loads_bounded as json_loads
+    from verifier import json_loads_bounded as json_loads, nonempty
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import json_loads_bounded as json_loads
+    from opencore.verifier import json_loads_bounded as json_loads, nonempty
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
@@ -468,7 +468,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--html-only", action="store_true")
     p.add_argument("--lotl", action="store_true",
                    help="opt-in NETWORK check: is the TSA eIDAS-qualified (EU LOTL)?")
-    p.add_argument("--lotl-ms", help="comma-separated member states (e.g. ES,IT)")
+    p.add_argument("--lotl-ms", type=nonempty, help="comma-separated member states (e.g. ES,IT)")
     p.add_argument("--solana", action="store_true",
                    help="opt-in NETWORK check: verify the pack's SOLANA_ANCHOR.json on mainnet")
     p.add_argument("--solana-digest", action="store_true",
@@ -491,7 +491,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                           "binding": "sha3_256(manifest_digest_sha256)"}, indent=1))
         return 0
     r = generate_report(a.pack_dir, out=a.out, html_only=a.html_only, lotl=a.lotl,
-                        lotl_ms=[s.strip() for s in a.lotl_ms.split(",")] if a.lotl_ms else None,
+                        lotl_ms=[s.strip() for s in a.lotl_ms.split(",")] if a.lotl_ms else None,  # classe-ok: C34 type=nonempty refuses the empty value at parse time
                         solana=a.solana, title=a.title)
     emit(json.dumps(r, indent=1))
     return 0 if r["valid"] else 1

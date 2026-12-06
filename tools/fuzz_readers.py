@@ -232,7 +232,7 @@ def main(argv=None) -> int:
             return 2
         t[0].ablate()
         targets = t
-    deadline = time.monotonic() + a.seconds if a.seconds else None
+    deadline = time.monotonic() + a.seconds if a.seconds else None  # classe-ok: C34 internal tool, --seconds 0 means no deadline
     n, violations, verdicts, accepted = 0, [], hashlib.sha256(), {}
     while (a.iterations and n < a.iterations) or (not a.iterations and deadline and time.monotonic() < deadline):
         t = rnd.choice(targets)

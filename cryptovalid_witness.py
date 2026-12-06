@@ -52,9 +52,9 @@ import threading
 import time
 from typing import Dict, List, Optional, Union
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
-    from verifier import json_loads_bounded as json_loads
+    from verifier import json_loads_bounded as json_loads, nonempty
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import json_loads_bounded as json_loads
+    from opencore.verifier import json_loads_bounded as json_loads, nonempty
 
 import cryptovalid_checkpoint as C
 
@@ -768,15 +768,15 @@ def main(argv=None) -> int:
     ap = Parser(description="witness for C2SP checkpoints of cryptovalid ledgers")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cosign"); c.add_argument("note"); c.add_argument("--state", required=True); c.add_argument("--log-vkey", required=True)
-    c.add_argument("--name", required=True); c.add_argument("--key", required=True); c.add_argument("--proof", help="JSON list of base64 hashes")
-    c.add_argument("--pq-key", help="FILE holding the 32-byte hex seed of an ML-DSA-44 cosigner key (a path, as --key: never the seed itself on the command line): adds a type-0x06 line beside the Ed25519 one")
+    c.add_argument("--name", required=True); c.add_argument("--key", required=True); c.add_argument("--proof", type=nonempty, help="JSON list of base64 hashes")
+    c.add_argument("--pq-key", type=nonempty, help="FILE holding the 32-byte hex seed of an ML-DSA-44 cosigner key (a path, as --key: never the seed itself on the command line): adds a type-0x06 line beside the Ed25519 one")
     c.add_argument("--out", required=True)
     w = sub.add_parser("verify"); w.add_argument("note"); w.add_argument("--log-vkey", required=True); w.add_argument("--witness-vkey", action="append", default=[])
     w.add_argument("--min-witnesses", type=int, default=1); w.add_argument("--max-age", type=int)
     w.add_argument("--clock-skew", type=int, default=0); w.add_argument("--origin", help="expected origin when it differs from the log key name")
     sv = sub.add_parser("serve", help="tlog-witness HTTP witness: POST <prefix>/add-checkpoint")
     sv.add_argument("--state", required=True); sv.add_argument("--name", required=True); sv.add_argument("--key", required=True)
-    sv.add_argument("--pq-key", help="FILE holding the 32-byte hex seed of an ML-DSA-44 cosigner key (a path, as --key; the cosignature type the witness spec recommends)")
+    sv.add_argument("--pq-key", type=nonempty, help="FILE holding the 32-byte hex seed of an ML-DSA-44 cosigner key (a path, as --key; the cosignature type the witness spec recommends)")
     sv.add_argument("--log-vkey", action="append", default=[], help="trusted log key whose name is the origin")
     sv.add_argument("--log-origin", action="append", nargs=2, default=[], metavar=("ORIGIN", "VKEY"), help="trusted log key for an origin that differs from the key name (repeatable: key rotation)")
     sv.add_argument("--host", default="127.0.0.1")
@@ -793,14 +793,14 @@ def main(argv=None) -> int:
             origins.setdefault(origin, []).append(vk)
         try:
             svc = WitnessService(a.state, a.name, C.load_seed_hex(a.key), a.log_vkey, origins,
-                                 pq_seed=C.load_seed_hex(a.pq_key) if a.pq_key else None)
+                                 pq_seed=C.load_seed_hex(a.pq_key) if a.pq_key else None)  # classe-ok: C34 type=nonempty refuses the empty value at parse time
         except (C.NoteError, OSError) as e:
             emit(json.dumps({"stato": "ERRORE", "motivo": os_error_text(e)}, ensure_ascii=False)); return 2
         httpd = serve(svc, a.host, a.port, a.prefix)
         try:
             emit(json.dumps({"listening": f"http://{httpd.server_address[0]}:{httpd.server_address[1]}{a.prefix}/add-checkpoint",
                               "witness": C.vkey(a.name, C.TYPE_COSIG_V1, C.pubkey_from_seed(svc.seed)),
-                              "witness_mldsa44": C.vkey(a.name, C.TYPE_MLDSA44, C.mldsa44_pubkey_from_seed(svc.pq_seed)) if svc.pq_seed else None,
+                              "witness_mldsa44": C.vkey(a.name, C.TYPE_MLDSA44, C.mldsa44_pubkey_from_seed(svc.pq_seed)) if svc.pq_seed else None,  # classe-ok: C34 svc.pq_seed is bytes or None, not an option
                               "logs": sorted(svc.logs)}), flush=True)
         except C.NoteError as e:
             emit(json.dumps({"stato": "ERRORE", "motivo": str(e)}, ensure_ascii=False)); return 2
@@ -826,11 +826,11 @@ def main(argv=None) -> int:
         refuse_directory(a.out, a.key, a.pq_key)   # 0.20.3: before the state records the cosignature, never after it
         try:
             note = read_input(a.note)   # SPEC §5 step 0: a regular file or a pipe, bounded
-            proof = json_loads(a.proof) if a.proof else None
+            proof = json_loads(a.proof) if a.proof else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
             if proof is not None and not (isinstance(proof, list) and all(isinstance(x, str) for x in proof)):
                 raise C.NoteError("--proof must be a JSON list of base64 strings")
             r = witness_cosign(a.state, note, a.log_vkey, a.name, C.load_seed_hex(a.key), proof,
-                               pq_seed=C.load_seed_hex(a.pq_key) if a.pq_key else None)
+                               pq_seed=C.load_seed_hex(a.pq_key) if a.pq_key else None)  # classe-ok: C34 type=nonempty refuses the empty value at parse time
         except OutputNotWritten:
             raise
         except (C.NoteError, OSError, ValueError) as e:
