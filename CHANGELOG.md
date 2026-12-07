@@ -7,6 +7,17 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.30.1 (2026-12-07): the author's personal e-mail address is no longer in the repository's text files
+
+No code, format or verdict changes. The author's personal e-mail address was removed from the tracked text files:
+README.md (Contact: issues, Discussions, and SECURITY.md for private security reports), CODE_OF_CONDUCT.md
+(Enforcement: reports go through this repository's private reporting channel, GitHub "Report a vulnerability", which
+is enabled), DPG_NOMINATION.md (`contact_email` is now the GitHub no-reply address of the commits; it does not receive
+mail) and two older entries of this changelog, where the address is replaced by `<contact removed, see SECURITY.md>`
+and nothing else changes. Release archives already published keep their contents. SPEC_EVIDENCE_FORMAT.md no longer
+calls 0.30.0 "not yet released", and the README row of the behavioural anomalies (shipped in 0.30.0) no longer
+says "not yet released".
+
 ## 0.30.0 (2026-12-06): verdicts change — an entry without a core field, or with `ts` / `data` of another type, is a FAIL (SPEC v0.17); an RFC 3161 rejection is never a bound token
 
 The RFC 3161 change below was first written as 0.29.2; with the format change of SPEC v0.17, which changes verdicts, the
@@ -2949,7 +2960,7 @@ later. Contributions to this repository are accepted under the same license.
 **Commercial license — for AGPL-averse enterprises.** The AGPL-3.0 (esp. the §13 network clause)
 deliberately prevents cloud-stripping, but many corporate legal policies forbid AGPL to avoid copyleft
 contagion. If that is your case, a **commercial license of this code** is available from the author
-(roberto.locatelli.81@gmail.com): the same code, without the AGPL network/copyleft obligations. This is
+(<contact removed, see SECURITY.md>): the same code, without the AGPL network/copyleft obligations. This is
 the standard open-core arrangement — AGPL for the community, a commercial license for enterprises that
 need it — so the copyleft protection is a positioning choice, not an adoption dead-end.
 
@@ -3501,7 +3512,7 @@ What will change under an evidence ledger written today, and what this repositor
 
 - **Questions, interoperability reports, divergences found by your own verifier**: open a thread in this repository's
   [Discussions](https://github.com/robertolocatelli81-dev/cryptovalid-opencore/discussions) or an issue; e-mail:
-  roberto.locatelli.81@gmail.com.
+  <contact removed, see SECURITY.md>.
 - **Pilots**: the author runs short evaluation pilots (four to six weeks, scoped and priced up front) with banks, QTSPs,
   GRC vendors and Java shops that need evidence verifiable offline for years, including through the post-quantum
   transition. Write with the use case; the answer says what is measured and what is not.

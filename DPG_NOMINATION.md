@@ -94,7 +94,7 @@ https://digitalpublicgoods.net/submission-guide/ · È il passo umano di Roberto
   "sectors": ["Economics/Finance", "Anti-corruption", "Governance", "Transparency & Accountability", "Data Security"],
   "type": ["software"],
   "repositories": [{"name": "main", "url": "https://github.com/robertolocatelli81-dev/cryptovalid-opencore"}],
-  "organizations": [{"name": "Roberto Locatelli", "website": "https://github.com/robertolocatelli81-dev/cryptovalid-opencore", "org_type": "owner", "contact_name": "Roberto Locatelli", "contact_email": "roberto.locatelli.81@gmail.com"}],
+  "organizations": [{"name": "Roberto Locatelli", "website": "https://github.com/robertolocatelli81-dev/cryptovalid-opencore", "org_type": "owner", "contact_name": "Roberto Locatelli", "contact_email": "260202626+robertolocatelli81-dev@users.noreply.github.com"}],
   "stage": "nominee"
 }
 ```

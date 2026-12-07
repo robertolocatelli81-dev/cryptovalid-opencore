@@ -447,7 +447,7 @@ v0.16 (2026-11-26, cryptovalid-opencore 0.29.1) adds §32, nine rules: a secret 
 not appear in what it writes. No verdict on a ledger, a pack, an archive or a receipt changes; what changes is what the
 writers accept (a file given as a ledger to `evidence_pack.py build`, an output over a key file, a URL with credentials, a
 witness that cosigns with a log's own key) and what their errors repeat.
-v0.17 (2026-12-06, cryptovalid-opencore 0.30.0, not yet released) makes §2.1 require every core field
+v0.17 (2026-12-06, cryptovalid-opencore 0.30.0) makes §2.1 require every core field
 (`missing_field:<keys>`) and §2's JSON types of `ts` (string) and `data` (object) (`bad_type:<keys>`), adds the members
 `missing_field` and `bad_type` to the format class of §5's failure classes, seven vectors (`missing_core_field_*`,
 `bad_type_ts`, `bad_type_data`), and writes in §1 the line-end rule the verifiers already applied (CRLF accepted). Not

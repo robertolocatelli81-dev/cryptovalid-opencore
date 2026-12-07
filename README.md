@@ -19,7 +19,7 @@ public time-stamping services, see [NOTICE](NOTICE)), offline once installed and
 `openssl`:
 
 ```bash
-pip install 'cryptovalid-opencore[sign]==0.30.0'
+pip install 'cryptovalid-opencore[sign]==0.30.1'
 git clone --depth 1 https://github.com/robertolocatelli81-dev/cryptovalid-opencore && cd cryptovalid-opencore/spec/vectors/beacon/nist
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030303.json --previous pulse_2030302.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['bounds']['not_before'], r['entry']['payment'])"
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030302.json --previous pulse_2030301.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['reason'])"
@@ -169,7 +169,7 @@ logs (SPEC §14); until that date they carried the same "no new scope" mark.
 | SLH-DSA (FIPS 205) archival anchors `omega-slhdsa-anchor-v2`, verification only (SPEC §24; the `slh` extra), since 0.29.0 | `cryptovalid_slhdsa.py` |
 | DSSE envelopes with in-toto Statements (GitHub and Sigstore attestations), verification only (SPEC §25), since 0.29.0 | `cryptovalid_dsse.py` |
 | Verification of composite ML-DSA signatures (RFC 10073: ML-DSA-65 with Ed25519, ECDSA P-256 or P-384; SPEC §29), since 0.29.0 | `cryptovalid_composite.py` |
-| Behavioural anomalies on the actor-resource graph of a ledger (heat kernel, shuffle null, max-T; read-only, candidates for investigation, never a verdict; the `anomaly` extra, numpy), since 2026-12-06, not yet released | `cryptovalid_anomaly.py` |
+| Behavioural anomalies on the actor-resource graph of a ledger (heat kernel, shuffle null, max-T; read-only, candidates for investigation, never a verdict; the `anomaly` extra, numpy), since 0.30.0 (2026-12-06) | `cryptovalid_anomaly.py` |
 | Auditor report (HTML/PDF) | `cryptovalid_report.py` |
 | Regulatory profiles (SPEC §8) | `refresh_regulatory.py`, `spec/regulatory_profiles.json` |
 | Development tooling | `mutation_runner.py` |
@@ -336,7 +336,7 @@ listed in its `SHA256SUMS`; earlier releases are on GitHub and the index below o
 ### In a GitHub Actions workflow
 
 ```yaml
-- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.30.0
+- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.30.1
   with:
     args: auto evidence/
 ```
@@ -387,8 +387,8 @@ Other people's work this repository uses, each under its own licence:
   present ([CONTRIBUTING.md](CONTRIBUTING.md)). Who decides: [GOVERNANCE.md](GOVERNANCE.md). Help:
   [SUPPORT.md](SUPPORT.md). The declared API: [API.md](API.md).
 - **Contact:** issues and [Discussions](https://github.com/robertolocatelli81-dev/cryptovalid-opencore/discussions)
-  of this repository (interoperability reports and divergences found by your own verifier are welcome);
-  roberto.locatelli.81@gmail.com. Security reports: [SECURITY.md](SECURITY.md).
+  of this repository (interoperability reports and divergences found by your own verifier are welcome).
+  Security reports, privately: [SECURITY.md](SECURITY.md).
 - **Citation:** DOI [10.5281/zenodo.22539578](https://doi.org/10.5281/zenodo.22539578) (concept DOI: always the
   latest version).
 - **Digital Public Good candidate** for SDG 16 (accountable institutions) and SDG 9 (open infrastructure): see
