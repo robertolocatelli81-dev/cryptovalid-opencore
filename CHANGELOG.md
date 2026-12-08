@@ -7,7 +7,7 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.31.0 (unreleased): verdicts change — an entry may carry a composite signature of RFC 10073 (SPEC v0.18 §34)
+## 0.31.0 (2026-12-08): verdicts change — an entry may carry a composite signature of RFC 10073 (SPEC v0.18 §34)
 
 - **Format (SPEC v0.18, §34):** two optional entry fields, `signature_composite` and `signer_composite`: a composite
   signature `id-MLDSA65-ECDSA-P384-SHA512` (RFC 10073) over the `self_hash` string, and its 2049-byte public key. They
