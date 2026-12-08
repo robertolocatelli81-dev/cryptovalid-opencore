@@ -1,0 +1,19 @@
+{
+ "composite": {
+  "failures": [
+   {
+    "idx": 1,
+    "reason": "composite_partial"
+   }
+  ],
+  "status": "invalid",
+  "verdict": "FAIL"
+ },
+ "count_only": {
+  "carrying": 3,
+  "chain_verdict": "PASS"
+ },
+ "input": "signature_only.jsonl",
+ "pin": null,
+ "require": false
+}

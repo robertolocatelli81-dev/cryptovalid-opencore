@@ -30,9 +30,11 @@ type Verdict struct {
 	// Signatures (0.13.0): per-entry Ed25519 + ML-DSA-65 attestation, reported when the ledger carries signatures
 	// or a key was given; with a caller-given key a failing layer makes the verdict FAIL (never report-only)
 	Signatures *SignatureCheck `json:"signatures,omitempty"`
-	Scope      string          `json:"scope"`
-	objects    []*Object       // the parsed entries, in order (nil where a line did not parse), for VerifySignatures
-	refused    bool            // SPEC §22 rule 9: the input holds too much; the reason is alone, nothing else is checked
+	// Composite (SPEC v0.18 §34): the composite layer, reported when an entry carries it or the caller pins / requires it
+	Composite *CompositeCheck `json:"composite,omitempty"`
+	Scope     string          `json:"scope"`
+	objects   []*Object       // the parsed entries, in order (nil where a line did not parse), for VerifySignatures
+	refused   bool            // SPEC §22 rule 9: the input holds too much; the reason is alone, nothing else is checked
 }
 
 // TipCheck is the outcome of comparing the snapshot with a signed chain tip (tip.go).
@@ -74,7 +76,8 @@ func countTokens(b []byte) int {
 // `unknown_field:<keys>`, never a silent PASS (measured 2026-10-11 on this verifier: an entry written with an extra
 // top-level key, self_hash recomputed over it, was PASS with no trace). Keys inside `data` stay free (§4).
 var EntryKeys = map[string]bool{"idx": true, "ts": true, "data": true, "prev_hash": true, "self_hash": true,
-	"signature": true, "signer": true, "tsa_token": true, "signature_pq": true, "signer_pq": true}
+	"signature": true, "signer": true, "tsa_token": true, "signature_pq": true, "signer_pq": true,
+	"signature_composite": true, "signer_composite": true} // the last two: SPEC v0.18 §34
 
 // UnknownFields returns the entry's top-level keys outside EntryKeys, sorted by code point (UTF-8 byte order), the
 // order Python's sorted() gives — so the failure text is identical in every verifier.
@@ -299,6 +302,12 @@ func VerifyLedgerWithTipPQ(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubke
 // Signatures are verified whenever the ledger carries them or a key was given; with a caller-given key a
 // failing layer is a FAIL (signatures_failed), never a silent PASS.
 func VerifyLedgerFull(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64, pubkeyHex, pqPubkeyB64 string, requirePQ, requireTip bool, tipNotBefore, expectLedgerID string) Verdict {
+	return VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64, pubkeyHex, pqPubkeyB64, requirePQ, requireTip, tipNotBefore, expectLedgerID, "", false)
+}
+
+// VerifyLedgerFullComposite is VerifyLedgerFull with the composite layer of SPEC v0.18 §34: `compositePubkeyB64` pins its
+// key (base64 of 2049 bytes), `requireComposite` (which needs the pin) requires it on every entry.
+func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64, pubkeyHex, pqPubkeyB64 string, requirePQ, requireTip bool, tipNotBefore, expectLedgerID, compositePubkeyB64 string, requireComposite bool) Verdict {
 	// SPEC §22 rule 8: opened once without waiting (a FIFO with no writer waited without end until 2026-11-22), a
 	// regular file or a FIFO of at most 256 MiB, idle 10 s at most; a directory or a device is not read
 	f, err := openInput(ledgerPath, maxInputBytes, true)
@@ -340,12 +349,22 @@ func VerifyLedgerFull(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64,
 		v.Failures = append(v.Failures, "pq_key_without_ed25519_key: -pq-pubkey needs -pubkey (hybrid means both keys are pinned)")
 		return v
 	}
+	if requireComposite && compositePubkeyB64 == "" {
+		v.Verdict = "FAIL"
+		v.Failures = append(v.Failures, "require_composite_without_key: -require-composite needs -composite-pubkey (a layer verified against the key inside the ledger is self-declared)")
+		return v
+	}
+	if compositePubkeyB64 != "" && decodeB64Strict(compositePubkeyB64, compositePKLen) == nil {
+		v.Verdict = "FAIL"
+		v.Failures = append(v.Failures, "bad_expected_composite_key: -composite-pubkey must be strict base64 of a 2049-byte composite public key")
+		return v
+	}
 	// 0.21.0 (SPEC v0.4 §5 step 5, signature profile): the layer is any of the four signature fields in any entry
 	// (until 0.20.3 only "signature" opened it, and without a key a layer that does not verify was reported, verdict PASS)
 	hasSig := false
 	for _, o := range v.objects {
 		if o != nil {
-			for _, k := range []string{"signature", "signer", "signature_pq", "signer_pq"} {
+			for _, k := range []string{"signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"} {
 				if _, ok := o.Vals[k]; ok {
 					hasSig = true
 				}
@@ -361,6 +380,16 @@ func VerifyLedgerFull(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64,
 		} else if pubkeyHex == "" && pqPubkeyB64 == "" && !sc.OK {
 			v.Verdict = "FAIL"
 			v.Failures = append(v.Failures, "signatures_failed: the signature layer the ledger carries does not verify (no key pinned)")
+		}
+	}
+	if hasSig || compositePubkeyB64 != "" {
+		cc := VerifyComposite(v.objects, compositePubkeyB64, requireComposite)
+		if cc.Status != "absent" {
+			v.Composite = &cc
+		}
+		if len(cc.Failures) > 0 || ((requireComposite || compositePubkeyB64 != "") && cc.Status == "unverifiable") {
+			v.Verdict = "FAIL"
+			v.Failures = append(v.Failures, "composite_failed: the composite layer does not verify ("+cc.Status+")")
 		}
 	}
 	if tipPath == "" {

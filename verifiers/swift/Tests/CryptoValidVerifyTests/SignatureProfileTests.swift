@@ -69,4 +69,14 @@ final class SignatureProfileTests: XCTestCase {
         XCTAssertEqual(r.verdict, "PASS"); XCTAssertEqual(r.pq_not_checked, 3)
         XCTAssertNil(CryptoValidVerifier.verify(ledgerText: text).pq_not_checked)
     }
+
+    func testCompositeLayerIsCounted() throws {
+        // SPEC v0.18 §34: closed schema and canonical form know the two fields; the layer is counted, not checked
+        let dir = Bundle.module.resourceURL!.appendingPathComponent("Vectors").appendingPathComponent("signatures")
+        let text = try String(contentsOf: dir.appendingPathComponent("signed_valid.jsonl"), encoding: .utf8)
+        let co = text.split(separator: "\n").map { $0.dropLast() + ",\"signature_composite\":\"AAAA\",\"signer_composite\":\"AAAA\"}" }.joined(separator: "\n")
+        let r = CryptoValidVerifier.verify(ledgerText: co)
+        XCTAssertEqual(r.verdict, "PASS"); XCTAssertEqual(r.composite_not_checked, 3)
+        XCTAssertNil(CryptoValidVerifier.verify(ledgerText: text).composite_not_checked)
+    }
 }

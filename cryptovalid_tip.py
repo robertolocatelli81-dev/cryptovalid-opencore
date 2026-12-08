@@ -202,7 +202,7 @@ def write_tip(out: str, keyfile: str, entries: int, ledger_id: str, tip_sha256: 
             from cryptography.hazmat.primitives.asymmetric import mldsa   # a KMS alias re-pointed between GetPublicKey and Sign
             mldsa.MLDSA65PublicKey.from_public_bytes(base64.b64decode(pq_backend.public_key_b64)).verify(pq_sig, payload)
         except ImportError:
-            raise RuntimeError("hybrid tip signing needs cryptography >= 50 (ML-DSA) to self-verify the post-quantum signature")
+            raise RuntimeError("hybrid tip signing needs cryptography >= 48 (ML-DSA) to self-verify the post-quantum signature")
         tip["signature_pq_hex"] = pq_sig.hex()
         tip["log_pq_pubkey_b64"] = pq_backend.public_key_b64
     write_output(out, json.dumps(tip, separators=(",", ":"), sort_keys=True))   # 0.20.3: random O_EXCL temporary, fsync, rename
@@ -289,7 +289,7 @@ def verify_tip_signature(tip: Dict, trusted_pubkey_hex: Optional[str], trusted_p
             mldsa.MLDSA65PublicKey.from_public_bytes(raw_pk).verify(bytes.fromhex(sig_pq), payload)   # empty context
             pq = True
         except ImportError:
-            return {"ok": False, "why": "pq_unverifiable: ML-DSA-65 needs cryptography >= 50 (a required post-quantum layer cannot be checked here)", "trusted": True, "pq_protected": None}
+            return {"ok": False, "why": "pq_unverifiable: ML-DSA-65 needs cryptography >= 48 (a required post-quantum layer cannot be checked here)", "trusted": True, "pq_protected": None}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "why": f"tip post-quantum signature invalid: {type(e).__name__}", "trusted": True, "pq_protected": False}
     elif tip.get("signature_pq_hex"):

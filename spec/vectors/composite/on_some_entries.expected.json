@@ -1,0 +1,19 @@
+{
+ "composite": {
+  "failures": [
+   {
+    "idx": 2,
+    "reason": "composite_missing"
+   }
+  ],
+  "status": "invalid",
+  "verdict": "FAIL"
+ },
+ "count_only": {
+  "carrying": 2,
+  "chain_verdict": "PASS"
+ },
+ "input": "on_some_entries.jsonl",
+ "pin": null,
+ "require": false
+}

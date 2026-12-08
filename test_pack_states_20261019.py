@@ -318,7 +318,7 @@ class TestProducerSignature(_Pack):
         self.assertEqual(self.st(r, "producer_signature"), ("contradicted", ["self_asserted", "signature_invalid"]))
         self.assertFalse(r["valid"])
 
-    @unittest.skipUnless(_mldsa(), "ML-DSA-65 needs cryptography >= 50")
+    @unittest.skipUnless(_mldsa(), "ML-DSA-65 needs cryptography >= 48")
     def test_hybrid_pinned_verified_unpinned_self_asserted(self):
         led, k, pub, pqpub = self.signed_ledger(pq=True)
         p = self.build(led, sign_key=k, pq_pubkey_b64=pqpub, signer_pubkey_hex=pub)

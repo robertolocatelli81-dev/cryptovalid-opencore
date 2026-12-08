@@ -32,14 +32,14 @@ public class CvVerify {
     static final String GENESIS = "0".repeat(64);
     static final String TIP_KIND = "cryptovalid_tip/1";
     static final Set<String> TIP_MEMBERS = Set.of("kind", "entries", "ledger_id", "tip_sha256", "ts", "log_pubkey_hex", "signature_hex", "signature_pq_hex", "log_pq_pubkey_b64");
-    static final Set<String> ATTEST = Set.of("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token");   // SPEC \u00a73; tsa_token since 0.20.2
+    static final Set<String> ATTEST = Set.of("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token", "signature_composite", "signer_composite");   // SPEC \u00a73; tsa_token since 0.20.2, the last two since SPEC v0.18 \u00a734
     // SPEC_EVIDENCE_FORMAT \u00a72.1 (2026-10-10): the CLOSED entry schema (core + optional fields of \u00a72), as verifier.py ENTRY_KEYS.
     // A top-level key outside it is the named failure `unknown_field:<keys>`, never a silent PASS (measured 2026-10-11 on this
     // verifier: an extra top-level key with self_hash recomputed over it was PASS with no trace). Keys inside `data` stay free (\u00a74).
     // SPEC v0.17 \u00a72.1 (2026-12-06): the core fields, in code-point order; each one present in every entry, an absent one is
     // the named failure `missing_field:<keys>` (an entry without `ts` or `data`, self_hash recomputed, was PASS until then)
     static final String[] CORE_KEYS = {"data", "idx", "prev_hash", "self_hash", "ts"};
-    static final Set<String> ENTRY_KEYS = Set.of("idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq");
+    static final Set<String> ENTRY_KEYS = Set.of("idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq", "signature_composite", "signer_composite");
     static final byte[] ED_SPKI = hex("302a300506032b6570032100");
     static final byte[] MLDSA65_SPKI = hex("308207b2300b0609608648016503040312038207a100");
     static final Pattern TS = Pattern.compile("^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\\.([0-9]{1,9}))?(Z|[+-][0-9]{2}:[0-9]{2})$");
@@ -462,9 +462,13 @@ public class CvVerify {
         // 0.21.0 (SPEC v0.4 \u00a75 step 5, signature profile): the layer is any of the four signature fields in any entry (until
         // 0.20.3 only "signature"), and a layer that does not verify is a FAIL with or without a key (until 0.20.3 only with -pubkey)
         boolean hasSig = false;
-        for (Obj o : objects) if (o != null && (o.vals.containsKey("signature") || o.vals.containsKey("signer") || o.vals.containsKey("signature_pq") || o.vals.containsKey("signer_pq"))) { hasSig = true; break; }
+        for (Obj o : objects) if (o != null && (o.vals.containsKey("signature") || o.vals.containsKey("signer") || o.vals.containsKey("signature_pq") || o.vals.containsKey("signer_pq") || o.vals.containsKey("signature_composite") || o.vals.containsKey("signer_composite"))) { hasSig = true; break; }
         if (hasSig || !epk.isEmpty() || !epq.isEmpty()) {
             Map<String, Object> sc = signatures(objects, epk, epq, reqPQ);
+            // SPEC v0.18 \u00a734: the composite layer needs an ML-DSA context, which the JDK's ML-DSA has not: counted, not verified
+            int composite = 0;
+            for (Obj o : objects) if (o != null && (o.vals.containsKey("signature_composite") || o.vals.containsKey("signer_composite"))) composite++;
+            if (composite > 0) sc.put("composite_not_checked", composite);
             v.put("signatures", sc);
             Object pqp = sc.get("pq_protected");
             if ((!epk.isEmpty() || !epq.isEmpty()) && (!(Boolean) sc.get("ok") || (!epq.isEmpty() && !Boolean.TRUE.equals(pqp)))) {

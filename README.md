@@ -19,7 +19,7 @@ public time-stamping services, see [NOTICE](NOTICE)), offline once installed and
 `openssl`:
 
 ```bash
-pip install 'cryptovalid-opencore[sign]==0.30.1'
+pip install 'cryptovalid-opencore[sign]==0.31.0'
 git clone --depth 1 https://github.com/robertolocatelli81-dev/cryptovalid-opencore && cd cryptovalid-opencore/spec/vectors/beacon/nist
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030303.json --previous pulse_2030302.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['bounds']['not_before'], r['entry']['payment'])"
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030302.json --previous pulse_2030301.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['reason'])"
@@ -138,7 +138,8 @@ repository stays in the repository and in the wheel, is still run by the same CI
 `fundcert_crosssource.py` has no test of its own), and is marked **experimental** in its module docstring: no new
 scope is added to it. On 2026-11-15 `cryptovalid_checkpoint.py` and `cryptovalid_merkle.py` moved from the experimental
 modules to the core, so that they verify the checkpoints of static CT logs (SPEC §13) and read the tiles of C2SP tiled
-logs (SPEC §14); until that date they carried the same "no new scope" mark.
+logs (SPEC §14); until that date they carried the same "no new scope" mark. In 0.31.0 `cryptovalid_composite.py`
+moved to the core in the same way, because it now signs the composite layer of an entry (SPEC §34).
 
 | Core | What it is |
 |---|---|
@@ -146,6 +147,7 @@ logs (SPEC §14); until that date they carried the same "no new scope" mark.
 | `verifier.py` | stdlib-only reference verifier (SHA-256 / SHA3-256 chains, strict JSON profile, signed tip check) |
 | `cryptovalid_tip.py`, `ed25519_order.py` | signed chain tip (`cryptovalid_tip/1`); refusal of small- and mixed-order Ed25519 keys and R |
 | `signer.py`, `cryptovalid_kms.py` | per-entry Ed25519 (+ optional ML-DSA-65) signatures; keys in a PKCS#11 HSM, AWS KMS, Vault Transit or a Nitrokey NetHSM |
+| `cryptovalid_composite.py` | composite ML-DSA signatures of RFC 10073: verification of ML-DSA-65 with Ed25519, ECDSA P-256 or P-384 (SPEC §29, since 0.29.0); signing with `id-MLDSA65-ECDSA-P384-SHA512` for the composite layer of an entry (SPEC §34, since 0.31.0) |
 | `cryptovalid_tsa.py` | RFC 3161 timestamp client and token check |
 | `cryptovalid_net.py` | the one rule every module follows when it opens a URL: schemes closed per caller (https; plain http only where the caller allows it), a loopback endpoint never asked through a proxy (since 2026-11-15) |
 | `cryptovalid_merkle.py` (SPEC §9, §14) | RFC 6962 inclusion and consistency proofs; the tiles of C2SP tiled logs (tlog-tiles, static-ct-api: hash tiles, partial tiles, data tiles, entry bundles) checked against a checkpoint (since 2026-11-15) |
@@ -168,7 +170,6 @@ logs (SPEC §14); until that date they carried the same "no new scope" mark.
 | Integrity metadata (W3C SRI, as SD-JWT VC `#integrity` claims) and HTTP digests (RFC 3230, RFC 9530), since 0.26.0 | `cryptovalid_sri.py`, `cryptovalid_httpdigest.py` |
 | SLH-DSA (FIPS 205) archival anchors `omega-slhdsa-anchor-v2`, verification only (SPEC §24; the `slh` extra), since 0.29.0 | `cryptovalid_slhdsa.py` |
 | DSSE envelopes with in-toto Statements (GitHub and Sigstore attestations), verification only (SPEC §25), since 0.29.0 | `cryptovalid_dsse.py` |
-| Verification of composite ML-DSA signatures (RFC 10073: ML-DSA-65 with Ed25519, ECDSA P-256 or P-384; SPEC §29), since 0.29.0 | `cryptovalid_composite.py` |
 | Behavioural anomalies on the actor-resource graph of a ledger (heat kernel, shuffle null, max-T; read-only, candidates for investigation, never a verdict; the `anomaly` extra, numpy), since 0.30.0 (2026-12-06) | `cryptovalid_anomaly.py` |
 | Auditor report (HTML/PDF) | `cryptovalid_report.py` |
 | Regulatory profiles (SPEC §8) | `refresh_regulatory.py`, `spec/regulatory_profiles.json` |
@@ -212,6 +213,14 @@ receipt says `classical_status: unpinned`: the signatures were checked against t
 requires both layers. The FIPS 204 context is empty, so the JDK, OpenSSL 3.5 and Go verify the same bytes. The
 ML-DSA-65 layer of entries and tip is checked by Python, Go (≥ 1.27) and Java (JDK 24+); JS, Rust and Swift report it
 as unchecked.
+
+**Composite layer (opt-in, SPEC §34):** `keygen --composite` also writes an `id-MLDSA65-ECDSA-P384-SHA512` key of
+RFC 10073 (`<keyfile>.composite`); `sign --composite-key` adds `signature_composite` / `signer_composite` to every
+entry, over the same `self_hash`; `verify --composite-pubkey <b64> --require-composite` requires a valid composite
+signature on every entry by the pinned key. A composite key whose ML-DSA half is also the `signer_pq` key is refused
+(`composite_key_reuse`). The layer is verified by Python and Go (≥ 1.27, crypto/mldsa with a context); the JDK's
+ML-DSA takes no context, so Java, like JS, Rust, Swift and `verifier.py`, counts it as unchecked. The vectors are in
+`spec/vectors/composite/`.
 
 **Keys in an HSM or KMS** (`cryptovalid_kms.py`): the signature is delegated to a backend where the key is not
 exportable; the format and the verifier do not change.
@@ -336,7 +345,7 @@ listed in its `SHA256SUMS`; earlier releases are on GitHub and the index below o
 ### In a GitHub Actions workflow
 
 ```yaml
-- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.30.1
+- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.31.0
   with:
     args: auto evidence/
 ```

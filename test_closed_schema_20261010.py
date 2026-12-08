@@ -72,7 +72,8 @@ class TestClosedSchema(unittest.TestCase):
         self.assertEqual(r["verdict"], "PASS")       # SPEC §4: data is domain-specific
 
     def test_optional_fields_stay_in_schema(self):
-        self.assertTrue({"signature", "signer", "tsa_token", "signature_pq", "signer_pq"} <= set(V.ENTRY_KEYS))
+        self.assertTrue({"signature", "signer", "tsa_token", "signature_pq", "signer_pq", "signature_composite",
+                         "signer_composite"} <= set(V.ENTRY_KEYS))
 
     def test_tsa_token_is_an_attestation_outside_the_content_hash(self):
         # SPEC §2/§3 (12/10/2026, 0.20.2): tsa_token is an RFC 3161 token over self_hash, so it cannot be inside the bytes
@@ -91,7 +92,8 @@ class TestClosedSchema(unittest.TestCase):
         self.assertEqual(V.verify_ledger(self._write("tsa_ctl.jsonl", self.entries))["verdict"], "PASS")   # positive control
         import signer as SG   # the signer's content check uses the same list (contenuto -> self_hash -> firma)
         self.assertTrue(SG._content_self_hash_ok(attached[1])); self.assertFalse(SG._content_self_hash_ok(one[0]))
-        self.assertEqual(set(SG.ATTEST), {"self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token"})
+        self.assertEqual(set(SG.ATTEST), {"self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token",
+                                          "signature_composite", "signer_composite"})   # the last two since SPEC v0.18 §34
 
     def test_manifest_unknown_keys_are_a_named_fail(self):
         base = self._write("base.jsonl", self.entries)

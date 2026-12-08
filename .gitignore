@@ -8,3 +8,6 @@ dist/
 build/
 verifiers/rust/target/
 verifiers/swift/.build/
+
+# JVM crash logs (a verifier run under a memory limit writes them in the working directory)
+hs_err_pid*.log

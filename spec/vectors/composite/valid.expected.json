@@ -1,0 +1,14 @@
+{
+ "composite": {
+  "failures": [],
+  "status": "unpinned",
+  "verdict": "PASS"
+ },
+ "count_only": {
+  "carrying": 3,
+  "chain_verdict": "PASS"
+ },
+ "input": "valid.jsonl",
+ "pin": null,
+ "require": false
+}

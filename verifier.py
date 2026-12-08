@@ -60,7 +60,8 @@ from typing import Dict, List, Optional
 
 GENESIS_PREV = "0" * 64
 SUPPORTED_ALGOS = ("sha256", "sha3_256")
-ENTRY_KEYS = frozenset({"idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq"})   # SPEC §2.1: the closed entry schema
+ENTRY_KEYS = frozenset({"idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq",
+                        "signature_composite", "signer_composite"})   # SPEC §2.1: the closed entry schema
 CORE_KEYS = ("idx", "ts", "data", "prev_hash", "self_hash")   # SPEC v0.17 §2.1: each one present in every entry
 
 
@@ -536,6 +537,7 @@ _HEX_SEED = re.compile(r"[0-9A-Fa-f]{64}\Z")
 _PEM_KEY = re.compile(rb"^[ \t]*-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----", re.M)   # at a line start: not inside a JSON string
 _KEYS_READ = set()   # SHA-256 of the key files this process read (read_key_text): what an output never replaces
 HEX_SEED = "a 32-byte hex seed (the key file of signer.py keygen)"
+COMPOSITE_KEY = "a composite private key (the key file of signer.py keygen --composite)"
 
 
 def _der_private_key(der: bytes) -> Optional[str]:
@@ -559,8 +561,9 @@ def _der_private_key(der: bytes) -> Optional[str]:
 
 def private_key_shape(data: bytes) -> Optional[str]:
     """What private key `data` holds, or None: the 32-byte hex seed of `signer.py keygen` (the whole file, white space
-    around it), a PEM, OpenSSH or OpenPGP armoured private key, a private key in DER or in base64 (`keygen --pq`), a JWK
-    or JWKS with a private member `d`. SPEC §32 rules 2 and 3."""
+    around it), a PEM, OpenSSH or OpenPGP armoured private key, a private key in DER or in base64 (`keygen --pq`), the
+    base64 of a composite private key (`keygen --composite`, SPEC §34 rule 4), a JWK or JWKS with a private member `d`.
+    SPEC §32 rules 2 and 3."""
     if _PEM_KEY.search(data):
         return "a PEM private key"
     try:
@@ -578,9 +581,13 @@ def private_key_shape(data: bytes) -> Optional[str]:
         return "a JWK with the private member d" if any(isinstance(k, dict) and "kty" in k and "d" in k for k in keys) else None
     try:
         import base64 as _b64
-        return _der_private_key(_b64.b64decode("".join(text.split()), validate=True)) if text else None
+        raw = _b64.b64decode("".join(text.split()), validate=True) if text else b""
     except ValueError:
         return None
+    # SPEC §34 rule 4: the 32-byte seed, then ECPrivateKey (RFC 5915) for secp384r1 without publicKey, one 64-byte layout
+    if len(raw) == 96 and raw[32:39] == b"\x30\x3e\x02\x01\x01\x04\x30" and raw[87:] == b"\xa0\x07\x06\x05\x2b\x81\x04\x00\x22":
+        return COMPOSITE_KEY
+    return _der_private_key(raw) if raw else None
 
 
 def _key_bytes(path: str) -> Optional[bytes]:
@@ -920,6 +927,15 @@ class Parser(argparse.ArgumentParser):
                 and kw.get("action", "store") in ("store", "append") and kw.get("default") != ""):
             kw["type"] = nonempty
         return super().add_argument(*names, **kw)
+
+    def _get_values(self, action, arg_strings):
+        """CPython before 3.13 drops a value that is "--" (`--pubkey=--`): the option then read as absent, so a pin
+        vanished (PASS, exit 0) and a signing key was left out; a path given as a second "--" became a list. An
+        argument that takes one value and got none is refused."""
+        values = super()._get_values(action, arg_strings)
+        if action.nargs is None and values == []:
+            self.error(f"argument {argparse._get_action_name(action)}: expected one argument")
+        return values
 
     def print_help(self, file=None):
         if file is not None:
@@ -1440,8 +1456,10 @@ def canonical_payload(entry: Dict) -> bytes:
     aggiunte DOPO (signature/signer): il self_hash impegna il CONTENUTO, la firma impegna il self_hash.
     Così un ledger firmato supera comunque la verifica di hash stdlib-only, senza toccare le firme."""
     # attestation fields (outside the content hash): classical and, since 0.12.0, the ML-DSA-65 companion; since 0.20.2
-    # tsa_token too (SPEC §2: an RFC 3161 token over self_hash cannot sit inside the bytes self_hash is computed from)
-    d = {k: v for k, v in entry.items() if k not in ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token")}
+    # tsa_token too (SPEC §2: an RFC 3161 token over self_hash cannot sit inside the bytes self_hash is computed from);
+    # since v0.18 the composite layer of §34
+    d = {k: v for k, v in entry.items() if k not in ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token",
+                                                    "signature_composite", "signer_composite")}
     return json.dumps(d, sort_keys=True, separators=(",", ":")).encode()
 
 
@@ -1805,7 +1823,8 @@ def _verify_ledger(path, algo, tip, trusted_pubkey_hex, require_tip, tip_not_bef
 
     # 0.21.0 (SPEC v0.4 §5 step 5): this verifier does not check signatures; when the ledger carries a signature layer it
     # says how many entries carry one (only then, so the receipt of a ledger without signatures is the one of 0.20.3)
-    signed_n = sum(1 for e in entries if isinstance(e, dict) and any(k in e for k in ("signature", "signer", "signature_pq", "signer_pq")))
+    signed_n = sum(1 for e in entries if isinstance(e, dict) and any(k in e for k in ("signature", "signer", "signature_pq", "signer_pq",
+                                                                                "signature_composite", "signer_composite")))
     if signed_n:
         receipt["signatures_not_checked"] = signed_n
 

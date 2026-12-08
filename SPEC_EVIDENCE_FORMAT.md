@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.17 (2026-12-06; v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.18 (2026-12-08; v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -52,6 +52,8 @@ line read "verified when present", which `verifier.py` and the Rust verifier do 
 | `tsa_token` | base64 | RFC 3161 timestamp token over `self_hash` (message imprint = its 32 bytes); outside the canonical form since 0.20.2 (§3) |
 | `signature_pq` | base64 | ML-DSA-65 signature over the `self_hash` string (its UTF-8 bytes), by `signer_pq` (hybrid ledgers, `signer.py`) |
 | `signer_pq` | base64 | ML-DSA-65 public key of the recording party |
+| `signature_composite` | base64 | composite signature of RFC 10073, `id-MLDSA65-ECDSA-P384-SHA512`, over the `self_hash` string (its UTF-8 bytes), by `signer_composite` (since v0.18, §34) |
+| `signer_composite` | base64 | composite public key of the recording party, 2049 bytes (since v0.18, §34) |
 
 ### 2.1 Closed entry schema (NORMATIVE since v0.3; written 2026-10-10 as v0.2.1)
 
@@ -228,7 +230,8 @@ forces a boolean where reality had none.
    mismatch → FAIL.
 3. Check the chain rule for every entry → any mismatch → FAIL.
 4. Check `idx == position` for every entry → any mismatch → FAIL.
-5. If any entry carries a signature field (`signature`, `signer`, `signature_pq`, `signer_pq`): verify Ed25519 over the
+5. If any entry carries a signature field (`signature`, `signer`, `signature_pq`, `signer_pq`, and since v0.18
+   `signature_composite`, `signer_composite`, whose layer is §34's): verify Ed25519 over the
    `self_hash` string (its UTF-8 bytes) for every entry — the **signature profile**, NORMATIVE for a verifier that performs
    this step since v0.4: a layer that does not verify (an entry unsigned or partly signed, a signature broken or malformed,
    a key or an R refused below) is a FAIL, with or without a pinned key, and the failing entries are named. The public key
@@ -453,6 +456,9 @@ v0.17 (2026-12-06, cryptovalid-opencore 0.30.0) makes §2.1 require every core f
 `bad_type_ts`, `bad_type_data`), and writes in §1 the line-end rule the verifiers already applied (CRLF accepted). Not
 additive: a ledger whose entry lacks `ts` or `data`, or carries them with another JSON type, turns from PASS to FAIL in
 the six verifiers and in `signer.py verify`; every other input keeps its verdict.
+v0.18 (2026-12-08) adds §34, the composite signature of an entry (`signature_composite`, `signer_composite`,
+`id-MLDSA65-ECDSA-P384-SHA512` of RFC 10073), signed by `signer.py` and verified by `signer.py verify` and Go.
+Additive: a ledger without the two fields keeps its verdict.
 
 ## 7. Conformance (normative)
 
@@ -1062,7 +1068,8 @@ Rules of this format (NORMATIVE since v0.8):
    reader who needs "both or nothing" inside one signature value needs the composite, not this format.
 
 Since v0.15 (§29) `cryptovalid_composite.py` verifies composite signatures of RFC 10073 for three ML-DSA-65
-algorithms; it signs nothing, and the hybrid of this section stays what it is. Until v0.15: nothing in this repository
+algorithms, and since v0.18 (§34) an entry can carry a composite signature of one of them,
+`id-MLDSA65-ECDSA-P384-SHA512`, in its own two fields and under its own key; the hybrid of this section stays what it is. Until v0.15: nothing in this repository
 implemented RFC 10073. The test builds composite signatures with a helper
 of its own and checks that helper against the two signatures of Appendix E for `id-MLDSA65-Ed25519-SHA512` (they
 verified on 2026-11-15), read since v0.15 from the RFC's text in `spec/vectors/rfc10073/` (§29 rule 5).
@@ -2734,12 +2741,12 @@ file, this verifier follows the draft's text:
 
 ## 29. Verification of a composite ML-DSA signature, RFC 10073 (NORMATIVE since v0.15, 2026-11-23)
 
-`cryptovalid_composite.py` (experimental module) verifies a signature of RFC 10073, *Composite Module-Lattice-Based
+`cryptovalid_composite.py` (experimental module until 0.30.1, core since 0.31.0) verifies a signature of RFC 10073, *Composite Module-Lattice-Based
 Digital Signature Algorithm (ML-DSA) for Use in X.509 Public Key Infrastructure* (Proposed Standard, November 2026;
 rfc-editor.org read on 2026-11-23: not obsoleted, not updated; one erratum, 9300, Reported on 2026-11-10, on the
-`CODE STARTS` tag of the ASN.1 module of §7, which this section does not use). It does not sign,
-and nothing in this format is signed with it: §15 stays, the hybrid of this format is not a composite. This section
-was written before the code.
+`CODE STARTS` tag of the ASN.1 module of §7, which this section does not use). Until v0.17 it did not sign and
+nothing in this format was signed with it; since v0.18 it signs `id-MLDSA65-ECDSA-P384-SHA512` for the composite layer
+of an entry (§34). §15 stays, the hybrid of this format is not a composite. This section was written before the code.
 
 1. **Algorithms** (RFC 10073 §6), each by its name or its OID: `id-MLDSA65-Ed25519-SHA512` (1.3.6.1.5.5.7.6.48),
    `id-MLDSA65-ECDSA-P256-SHA512` (1.3.6.1.5.5.7.6.45, ecdsa-with-SHA256 on secp256r1) and
@@ -2836,7 +2843,7 @@ review of 0.29.0 for this one class.
 2. **A key is not a ledger.** Before rule 1, a file of at most 1 MiB that is a private key is refused as one, and so is
    the `--sign-key` file itself under any name. The forms: 64 hexadecimal digits alone (the seed of `signer.py keygen`);
    a line `-----BEGIN ... PRIVATE KEY-----` or `... PRIVATE KEY BLOCK-----`; PKCS#8 (not encrypted), PKCS#1, SEC 1 or PKCS#12 in DER, or
-   their base64; a JWK or JWKS with a member `d` beside `kty`. The key given with `--sign-key` is read before anything is
+   their base64; the base64 of a composite private key of §34 rule 4 (since v0.18); a JWK or JWKS with a member `d` beside `kty`. The key given with `--sign-key` is read before anything is
    written.
 3. **An output never replaces a key.** An output path at which a file stands is refused (exit 74, the file intact) when
    the file is, byte for byte, a key file the process has read (whatever its name: a link, a hard link, another letter
@@ -2847,7 +2854,7 @@ review of 0.29.0 for this one class.
    key nor read by the command is not recognised. `cryptovalid_scitt register` and `cryptovalid_witness cosign` compare their
    output with their key files before they change the ledger or the state.
 4. **A key that cannot be used is an error of use.** A key file that is not what the command reads (not text, not a
-   32-byte hexadecimal seed, not the base64 of a PKCS#8 key) ends in a one-line refusal without a traceback, and the
+   32-byte hexadecimal seed, not the base64 of a PKCS#8 key or, for `--composite-key`, of a composite key) ends in a one-line refusal without a traceback, and the
    message does not hold the content.
 5. **An argument that can be a secret is not repeated.** Where a usage error (exit 2: an option that does not exist, a
    value that is not accepted) repeats an argument of the command line, a run of 43 or more hexadecimal or base64 digits
@@ -2881,3 +2888,61 @@ manifest does not list it, but it is in the folder).
 names) departs from chance on the actor-resource graph (its docstring gives the method and what was measured). It is not
 a verification step: it adds nothing to §5, changes no verdict, writes nothing, and a ledger it flags may be a valid
 chain while a ledger it does not flag may be a broken one. Its output is a list of candidates for investigation.
+
+## 34. A composite signature of an entry, `id-MLDSA65-ECDSA-P384-SHA512` (NORMATIVE since v0.18, 2026-12-08)
+
+The hybrid of §15 signs with two independent keys whose signatures can be separated: an entry stripped of
+`signature_pq` still carries a valid Ed25519 signature (§15 rule 4), and Ed25519 (128-bit) and ML-DSA-65 (192-bit) are
+not at the same level. This section adds a third, optional layer: one signature value of RFC 10073 (status read on
+rfc-editor.org on 2026-12-08: Proposed Standard, November 2026, not obsoleted, not updated, one erratum, 9300,
+Reported, on the ASN.1 tag of §7, which this section does not use) whose two components, ML-DSA-65 and ECDSA P-384,
+are both at 192 bits and valid only together. This section was written before the code.
+
+1. **Fields.** Two optional fields of §2, outside the canonical form (§3) like the others, present together or not at
+   all:
+
+   | Field | Type | Meaning |
+   |---|---|---|
+   | `signature_composite` | base64 | `Composite-ML-DSA<id-MLDSA65-ECDSA-P384-SHA512>.Sign(sk, M, ctx)` of RFC 10073 §3.2 with M the UTF-8 bytes of the `self_hash` string and ctx empty: `mldsaSig \|\| tradSig` (§4.3), 3309 bytes then an `Ecdsa-Sig-Value` in DER |
+   | `signer_composite` | base64 | the composite public key of RFC 10073 §4.1: the 1952 bytes of ML-DSA-65 then the uncompressed P-384 point (97 bytes), 2049 bytes |
+
+   One algorithm only, `id-MLDSA65-ECDSA-P384-SHA512` (OID 1.3.6.1.5.5.7.6.46): the field carries no algorithm name and
+   another algorithm needs a new version of this section. Base64 is the standard alphabet with padding (RFC 4648 §4),
+   as for `signature_pq`; another alphabet, missing padding or a byte outside it is malformed.
+2. **Verification** is §29 (RFC 10073 §3.3) applied to these bytes: closed key and signature, ML-DSA-65 over `M'` with
+   the Label as context and ECDSA with SHA-384 over `M'`, valid if and only if both are. Step 5 of §5 covers the layer:
+   a verifier that performs step 5 verifies it on every entry when any entry carries one of the two fields, and the
+   layer is a FAIL when an entry lacks it, carries one field without the other, or carries a value that does not
+   verify; the failing entries are named. A pinned composite key (`--composite-pubkey`, base64 of the 2049 bytes)
+   turns a valid signature by another key into a FAIL; without a pin a valid signature by any key is a PASS, as for
+   Ed25519 (§5 step 5). A pin also requires the layer: a ledger without it is then a FAIL (`composite_missing`), as
+   `--pq-pubkey` requires the ML-DSA layer. `--require-composite` states that requirement and is refused without the
+   pin, as `--require-pq` is. A field present with the value `null`, or with a value that is not a
+   string, is a field present (`composite_partial`), not an absent one. A layer present but not verifiable where it is
+   read (a `cryptography` without ML-DSA, `signer.py` vendored without `cryptovalid_composite.py`, a Go below 1.27) is
+   a FAIL when pinned or required and is reported as `unverifiable` otherwise, as the ML-DSA layer is: its signatures
+   are then not verified, and a broken one is not seen. Without `cryptography` at all `signer.py verify` verifies no
+   layer and ends in an error, as before.
+3. **Keys do not move** (§15 rule 3, §29 rule 4; RFC 10073 §5.3, §9.3). An entry whose composite key has, as its
+   ML-DSA-65 half, the `signer_pq` of the same entry is a FAIL named `composite_key_reuse`: the same key would sign
+   two constructions. The ECDSA half cannot equal an Ed25519 `signer`.
+4. **Signing.** `signer.py` signs the layer with a composite private key in a file: the serialisation of RFC 10073
+   §4.2, the 32-byte ML-DSA seed then the P-384 key as ECPrivateKey (RFC 5915) in DER with the curve's OID as
+   `parameters` and without `publicKey` (Appendix B). Any other content (another length, another curve, a
+   `publicKey` member, BER) is refused before signing. Each signature is verified with the composite public key
+   before it is written, as `signer.py` already does for the other two layers. Keys in a KMS or HSM are not supported
+   for this layer. The key file is a private key of §32: its base64 form (96 bytes, the ECPrivateKey framing at byte
+   32) is one of the forms of §32 rule 2, so an output never replaces it (§32 rule 3), and a file that does not hold
+   one is refused in one line (§32 rule 4).
+5. **Who performs it.** `signer.py verify` and the Go verifier verify the layer (Go: `crypto/mldsa` with
+   `Options.Context`, Go 1.27, pkg.go.dev read on 2026-12-08). The ML-DSA component of a composite needs a context
+   string (the Label); the JDK's ML-DSA has none (JEP 497; the JDK 27 Standard Algorithm Names, read on 2026-12-08,
+   name none), so the Java verifier does not verify it. The other verifiers accept the two fields in the closed schema
+   (§2.1) and count the entries that carry them: `verifier.py` and Rust in `signatures_not_checked`, Java, JS and Swift
+   in `composite_not_checked`. A ledger whose composite signature is broken is PASS there.
+6. **Vectors.** The signatures of Appendix E of RFC 10073 for `id-MLDSA65-ECDSA-P384-SHA512` (read from
+   `spec/vectors/rfc10073/rfc10073.txt`, §29 rule 5) fix verification; the vectors of `spec/vectors/composite/` are
+   ledgers with the layer valid, broken, partial, with key reuse and signed by another key.
+
+Additive: a ledger without the two fields keeps its verdict in every verifier. Until v0.17 the two fields were
+unknown top-level keys, FAIL with `unknown_field`.

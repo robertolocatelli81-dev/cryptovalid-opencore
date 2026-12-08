@@ -434,7 +434,7 @@ def manifest_signed_message(pack_format: str, digest_hex: str) -> bytes:
     if pack_format == PACK_FORMAT_1_1:
         return digest_hex.encode()
     return (MANIFEST_SIGNATURE_DOMAIN + ":" + digest_hex).encode()
-_SIG_FIELDS = ("signature", "signer", "signature_pq", "signer_pq")   # SPEC §5 step 5: any of them opens the layer
+_SIG_FIELDS = ("signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite")   # SPEC §5 step 5: any of them opens the layer
 
 
 def _subject(elements: List[tuple]) -> Dict:

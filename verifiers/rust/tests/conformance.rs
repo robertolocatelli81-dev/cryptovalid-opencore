@@ -233,3 +233,23 @@ fn signature_vectors_are_counted_not_checked() {
     assert_eq!(plain.signatures_not_checked, 0);
     assert!(!plain.to_json().contains("signatures_not_checked"));
 }
+
+#[test]
+fn composite_layer_is_counted_not_checked() {
+    // SPEC v0.18 §34: the two fields are in the closed schema and outside the canonical form; this verifier does not
+    // check the layer, it counts the entries in signatures_not_checked (every entry of these vectors is signed)
+    let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/composite"));
+    let mut count = 0;
+    for entry in fs::read_dir(dir).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let text = fs::read_to_string(&p).unwrap();
+        let r = verify_ledger(&text, None);
+        assert_eq!(r.verdict, "PASS", "{}", p.display());
+        assert_eq!(r.signatures_not_checked, text.lines().filter(|l| !l.trim().is_empty()).count(), "{}", p.display());
+        count += 1;
+    }
+    assert!(count >= 19, "composite vectors: {}", count);
+}

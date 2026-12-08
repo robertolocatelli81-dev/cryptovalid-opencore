@@ -1,0 +1,19 @@
+{
+ "composite": {
+  "failures": [
+   {
+    "idx": 0,
+    "reason": "composite_key_reuse"
+   }
+  ],
+  "status": "invalid",
+  "verdict": "FAIL"
+ },
+ "count_only": {
+  "carrying": 3,
+  "chain_verdict": "PASS"
+ },
+ "input": "key_reuse.jsonl",
+ "pin": null,
+ "require": false
+}

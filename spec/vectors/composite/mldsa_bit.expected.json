@@ -1,0 +1,19 @@
+{
+ "composite": {
+  "failures": [
+   {
+    "idx": 1,
+    "reason": "bad_composite_signature:MLDSA_SIGNATURE_INVALID"
+   }
+  ],
+  "status": "invalid",
+  "verdict": "FAIL"
+ },
+ "count_only": {
+  "carrying": 3,
+  "chain_verdict": "PASS"
+ },
+ "input": "mldsa_bit.jsonl",
+ "pin": null,
+ "require": false
+}

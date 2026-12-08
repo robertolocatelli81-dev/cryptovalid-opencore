@@ -48,10 +48,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TREE = os.path.dirname(HERE)
 
 # SPEC §2 core + optional fields (the closed schema of §2.1), copied from the SPEC tables — not read from a verifier
-ENTRY_KEYS = ("idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq")
+ENTRY_KEYS = ("idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq",
+              "signature_composite", "signer_composite")   # the last two: SPEC v0.18 §34
 CORE = ("idx", "ts", "data", "prev_hash")
 REQUIRED = ("data", "idx", "prev_hash", "self_hash", "ts")   # SPEC v0.17 §2.1: present in every entry (code-point order)
-ATTEST = ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token")   # outside the canonical form (§3; tsa_token since 0.20.2)
+ATTEST = ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token", "signature_composite", "signer_composite")   # outside the canonical form (§3; tsa_token since 0.20.2)
 
 
 def canon(o):
@@ -85,7 +86,7 @@ def base_ledgers():
 
 
 # ---------------------------------------------------------------- random material
-KNOWN_VARIANTS = ["Idx", "TS", "Data", "PREV_HASH", "Self_Hash", "idx2", "data_", "self_hash ", " idx", "idx​", "tsa", "signer_pq2", "signatures"]
+KNOWN_VARIANTS = ["Idx", "TS", "Data", "PREV_HASH", "Self_Hash", "idx2", "data_", "self_hash ", " idx", "idx​", "tsa", "signer_pq2", "signatures", "signer_composite2", "Signature_composite"]
 JS_SPECIAL = ["__proto__", "constructor", "prototype", "toString", "hasOwnProperty", "valueOf", "__defineGetter__"]
 UNICODE_KEYS = ["clé", "ключ", "鍵", "🔑", "ﬁeld", "Á", " ", "ｉｄｘ"]
 ODD_KEYS = ["", "0", "-1", "a b", "data.x", "a\"b", "a\\b", "a\nb", "a\tb", "\u0000", "x" * 40, "unknown_field", "verdict"]

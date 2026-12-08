@@ -1,0 +1,19 @@
+{
+ "composite": {
+  "failures": [
+   {
+    "idx": 1,
+    "reason": "malformed_composite_field"
+   }
+  ],
+  "status": "invalid",
+  "verdict": "FAIL"
+ },
+ "count_only": {
+  "carrying": 3,
+  "chain_verdict": "PASS"
+ },
+ "input": "short_key.jsonl",
+ "pin": null,
+ "require": false
+}

@@ -4,8 +4,8 @@
 # Copyright (C) 2026 Roberto Locatelli
 """RFC 6962 Merkle extension for cryptovalid-opencore: O(log n) inclusion and
 consistency (append-only) proofs, third-party-verifiable, QTSP-ready Signed Tree Head.
-A leaf is the canonical form of SPEC §3 (the bytes self_hash is computed over: the entry without self_hash and the five
-attestation fields). Until 0.20.3 a leaf kept signature_pq, signer_pq and tsa_token, so an ML-DSA signature or a timestamp
+A leaf is the canonical form of SPEC §3 (the bytes self_hash is computed over: the entry without self_hash and the
+attestation fields: seven since SPEC v0.18). Until 0.20.3 a leaf kept signature_pq, signer_pq and tsa_token, so an ML-DSA signature or a timestamp
 token added after a tree head changed the root of entries it already covered. Stdlib-only.
 
 Status: CORE since 2026-11-15 (README, "Core and experimental modules"; SPEC §9, §14). Until that date this module was

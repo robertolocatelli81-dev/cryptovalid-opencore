@@ -38,7 +38,7 @@ def _write(path, entries):
             f.write(json.dumps(e) + "\n")
 
 
-@unittest.skipUnless(HAVE_PQ, "cryptography >= 50 (ML-DSA) assente")
+@unittest.skipUnless(HAVE_PQ, "cryptography >= 48 (ML-DSA) assente")
 class TestHybridEntries(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(); self.led = os.path.join(self.tmp, "l.jsonl"); _write(self.led, _ledger(5))
@@ -288,7 +288,7 @@ class TestGoEntrySignaturesAgreeWithPython(unittest.TestCase):
         rc, go = self._go(self.signed, "-pubkey", self.pk, "-require-pq"); self.assertEqual(rc, 1); self.assertIn("require_pq_without_key", json.dumps(go["failures"]))
 
 
-@unittest.skipUnless(HAVE_PQ, "cryptography >= 50 (ML-DSA) assente")
+@unittest.skipUnless(HAVE_PQ, "cryptography >= 48 (ML-DSA) assente")
 class TestHybridTip(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(); self.led = os.path.join(self.tmp, "l.jsonl"); self.base = _ledger(8); _write(self.led, self.base)
@@ -396,7 +396,7 @@ class TestHybridTip(unittest.TestCase):
         self.assertNotEqual(rc, 0); self.assertIn("pq_missing", out["tip"]["why"])
 
 
-@unittest.skipUnless(HAVE_PQ, "cryptography >= 50 (ML-DSA) assente")
+@unittest.skipUnless(HAVE_PQ, "cryptography >= 48 (ML-DSA) assente")
 class TestHybridPack(unittest.TestCase):
     """Council 16/09 round 2: the pack never confirms the PQ layer on a self-declared key — only on keys the caller
     pins (directly, or through a manifest signer the caller pins); a hybrid build with a broken layer fails loudly."""

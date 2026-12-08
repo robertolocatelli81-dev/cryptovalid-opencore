@@ -55,7 +55,8 @@ except ImportError:   # python3 -m opencore.<module> from the parent directory
 # attestation fields excluded from the content hash: classical (signature/signer) and, since 0.12.0, the
 # post-quantum companion (signature_pq/signer_pq, ML-DSA-65 FIPS 204 over the same self_hash bytes); since 0.20.2 the
 # RFC 3161 tsa_token (a token over self_hash cannot be inside the bytes self_hash is computed from; SPEC §3)
-ATTEST = ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token")
+ATTEST = ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token", "signature_composite",
+          "signer_composite")   # the last two: the composite layer of SPEC v0.18 §34
 # ML-DSA-65 (FIPS 204) profile of the hybrid layer — pure ML-DSA (NOT HashML-DSA) with the EMPTY context string.
 # 0.12.0 used a domain context ("cryptovalid/entry/1"); 0.13.0 dropped it after checking the ecosystem for real
 # (16/09/2026): the JDK's built-in ML-DSA provider (24 → 27) has NO API to set a context (JEP 497 non-goal), so a
@@ -69,6 +70,7 @@ ATTEST = ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_
 # alphabet with padding, decoded STRICTLY (no whitespace, no stray characters, canonical length).
 PQ_CTX_ENTRY = b""     # kept as a named constant: the profile's context is EMPTY, on purpose
 PQ_SIG_LEN, PQ_PK_LEN = 3309, 1952
+COMPOSITE_PK_LEN, COMPOSITE_SIG_MAX = 1952 + 97, 3309 + 104   # SPEC §34: RFC 10073 §4.1; ECDSA P-384 DER is at most 104 bytes
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -93,7 +95,7 @@ def _b64_strict(s, n: int):
 
 
 _ENTRY_KEYS = frozenset({"idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq",
-                         "signer_pq"})   # SPEC §2.1, as verifier.ENTRY_KEYS (signer.py also runs vendored alone)
+                         "signer_pq", "signature_composite", "signer_composite"})   # SPEC §2.1, as verifier.ENTRY_KEYS (signer.py also runs vendored alone)
 
 
 def _content_self_hash_ok(entry: Dict) -> bool:
@@ -108,7 +110,7 @@ def _content_self_hash_ok(entry: Dict) -> bool:
 
 
 def _mldsa():
-    """ML-DSA-65 (FIPS 204) from `cryptography` >= 50; None when not available (verdicts then say 'not verified')."""
+    """ML-DSA-65 (FIPS 204) from `cryptography` >= 48; None when not available (verdicts then say 'not verified')."""
     try:
         from cryptography.hazmat.primitives.asymmetric import mldsa
         return mldsa
@@ -146,7 +148,7 @@ def keygen_pq(path: str) -> Dict:
     that line."""
     m = _mldsa()
     if m is None:
-        raise RuntimeError("ML-DSA-65 needs cryptography >= 50.0.1")
+        raise RuntimeError("ML-DSA-65 needs cryptography >= 48")
     from cryptography.hazmat.primitives import serialization as ser
     sk = m.MLDSA65PrivateKey.generate()
     der = sk.private_bytes(ser.Encoding.DER, ser.PrivateFormat.PKCS8, ser.NoEncryption())
@@ -184,11 +186,64 @@ def load_pq_key(path: str):
     """(private_key, public_key_b64) from a keygen_pq file."""
     m = _mldsa()
     if m is None:
-        raise RuntimeError("ML-DSA-65 needs cryptography >= 50.0.1")
+        raise RuntimeError("ML-DSA-65 needs cryptography >= 48")
     sk = _verifier().read_pq_key(path)
     if not isinstance(sk, m.MLDSA65PrivateKey):
         raise ValueError("not an ML-DSA-65 private key")
     return sk, base64.b64encode(sk.public_key().public_bytes_raw()).decode()
+
+
+def _composite():
+    """cryptovalid_composite (SPEC §29, §34), or None when signer.py runs vendored alone."""
+    try:
+        import cryptovalid_composite
+    except ImportError:
+        try:
+            from opencore import cryptovalid_composite
+        except ImportError:
+            return None
+    return cryptovalid_composite
+
+
+def _b64_strict_upto(s, lo: int, hi: int):
+    """Strict standard base64 of lo..hi bytes, or None."""
+    if not isinstance(s, str) or len(s) % 4 or not 0 < len(s) <= ((hi + 2) // 3) * 4:
+        return None
+    try:
+        raw = base64.b64decode(s, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return raw if lo <= len(raw) <= hi and base64.b64encode(raw).decode() == s else None
+
+
+def keygen_composite(path: str) -> Dict:
+    """A composite private key of id-MLDSA65-ECDSA-P384-SHA512 (SPEC §34, RFC 10073 §4.2), base64 in `path`, chmod 600,
+    never over an existing file; the composite public key (§4.1) returned in base64."""
+    cc = _composite()
+    if cc is None:
+        raise RuntimeError("the composite layer needs cryptovalid_composite.py")
+    sk = cc.generate_p384()
+    from verifier import write_new
+    write_new(path, base64.b64encode(sk).decode(), mode=0o600)
+    return {"keyfile": path, "alg": cc.SIGN_ALG, "public_key_b64": base64.b64encode(cc.public_key_p384(sk)).decode()}
+
+
+def load_composite_key(path: str):
+    """(private key bytes, public key b64) from a keygen_composite file; another content is KeyNotUsable (a ValueError:
+    SPEC §32 rule 4, one line, the content never echoed)."""
+    cc = _composite()
+    if cc is None:
+        raise RuntimeError("the composite layer needs cryptovalid_composite.py")
+    v = _verifier()
+    sk = _b64_strict(v.read_key_text(path), cc.COMPOSITE_SK_LEN)   # SPEC §5 step 0: bounded, as every key file
+    try:
+        pk = cc.public_key_p384(sk) if sk is not None else None
+    except ValueError:                                              # the ECDSA half is not the ECPrivateKey of §34 rule 4
+        pk = None
+    if pk is None:
+        raise v.KeyNotUsable("the key file does not hold a composite private key (signer.py keygen --composite: base64 of "
+                             f"{cc.COMPOSITE_SK_LEN} bytes, SPEC §34 rule 4)")
+    return sk, base64.b64encode(pk).decode()
 
 
 def _verifier():
@@ -227,7 +282,8 @@ def _pubkey_hex(seed_hex: str) -> str:
 
 
 def sign_ledger(in_path: str, out_path: str, keyfile: Optional[str] = None,
-                backend=None, pq_keyfile: Optional[str] = None, pq_backend=None) -> Dict:
+                backend=None, pq_keyfile: Optional[str] = None, pq_backend=None,
+                composite_keyfile: Optional[str] = None) -> Dict:
     """Firma ogni entry di un ledger hash-chained: aggiunge `signature` (Ed25519 sul self_hash) +
     `signer` (pubblica hex). Il file resta verificabile come hash-chain E ora come firmato.
 
@@ -257,8 +313,13 @@ def sign_ledger(in_path: str, out_path: str, keyfile: Optional[str] = None,
     if pq_signer is not None:
         m = _mldsa()
         if m is None:
-            raise RuntimeError("hybrid signing needs cryptography >= 50 (ML-DSA) to self-verify the post-quantum signatures")
+            raise RuntimeError("hybrid signing needs cryptography >= 48 (ML-DSA) to self-verify the post-quantum signatures")
         pq_pub = m.MLDSA65PublicKey.from_public_bytes(base64.b64decode(pq_pk_b64))
+    c_sk = c_pk_b64 = None
+    if composite_keyfile:           # SPEC §34: the composite layer, its own key, never the hybrid's (rule 3)
+        c_sk, c_pk_b64 = load_composite_key(composite_keyfile)
+        if pq_pk_b64 is not None and base64.b64decode(c_pk_b64)[:PQ_PK_LEN] == base64.b64decode(pq_pk_b64):
+            raise ValueError("composite_key_reuse: the ML-DSA-65 half of the composite key is the hybrid's signer_pq (SPEC §34 rule 3)")
     out: List[Dict] = []
     import io
     with io.StringIO(_read_input_text(in_path)) as f:   # SPEC §5 step 0: a regular file or a pipe, bounded
@@ -298,16 +359,24 @@ def sign_ledger(in_path: str, out_path: str, keyfile: Optional[str] = None,
                 e["signer_pq"] = pq_pk_b64
             else:                   # re-signing WITHOUT a PQ key strips stale PQ fields: never mix keys silently
                 e.pop("signature_pq", None); e.pop("signer_pq", None)
+            if c_sk is not None:    # sign_p384 verifies each value before returning it
+                e["signature_composite"] = base64.b64encode(_composite().sign_p384(c_sk, sh.encode())).decode()
+                e["signer_composite"] = c_pk_b64
+            else:                   # the same rule for the composite layer
+                e.pop("signature_composite", None); e.pop("signer_composite", None)
             out.append(e)
     from verifier import write_output   # 0.20.3: the signed ledger is whole at out_path, or the file there is left intact
     write_output(out_path, "".join(json.dumps(e) + "\n" for e in out))
     return {"signed": len(out), "signer": pk_hex, "out": out_path, "signer_pq": pq_pk_b64,
-            "scheme": "hybrid ed25519+ml-dsa-65" if pq_signer is not None else "ed25519",
+            "scheme": ("hybrid ed25519+ml-dsa-65" if pq_signer is not None else "ed25519")
+                      + (" + composite id-MLDSA65-ECDSA-P384-SHA512" if c_sk is not None else ""),
+            **({"signer_composite": c_pk_b64} if c_sk is not None else {}),
             **({"pq_backend": pq_signer.describe()} if pq_signer is not None and hasattr(pq_signer, "describe") else {})}
 
 
 def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[str] = None,
-                             expected_pq_pubkey_b64: Optional[str] = None, require_pq: bool = False) -> Dict:
+                             expected_pq_pubkey_b64: Optional[str] = None, require_pq: bool = False,
+                             expected_composite_pubkey_b64: Optional[str] = None, require_composite: bool = False) -> Dict:
     """Verifica INDIPENDENTE delle firme: per ogni entry, la firma valida su self_hash con la pubblica
     EMBEDDED (`signer`), e — se dato — che coincida con `expected_pubkey_hex`. Fail-closed.
 
@@ -329,6 +398,16 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
     if expected_pq_pubkey_b64 and _b64_strict(expected_pq_pubkey_b64, PQ_PK_LEN) is None:
         raise ValueError("bad_expected_pq_key: expected_pq_pubkey_b64 must be strict base64 of a 1952-byte ML-DSA-65 public key")
     require = bool(require_pq or expected_pq_pubkey_b64)
+    # SPEC v0.18 §34: the composite layer. Pinned or required: every entry carries it, by the pinned key. Present on any
+    # entry: every entry carries it (rule 2). A required layer needs the pin, as require_pq does.
+    if require_composite and not expected_composite_pubkey_b64:
+        raise ValueError("require_composite needs expected_composite_pubkey_b64: a composite layer verified against the key inside the ledger is self-declared")
+    if expected_composite_pubkey_b64 is not None and _b64_strict(expected_composite_pubkey_b64, COMPOSITE_PK_LEN) is None:
+        raise ValueError("bad_expected_composite_key: expected_composite_pubkey_b64 must be strict base64 of a 2049-byte composite public key")
+    c_pinned = bool(require_composite or expected_composite_pubkey_b64)
+    c_any = any(isinstance(e, dict) and ("signature_composite" in e or "signer_composite" in e) for e in entries)
+    cc = _composite()
+    c_ok, c_failures, c_signers, c_unverifiable = 0, [], set(), 0
     verified, failures, signers = 0, [], set()
     pq_ok, pq_failures, pq_signers, pq_present = 0, [], set(), 0
     key_cache: Dict[bytes, Optional[str]] = {}   # 0.21.0: ed25519_order.key_problem once per distinct key
@@ -380,6 +459,14 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
             signers.add(signer)
         else:
             failures.append({"idx": i, "reason": why})
+        c_why = _composite_problem(e, sh, expected_composite_pubkey_b64, c_pinned or c_any, cc)
+        if c_why == "ok":
+            c_ok += 1
+            c_signers.add(e["signer_composite"])
+        elif c_why == "composite_unverifiable" and not c_pinned:
+            c_unverifiable += 1      # present, not verifiable here, not asked for: reported, as the PQ layer is
+        elif c_why is not None:
+            c_failures.append({"idx": i, "reason": c_why})
         pq_sig, pq_signer = e.get("signature_pq"), e.get("signer_pq")
         if not (pq_sig or pq_signer):
             if require:
@@ -407,7 +494,7 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
         reasons = {f["reason"] for f in pq_failures}
         pq_protected = None if reasons == {"pq_unverifiable"} else False
         pq_status = "unverifiable" if reasons == {"pq_unverifiable"} else ("missing" if reasons == {"pq_missing"} else "invalid")
-        pq_note = {"unverifiable": "post-quantum layer required but ML-DSA-65 cannot be verified here (cryptography >= 50 not available): not a pass",
+        pq_note = {"unverifiable": "post-quantum layer required but ML-DSA-65 cannot be verified here (cryptography >= 48 not available): not a pass",
                    "missing": "post-quantum layer required but absent on some entries (stripped or never signed)",
                    "invalid": "post-quantum layer invalid, foreign or malformed on some entries"}[pq_status]
     elif pq_present == 0:
@@ -415,7 +502,7 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
         pq_note = "no post-quantum signatures (Ed25519 only: not quantum-resistant; NIST IR 8547 final, October 2026: EdDSA deprecated after 2030, disallowed after 2035)"
     elif m is None:
         pq_protected, pq_status = None, "unverifiable"
-        pq_note = "ML-DSA-65 signatures present but NOT verified (cryptography >= 50 not available)"
+        pq_note = "ML-DSA-65 signatures present but NOT verified (cryptography >= 48 not available)"
     elif pq_ok != len(entries) or not entries:
         pq_protected, pq_status = False, "partial"
         pq_note = "post-quantum signatures on some entries only: not a protected ledger"
@@ -430,7 +517,17 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
         pq_note = "hybrid: every entry carries a valid ML-DSA-65 (FIPS 204) signature by the expected key, besides Ed25519"
     # a PRESENT post-quantum signature that is invalid / from another key, or a REQUIRED one that is missing, is a
     # broken attestation: FAIL even though Ed25519 still verifies (hybrid = both must hold)
-    return {"ok": bool(not failures and verified == len(entries) and entries and not pq_failures),
+    if c_failures:
+        c_status = "invalid"
+    elif not c_any and not c_pinned:
+        c_status = "absent"
+    elif c_unverifiable:
+        c_status = "unverifiable"
+    else:
+        c_status = "pinned" if expected_composite_pubkey_b64 else "unpinned"
+    return {"ok": bool(not failures and verified == len(entries) and entries and not pq_failures and not c_failures),
+            "composite_status": c_status, "composite_verified": c_ok, "composite_failures": c_failures,
+            "composite_signers": sorted(c_signers),
             "verified": verified, "total": len(entries), "failures": failures,
             "signers": sorted(signers),
             "pq_protected": pq_protected, "pq_status": pq_status, "pq_verified": pq_ok, "pq_failures": pq_failures,
@@ -441,6 +538,29 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
             "classical_note": ("Ed25519 signatures checked against the expected key" if expected_pubkey_hex else
                                "Ed25519 signatures verified against the EMBEDDED key only (any key passes): "
                                "pass --pubkey to pin the signer")}
+
+
+def _composite_problem(e: Dict, sh: str, pin: Optional[str], required: bool, cc) -> Optional[str]:
+    """SPEC v0.18 §34 for one entry: None (layer absent, not required), "ok", or the reason of the failure."""
+    if "signature_composite" not in e and "signer_composite" not in e:
+        return "composite_missing" if required else None
+    sig, pk = e.get("signature_composite"), e.get("signer_composite")
+    if not (isinstance(sig, str) and isinstance(pk, str)):
+        return "composite_partial"                           # one field without the other, or not strings (null too)
+    if pin is not None and pk != pin:
+        return "composite_signer_mismatch"
+    raw_pk, raw_sig = _b64_strict(pk, COMPOSITE_PK_LEN), _b64_strict_upto(sig, PQ_SIG_LEN + 1, COMPOSITE_SIG_MAX)
+    if raw_pk is None or raw_sig is None:
+        return "malformed_composite_field"
+    spq = e.get("signer_pq")
+    if isinstance(spq, str) and _b64_strict(spq, PQ_PK_LEN) == raw_pk[:PQ_PK_LEN]:
+        return "composite_key_reuse"                         # rule 3: one key, two constructions
+    if cc is None:
+        return "composite_unverifiable"
+    r = cc.verify(cc.SIGN_ALG, raw_pk, sh.encode(), raw_sig)
+    if r["ok"]:
+        return "ok"
+    return "composite_unverifiable" if r["stage"] == "BACKEND_MISSING" else "bad_composite_signature:" + r["stage"]
 
 
 class _Undecodable:
@@ -476,7 +596,8 @@ def _load_line(ln):
 
 
 def verify_file(path: str, pubkey_hex: Optional[str] = None, pq_pubkey_b64: Optional[str] = None,
-                require_pq: bool = False) -> Dict:
+                require_pq: bool = False, composite_pubkey_b64: Optional[str] = None,
+                require_composite: bool = False) -> Dict:
     try:   # SPEC §5 step 0: a regular file, opened once without blocking (a FIFO blocked here until 0.26.0)
         from verifier import ledger_too_complex, read_regular
     except ImportError:   # python3 -m opencore.<module> from the parent directory
@@ -488,7 +609,8 @@ def verify_file(path: str, pubkey_hex: Optional[str] = None, pq_pubkey_b64: Opti
         import io
         with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8") as f:
             entries = [_load_line(ln) for ln in f if ln.strip()]
-    return verify_ledger_signatures(entries, pubkey_hex, pq_pubkey_b64, require_pq=require_pq)
+    return verify_ledger_signatures(entries, pubkey_hex, pq_pubkey_b64, require_pq=require_pq,
+                                    expected_composite_pubkey_b64=composite_pubkey_b64, require_composite=require_composite)
 
 
 def _emit(text: str, code: int) -> int:
@@ -510,6 +632,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     sub = p.add_subparsers(dest="cmd")
     kg = sub.add_parser("keygen"); kg.add_argument("keyfile")
     kg.add_argument("--pq", action="store_true", help="also generate the ML-DSA-65 (FIPS 204) key in <keyfile>.pq for HYBRID signatures")
+    kg.add_argument("--composite", action="store_true", help="also generate a composite id-MLDSA65-ECDSA-P384-SHA512 key (RFC 10073) in <keyfile>.composite (SPEC §34)")
     sg = sub.add_parser("sign"); sg.add_argument("ledger"); sg.add_argument("out")
     sg.add_argument("keyfile", nargs="?"); sg.add_argument(
         "--backend", help="KMS/HSM backend URI (vedi cryptovalid_kms), es. pkcs11:module=...;token=...;key=...")
@@ -517,13 +640,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
     sg.add_argument("--pq-kms", help="AWS KMS key id/ARN/alias with KeySpec ML_DSA_65: the post-quantum signature is made IN KMS (the key never leaves the HSM)")
     sg.add_argument("--pq-kms-region", help="AWS region of --pq-kms")
     sg.add_argument("--pq-kms-profile", help="AWS credentials profile for --pq-kms (default: the SDK chain)")
+    sg.add_argument("--composite-key", help="composite key file (keygen --composite): every entry also gets the composite layer of SPEC §34")
     vf = sub.add_parser("verify"); vf.add_argument("ledger"); vf.add_argument("--pubkey")
     vf.add_argument("--pq-pubkey", help="expected ML-DSA-65 public key (base64) of the post-quantum signatures")
     vf.add_argument("--require-pq", action="store_true", help="exit 1 unless every entry carries a VALID ML-DSA-65 signature by --pq-pubkey (which it needs)")
+    vf.add_argument("--composite-pubkey", help="expected composite public key (base64, 2049 bytes) of the composite layer (SPEC §34)")
+    vf.add_argument("--require-composite", action="store_true", help="exit 1 unless every entry carries a VALID composite signature by --composite-pubkey (which it needs)")
     a = p.parse_args(argv)
     if a.cmd == "keygen":
         # 0.20.3: a key is never replaced — refused before anything is written, exit 2 (the code of a usage refusal)
-        targets = [a.keyfile] + ([a.keyfile + ".pq"] if a.pq else [])
+        targets = [a.keyfile] + ([a.keyfile + ".pq"] if a.pq else []) + ([a.keyfile + ".composite"] if a.composite else [])
         there = [t for t in targets if os.path.lexists(t)]
         if there:
             from verifier import say
@@ -537,6 +663,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 2
         if a.pq:
             out["pq"] = keygen_pq(a.keyfile + ".pq")
+        if a.composite:
+            out["composite"] = keygen_composite(a.keyfile + ".composite")
         return _emit(json.dumps(out, indent=1), 0)
     if a.cmd == "sign":
         be = None
@@ -548,17 +676,36 @@ def _main(argv: Optional[List[str]] = None) -> int:
             be = backend_from_uri(a.backend)
         elif not a.keyfile:
             p.error("sign needs a keyfile or --backend <uri>")
-        return _emit(json.dumps(sign_ledger(a.ledger, a.out, a.keyfile, backend=be,
-                                            pq_backend=pq_backend_from_args(a.pq_key, a.pq_kms, a.pq_kms_region, a.pq_kms_profile)), indent=1), 0)
+        try:
+            r = sign_ledger(a.ledger, a.out, a.keyfile, backend=be,
+                            pq_backend=pq_backend_from_args(a.pq_key, a.pq_kms, a.pq_kms_region, a.pq_kms_profile),
+                            composite_keyfile=a.composite_key)
+        except OSError as e:   # a key file or the ledger absent, a directory, over the bound: named with its path, exit 1
+            v = _verifier()
+            if isinstance(e, (v.OutputNotWritten, v.ReceiptNotWritten)) or (
+                    e.filename is None and not isinstance(e, (v.InputNotRegular, v.InputTooLarge, v.InputIdle))):
+                raise   # not an input file: an output not written (receipt_cli's exit 74), a signing backend out of reach
+            return _emit(json.dumps({"ok": False, "error": f"unreadable: {type(e).__name__}: {v.os_reason(e)}"
+                                     + (f": {v.redact(str(e.filename))}" if e.filename is not None else "")}, indent=1), 1)
+        return _emit(json.dumps(r, indent=1), 0)
     if a.cmd == "verify":
+        if a.composite_pubkey == "":
+            p.error("verify: --composite-pubkey needs a value (an empty key pins nothing)")
+        if a.composite_pubkey and _b64_strict(a.composite_pubkey, COMPOSITE_PK_LEN) is None:
+            p.error("verify: --composite-pubkey must be the strict base64 of a 2049-byte composite public key")
+        if a.require_composite and not a.composite_pubkey:
+            p.error("verify: --require-composite needs --composite-pubkey (a layer verified against the key INSIDE the ledger is self-declared)")
         if a.pubkey == "" or a.pq_pubkey == "":     # an unset variable: the pin asked for would vanish (usage, as JS and Java)
             p.error("verify: --pubkey and --pq-pubkey need a value (an empty key pins nothing)")
         if a.require_pq and not a.pq_pubkey:
             p.error("verify: --require-pq needs --pq-pubkey (a post-quantum layer verified against the key INSIDE the ledger is self-declared)")
+        if a.pq_pubkey and _b64_strict(a.pq_pubkey, PQ_PK_LEN) is None:
+            p.error("verify: --pq-pubkey must be the strict base64 of a 1952-byte ML-DSA-65 public key")
         if a.pq_pubkey and not a.pubkey:
             p.error("verify: --pq-pubkey needs --pubkey (hybrid = both keys pinned; the same rule as the tip's --trusted-pq-pubkey)")
         try:
-            r = verify_file(a.ledger, a.pubkey, a.pq_pubkey, require_pq=a.require_pq)
+            r = verify_file(a.ledger, a.pubkey, a.pq_pubkey, require_pq=a.require_pq,
+                            composite_pubkey_b64=a.composite_pubkey, require_composite=a.require_composite)
         except OSError as e:   # absent, a FIFO, a device, over the bound: named, exit 1 (until 0.26.0 a traceback or a wait)
             return _emit(json.dumps({"ok": False, "error": f"unreadable: {type(e).__name__}: {os.strerror(e.errno) if isinstance(e.errno, int) else e}"}, indent=1), 1)
         return _emit(json.dumps(r, indent=1), 0 if (r["ok"] and (r["pq_protected"] is True or not a.pq_pubkey)) else 1)

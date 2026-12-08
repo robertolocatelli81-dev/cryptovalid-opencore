@@ -206,7 +206,8 @@ class TestCrashRecovery(unittest.TestCase):
                 rows[1]["data"] = {"i": 666}
             open(seg, "w", encoding="utf-8", newline="").write("".join(json.dumps(r) + "\n" for r in rows))
             return d
-        for extra in ({"signature_pq": "x", "signer_pq": "y"}, {"tsa_token": "AAAA"}):
+        for extra in ({"signature_pq": "x", "signer_pq": "y"}, {"tsa_token": "AAAA"},
+                      {"signature_composite": "x"}, {"signer_composite": "y"}):      # SPEC v0.18 §34
             d = segment_with(extra, tamper=False)
             w2 = ing.Ingestor(d, batch_size=5)       # resumes
             w2.append({"i": 3}); w2.close()

@@ -1,0 +1,14 @@
+{
+ "composite": {
+  "failures": [],
+  "status": "absent",
+  "verdict": "PASS"
+ },
+ "count_only": {
+  "carrying": 0,
+  "chain_verdict": "PASS"
+ },
+ "input": "absent.jsonl",
+ "pin": null,
+ "require": false
+}

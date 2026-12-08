@@ -18,7 +18,7 @@ and exports exactly the names of its `__all__`:
 | `LedgerReceipt` | `TypedDict` of the receipt of `verify_ledger` (`cryptovalid.receipts`) |
 | `canonical_payload(entry) -> bytes`, `hash_with(algo, payload) -> str` | canonical JSON of an entry and its hash (SPEC §3) |
 | `verify_pack(pack_dir, pq_pubkey_b64=None, signer_pubkey_hex=None, manifest_signer_hex=None, tsa_certs=None, tsa_crls=None, require_signature_domain=False) -> dict` | check of an evidence pack (SPEC §10; `tsa_certs`, the pinned TSA certificates, since SPEC v0.8; `tsa_crls`, the pinned CRLs of the TSA, since SPEC v0.10; `require_signature_domain`, admit only format 1.2, since SPEC v0.14 §22) |
-| `verify_ledger_signatures(entries, expected_pubkey_hex=None, expected_pq_pubkey_b64=None, require_pq=False) -> dict` | per-entry signatures (needs the `sign` extra) |
+| `verify_ledger_signatures(entries, expected_pubkey_hex=None, expected_pq_pubkey_b64=None, require_pq=False, expected_composite_pubkey_b64=None, require_composite=False) -> dict` | per-entry signatures, and the composite layer of SPEC §34 since 0.31.0 (needs the `sign` extra) |
 | `verify_note(note, vkeys) -> dict`, `parse_checkpoint(text) -> dict`, `NoteError` | C2SP signed notes and checkpoints (SPEC §13) |
 | `verify_inclusion(m, n, leaf_data, proof, root) -> bool`, `verify_consistency(m, n, proof, old_root, new_root) -> bool` | RFC 6962 proofs (SPEC §9) |
 | `verify_tiles(directory, size, root=None, profile="tlog-tiles", entries=True, encoding="auto", max_size=...) -> dict`, `TileError` | tiles of C2SP tiled logs (SPEC §14) |

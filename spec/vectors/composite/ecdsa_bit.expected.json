@@ -1,0 +1,19 @@
+{
+ "composite": {
+  "failures": [
+   {
+    "idx": 1,
+    "reason": "bad_composite_signature:TRADITIONAL_SIGNATURE_INVALID"
+   }
+  ],
+  "status": "invalid",
+  "verdict": "FAIL"
+ },
+ "count_only": {
+  "carrying": 3,
+  "chain_verdict": "PASS"
+ },
+ "input": "ecdsa_bit.jsonl",
+ "pin": null,
+ "require": false
+}

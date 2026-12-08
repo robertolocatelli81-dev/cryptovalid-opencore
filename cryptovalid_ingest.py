@@ -265,7 +265,8 @@ class Ingestor:
                 # the attestation fields of SPEC §3 (the verifiers' list): until 0.20.2 only the first three were
                 # left out here, so a segment carrying signature_pq/signer_pq or tsa_token was refused as tampered
                 body = {k: v for k, v in e.items()
-                        if k not in ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token")}
+                        if k not in ("self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token",
+                                     "signature_composite", "signer_composite")}
                 recomputed = hashlib.sha256(_canonical(body)).hexdigest()
                 # type(...) is int: True and 1.0 equal 1 in Python, and the verifier refuses both (FAIL), so they must
                 # not resume a chain here (audit of 2026-11-24 from pq-scitt)

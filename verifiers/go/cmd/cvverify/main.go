@@ -52,6 +52,8 @@ func main() {
 	epk := onceString("pubkey", "Ed25519 key (hex) every ENTRY signature must be by (signed ledgers)")
 	epq := onceString("pq-pubkey", "ML-DSA-65 key (base64) every ENTRY must also be signed with: requires the layer (needs -pubkey)")
 	rpq := flag.Bool("require-pq", false, "FAIL unless every entry carries a valid ML-DSA-65 signature by -pq-pubkey")
+	ecp := onceString("composite-pubkey", "composite key (base64, 2049 bytes) of the composite layer every entry must carry (SPEC §34)")
+	rcp := flag.Bool("require-composite", false, "FAIL unless every entry carries a valid composite signature by -composite-pubkey")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: cvverify [-tip f] [-trusted-pubkey hex] [-require-tip] [-tip-not-before iso] [-expect-ledger-id hex] <ledger.jsonl>")
 	}
@@ -78,7 +80,7 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	v := cv.VerifyLedgerFull(flag.Arg(0), *tip, *pk, *pq, *epk, *epq, *rpq, *req, *nb, *lid)
+	v := cv.VerifyLedgerFullComposite(flag.Arg(0), *tip, *pk, *pq, *epk, *epq, *rpq, *req, *nb, *lid, *ecp, *rcp)
 	if pipe && len(v.Failures) == 1 && strings.HasPrefix(v.Failures[0], "open: ") { // absent, as os.Stat says of a file
 		fmt.Fprintln(os.Stderr, v.Failures[0])
 		os.Exit(2)

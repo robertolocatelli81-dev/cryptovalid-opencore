@@ -20,16 +20,19 @@ public struct VerifyResult: Codable, Equatable {
     public var signatures_all_verified: Bool?
     /// 0.21.0: entries carrying an ML-DSA-65 layer, which this verifier does not check (nil, omitted, when there is none)
     public var pq_not_checked: Int? = nil
+    /// SPEC v0.18 §34: entries carrying the composite layer, which this verifier does not check (nil, omitted, when none)
+    public var composite_not_checked: Int? = nil
     /// set when the input could not be read as a ledger at all (e.g. not UTF-8); nil otherwise (omitted from the JSON)
     public var error: String? = nil
 }
 
 public enum CryptoValidVerifier {
     static let GENESIS = String(repeating: "0", count: 64)
-    static let ATTEST: Set<String> = ["self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token"] // 0.12.0: ML-DSA-65 companion; 0.20.2: tsa_token (SPEC §3)
+    static let ATTEST: Set<String> = ["self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token", "signature_composite", "signer_composite"] // 0.12.0: ML-DSA-65 companion; 0.20.2: tsa_token (SPEC §3)
     // SPEC_EVIDENCE_FORMAT §2.1 (2026-10-10): the CLOSED entry schema (core + optional fields of §2), as verifier.py ENTRY_KEYS.
     // An entry with a top-level key outside it is a schema failure and the verdict is FAIL, never a silent PASS. `data` stays free (§4).
-    public static let ENTRY_KEYS: Set<JSONKey> = ["idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq"]
+    public static let ENTRY_KEYS: Set<JSONKey> = ["idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq",
+                                                   "signature_composite", "signer_composite"]   // the last two: SPEC v0.18 §34
     /// The entry's top-level keys outside ENTRY_KEYS, in code-point order (the order Python's sorted() gives).
     public static func unknownFields(_ entry: [JSONKey: JSONValue]) -> [String] {
         entry.keys.filter { !ENTRY_KEYS.contains($0) }.sorted().map { $0.string }   // JSONKey: scalar-exact, code-point order
@@ -140,7 +143,7 @@ public enum CryptoValidVerifier {
         // key, an unsigned or a partly signed ledger was PASS, exit 0, here alone). 0.21.0 (SPEC v0.4 §5 step 5, signature
         // profile): the layer is any of the four signature fields in any entry (until 0.20.3 only "signature"), and a layer
         // that does not verify is a FAIL without a key too (until 0.20.3 informational).
-        let sigFields: [JSONKey] = ["signature", "signer", "signature_pq", "signer_pq"]
+        let sigFields: [JSONKey] = ["signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"]
         let layer = entries.contains(where: { e in sigFields.contains(where: { e[$0] != nil }) })
         var keyCache: [Data: String?] = [:]
         if expectedPubkeyHex != nil || layer {
@@ -158,11 +161,13 @@ public enum CryptoValidVerifier {
             sigAll = allOk
         }
         let pqCount = entries.filter { $0["signature_pq"] != nil || $0["signer_pq"] != nil }.count
+        let compositeCount = entries.filter { $0["signature_composite"] != nil || $0["signer_composite"] != nil }.count
         let pass = chain && (expectedPubkeyHex == nil ? !(layer && sigAll != true) : sigAll == true)
         return VerifyResult(verdict: pass ? "PASS" : "FAIL", chain_integrity: chain, algorithm: use,
                             entries: entries.count, hash_failures_idx: hashFail, link_failures_idx: linkFail,
                             schema_failures_idx: schemaFail, signatures_all_verified: sigAll,
-                            pq_not_checked: pqCount > 0 ? pqCount : nil)
+                            pq_not_checked: pqCount > 0 ? pqCount : nil,
+                            composite_not_checked: compositeCount > 0 ? compositeCount : nil)
     }
     /// signer: exactly 64 LOWERCASE ASCII hex digits (Python signer._HEX64, JS/Java HEX64; audit V1 #12, 30/09/2026).
     /// UInt8(_:radix:) took "+f" and uppercase, so a lax hex is refused here before any key is built.

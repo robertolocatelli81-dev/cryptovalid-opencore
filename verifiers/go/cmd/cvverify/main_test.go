@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	cv "github.com/robertolocatelli81-dev/cryptovalid-opencore/verifiers/go"
 )
 
 func TestMain(m *testing.M) {
@@ -98,6 +100,61 @@ func TestIsPipeName(t *testing.T) {
 		`\\.\NUL`: false, `C:\pipe\x`: false, "ledger.jsonl": false} {
 		if isPipeName(path) != want {
 			t.Errorf("isPipeName(%q) = %v", path, !want)
+		}
+	}
+}
+
+// SPEC v0.18 §34 from the command line: the pin and the requirement reach the verifier (a flag that is parsed and not
+// passed left every vector green: review of 2026-12-08).
+func TestCompositeFlags(t *testing.T) {
+	var exp struct {
+		Pin string `json:"pin"`
+	}
+	raw, err := os.ReadFile(repoFile(t, "spec/vectors/composite/valid_pinned.expected.json"))
+	if err != nil || json.Unmarshal(raw, &exp) != nil || exp.Pin == "" {
+		t.Fatal("valid_pinned.expected.json: no pin")
+	}
+	valid, foreign := repoFile(t, "spec/vectors/composite/valid.jsonl"), repoFile(t, "spec/vectors/composite/foreign_unpinned.jsonl")
+	absent := repoFile(t, "spec/vectors/composite/absent.jsonl")
+	cases := []struct {
+		name string
+		args []string
+		code int
+		want string // a failure the receipt names, "" for none
+	}{
+		{"require without the pin", []string{"-require-composite", valid}, 1, "require_composite_without_key"},
+		{"a pin that is not a key", []string{"-composite-pubkey", "AAAA", valid}, 1, "bad_expected_composite_key"},
+		{"no layer, the pin", []string{"-composite-pubkey", exp.Pin, absent}, 1, "composite_failed"},
+		{"no layer, no pin", []string{absent}, 0, ""},
+	}
+	if cv.PQSupported { // below Go 1.27 the layer is not verified: these need it
+		cases = append(cases, []struct {
+			name string
+			args []string
+			code int
+			want string
+		}{
+			{"pinned and required", []string{"-composite-pubkey", exp.Pin, "-require-composite", valid}, 0, ""},
+			{"another key, unpinned", []string{foreign}, 0, ""},
+			{"another key, pinned", []string{"-composite-pubkey", exp.Pin, foreign}, 1, "composite_failed"},
+		}...)
+	}
+	for _, c := range cases {
+		code, stderr, out := cli(c.args, nil)
+		var r struct {
+			Verdict  string   `json:"verdict"`
+			Failures []string `json:"failures"`
+		}
+		if json.Unmarshal(out, &r) != nil {
+			t.Errorf("%s: no receipt (exit %d, stderr %q)", c.name, code, stderr)
+			continue
+		}
+		named := c.want == ""
+		for _, f := range r.Failures {
+			named = named || strings.HasPrefix(f, c.want+":")
+		}
+		if code != c.code || (r.Verdict == "PASS") != (c.code == 0) || !named {
+			t.Errorf("%s: exit %d, verdict %s, failures %v (want exit %d, %q)", c.name, code, r.Verdict, r.Failures, c.code, c.want)
 		}
 	}
 }

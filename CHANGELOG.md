@@ -7,6 +7,59 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.31.0 (unreleased): verdicts change — an entry may carry a composite signature of RFC 10073 (SPEC v0.18 §34)
+
+- **Format (SPEC v0.18, §34):** two optional entry fields, `signature_composite` and `signer_composite`: a composite
+  signature `id-MLDSA65-ECDSA-P384-SHA512` (RFC 10073) over the `self_hash` string, and its 2049-byte public key. They
+  are in the closed entry schema (§2.1) and outside the canonical form (§3), like the other signature fields. Until
+  0.30.1 an entry with either field was a schema failure (FAIL) in every verifier; it now passes steps 1-4.
+- **`signer.py`:** `keygen --composite`, `sign --composite-key`, `verify --composite-pubkey` and `--require-composite`
+  (which needs the pin). The receipt gains `composite_status` (`absent`, `unpinned`, `pinned`, `unverifiable`,
+  `invalid`), `composite_verified`, `composite_failures` and `composite_signers`; every failure names its reason
+  (`composite_missing`, `composite_partial`, `composite_signer_mismatch`, `malformed_composite_field`,
+  `composite_key_reuse`, `bad_composite_signature:<stage>`, `composite_unverifiable`). A composite key whose ML-DSA
+  half is also the `signer_pq` key is refused when signing (nothing is written) and when verifying.
+- **`cryptovalid_composite.py`** moves from the experimental modules to the core: besides verifying it now signs
+  `id-MLDSA65-ECDSA-P384-SHA512`. The private key is the 96-byte form of RFC 10073 §4.2 (ML-DSA seed and the fixed
+  ECPrivateKey DER without the public key); any other layout is refused, and every signature is verified before it is
+  returned. The key of RFC 10073 Appendix E is read and written back byte for byte, and gives the vector's public key.
+- **Go verifier:** verifies the layer with signer.py's reasons (crypto/mldsa with a context, Go 1.27; the ECDSA
+  signature DER only); `cvverify -composite-pubkey` and `-require-composite`. Below Go 1.27 the layer is
+  `composite_unverifiable`, a failure when pinned or required. **Java, JS, Swift** count the entries carrying the layer
+  in `composite_not_checked`; **Rust** and `verifier.py` in `signatures_not_checked` (the JDK's ML-DSA takes no
+  context). The verdicts of these verifiers do not depend on the layer.
+- **Vectors:** `spec/vectors/composite/`, 19 cases written by `make_vectors.py` with signer.py, read by the Python, Go,
+  Java, JS and Rust tests; three mutants of the Go verifier and five of signer.py are each killed by them.
+- **Review before the release (2026-12-08), same version:** a composite field with the value `null` is a field
+  present in `signer.py` as in Go (`composite_partial`; it read as absent, `composite_missing`), and the Go verifier
+  names a zero `r` or `s` `TRADITIONAL_SIGNATURE_INVALID` as `signer.py` does (it said `MALFORMED_KEY_OR_SIGNATURE`):
+  the verdicts were the same, the reasons were not. A composite key file is a private key of SPEC §32: its form is
+  one of rule 2, so an output never replaces it (`sign ledger.jsonl k.composite k` replaced the key, exit 0), and a
+  `--composite-key` file that holds no composite key is refused in one line, exit 2 (it was a traceback). A pin
+  alone requires the layer, which SPEC §34 now says. `test_composite_closed_20261208.py`, `TestCompositeClosed` and
+  `TestCompositeFlags` (Go) test what had no test: the four command-line options, a pin without the layer, a layer
+  that cannot be verified, the lengths at their bounds, canonical base64, the status and the verdict of the receipt,
+  signing again without the key, the two fields alone in `verifier.py`, in a pack and in `cryptovalid_ingest.py`.
+  Measured before them: mutants of the new Python and Go lines that change a verdict, a reason or an exit code
+  passed the tests of the layer (a Go verifier that failed every ledger with the layer among them, `go test` green);
+  the new tests kill each of them.
+- **Fixed, the same class in older options too:** `signer.py verify` with a `--pq-pubkey` or `--composite-pubkey`
+  that is not a key of its length was a traceback, exit 1; it is a usage error, one line, exit 2, as an empty value.
+  `signer.py sign` with a key file (Ed25519, `--pq-key`, `--composite-key`) or a ledger that cannot be read (absent,
+  a directory) was a traceback; it is a JSON result, `"error": "unreadable: …"` with the path that could not be
+  read, exit 1 (as `signer.py verify` answers for a ledger it cannot read), and nothing is written. An error that is
+  not about an input file (an output that is not written: exit 74; a signing backend out of reach) is not called
+  unreadable. Not changed, still a traceback and exit 1 in `signer.py`: a ledger that is not UTF-8 (`sign`, `verify`),
+  a ledger `sign` refuses (`refusing to sign line N`), a `--backend` selector that is not one, `--pq-key` together
+  with `--pq-kms`, a KMS that does not answer. `make_vectors.py` removes the folder of test keys it writes in the
+  temporary directory (it was left there), also when the run fails. An argument whose one value is `--`
+  (`--pubkey=--`) is refused by every command (exit 2) where CPython drops that value (3.9 and 3.11 measured; 3.13
+  and 3.14 keep it): the option read as absent, so `signer.py verify --pubkey=--` passed without the pin, and
+  `sign --composite-key=--` signed without the layer and removed the one already there.
+- **Fixed:** the messages and docstrings of `signer.py` and `cryptovalid_tip.py` still said that ML-DSA-65 needs
+  `cryptography` >= 50 (or 50.0.1); the floor has been 48 since 0.18.0, and the composite tests pass on 48.0.1 and
+  50.0.1 (measured 2026-12-08).
+
 ## 0.30.1 (2026-12-07): the author's personal e-mail address is no longer in the repository's text files
 
 No code, format or verdict changes. The author's personal e-mail address was removed from the tracked text files:

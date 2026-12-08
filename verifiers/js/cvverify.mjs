@@ -17,11 +17,12 @@ import { fileURLToPath } from "node:url";
 
 const GENESIS_PREV = "0".repeat(64);
 const ALGOS = ["sha256", "sha3_256"];
-const ATTEST = new Set(["self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token"]); // 0.12.0: ML-DSA-65 companion fields; 0.20.2: tsa_token (SPEC §3)
+const ATTEST = new Set(["self_hash", "signature", "signer", "signature_pq", "signer_pq", "tsa_token", "signature_composite", "signer_composite"]); // the last two: SPEC v0.18 §34; // 0.12.0: ML-DSA-65 companion fields; 0.20.2: tsa_token (SPEC §3)
 // SPEC_EVIDENCE_FORMAT §2.1 (2026-10-10): the CLOSED entry schema (core + optional fields of §2), as verifier.py ENTRY_KEYS. A
 // top-level key outside it is the named failure `unknown_field:<keys>` in `schema_failures`, never a silent PASS (measured
 // 2026-10-11 on this verifier: an extra top-level key with self_hash recomputed over it was PASS with no trace). `data` stays free (§4).
-export const ENTRY_KEYS = new Set(["idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq"]);
+export const ENTRY_KEYS = new Set(["idx", "ts", "data", "prev_hash", "self_hash", "signature", "signer", "tsa_token", "signature_pq", "signer_pq",
+  "signature_composite", "signer_composite"]);
 // the entry's top-level keys outside ENTRY_KEYS, sorted by code point (Python sorted()) — a LIST: the empty key "" is unknown too
 // (the differential oracle caught the first version, which tested the joined string for truth and let `""` through silently)
 export function unknownFields(entry) { return Object.keys(entry).filter((k) => !ENTRY_KEYS.has(k)).sort(cmp); }
@@ -523,7 +524,7 @@ export function verifyLedger(text, { algo = null, pubkey = null, tip = null, tru
   let signatures = null;
   // 0.21.0 (SPEC v0.4 §5 step 5, signature profile): the layer is any of the four signature fields in any entry (until 0.20.3
   // a truthy "signature"); a layer that does not verify is a FAIL with or without a key (until 0.20.3 only with --pubkey)
-  const SIG_FIELDS = ["signature", "signer", "signature_pq", "signer_pq"];
+  const SIG_FIELDS = ["signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"];
   const has = (e, k) => e !== null && typeof e === "object" && Object.prototype.hasOwnProperty.call(e, k);
   const layer = entries.some((e) => SIG_FIELDS.some((k) => has(e, k)));
   if (layer || pubkey) {
@@ -533,6 +534,9 @@ export function verifyLedger(text, { algo = null, pubkey = null, tip = null, tru
     // ML-DSA-65 is not verified here (Node has no ML-DSA): said, by count, when the ledger carries it
     const pq = entries.filter((e) => has(e, "signature_pq") || has(e, "signer_pq")).length;
     if (pq > 0) signatures.pq_not_checked = pq;
+    // SPEC v0.18 §34: the composite layer is not verified here either (no ML-DSA): counted, the verdict is not changed
+    const composite = entries.filter((e) => has(e, "signature_composite") || has(e, "signer_composite")).length;
+    if (composite > 0) signatures.composite_not_checked = composite;
   }
   // with --pubkey the caller PINNED the signer: a signature layer that does not verify fails the run, as in Java -pubkey
   // (audit V1 A16, 30/09/2026: before, a broken signature gave all_verified false but verdict PASS, exit 0)

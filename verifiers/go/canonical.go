@@ -213,7 +213,8 @@ func writeString(b *bytes.Buffer, s string) {
 func Payload(entry *Object) ([]byte, error) {
 	cp := &Object{Vals: map[string]any{}}
 	for _, k := range entry.Keys {
-		if k == "self_hash" || k == "signature" || k == "signer" || k == "signature_pq" || k == "signer_pq" || k == "tsa_token" {
+		if k == "self_hash" || k == "signature" || k == "signer" || k == "signature_pq" || k == "signer_pq" || k == "tsa_token" ||
+			k == "signature_composite" || k == "signer_composite" { // the last two: SPEC v0.18 §34
 			continue
 		}
 		cp.Keys = append(cp.Keys, k)
