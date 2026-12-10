@@ -8,7 +8,6 @@ sha2_128f, one shake_128s with a non-ASCII root). Generated: every member remove
 every JSON type, hex variants, lengths, every bit of the signed fields, pins. Without slh-dsa: the format refusals are
 the same, a well-formed anchor raises CheckNotRun. CV_REQUIRE_SLHDSA=1 makes the absence of slh-dsa an error.
 Positive control: the module did not exist on 5f2d57f (this file fails at its import)."""
-import copy
 import gzip
 import json
 import os

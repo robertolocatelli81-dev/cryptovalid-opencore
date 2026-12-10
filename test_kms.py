@@ -504,7 +504,7 @@ class TestPkcs11ToolByItsPath(unittest.TestCase):
     def test_the_path_which_names_is_run(self):
         from unittest import mock
         seen, exe = [], os.path.abspath("/opt/opensc/bin/pkcs11-tool")   # Windows: on this drive
-        with mock.patch.object(kms.shutil, "which", lambda n: exe if n == "pkcs11-tool" else None), \
+        with mock.patch.object(shutil, "which", lambda n: exe if n == "pkcs11-tool" else None), \
                 mock.patch.dict(os.environ, {"CV_TEST_PIN": "1"}):
             b = kms.Pkcs11Backend("m.so", "t", "k", pin="env:CV_TEST_PIN")
             with mock.patch.object(kms.subprocess, "run",
@@ -514,7 +514,7 @@ class TestPkcs11ToolByItsPath(unittest.TestCase):
 
     def test_without_the_tool_no_backend(self):
         from unittest import mock
-        with mock.patch.object(kms.shutil, "which", lambda n: None), mock.patch.dict(os.environ, {"CV_TEST_PIN": "1"}):
+        with mock.patch.object(shutil, "which", lambda n: None), mock.patch.dict(os.environ, {"CV_TEST_PIN": "1"}):
             with self.assertRaises(RuntimeError) as c:
                 kms.Pkcs11Backend("m.so", "t", "k", pin="env:CV_TEST_PIN")
         self.assertIn("pkcs11-tool not found", str(c.exception))

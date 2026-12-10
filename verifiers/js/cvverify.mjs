@@ -141,6 +141,81 @@ function verifySig(entry, expectedPubHex) {
   } catch (e) { return { ok: false, reason: "verify_error" }; }
 }
 
+// SPEC v0.18 §34: signature_composite / signer_composite, RFC 10073 id-MLDSA65-ECDSA-P384-SHA512 over the UTF-8 bytes of
+// self_hash with the empty application context. Verify is RFC 10073 §3.3: M' = Prefix || Label || len(ctx) || ctx ||
+// SHA512(M); ML-DSA-65 over M' with the Label as context, ECDSA P-384 with SHA-384 over M', valid only together. The
+// reasons are signer.py's. node:crypto has ML-DSA and its context from 24.8; an older Node says "unverifiable", never ok.
+const COMPOSITE_LABEL = Buffer.from("COMPSIG-MLDSA65-ECDSA-P384-SHA512");
+const COMPOSITE_HEAD = Buffer.concat([Buffer.from("CompositeAlgorithmSignatures2025"), COMPOSITE_LABEL, Buffer.from([0])]);
+const MLDSA65_PK = 1952, MLDSA65_SIG = 3309, COMPOSITE_PK = MLDSA65_PK + 97, COMPOSITE_SIG_MAX = MLDSA65_SIG + 104;
+const SPKI_MLDSA65 = Buffer.from("308207b2300b0609608648016503040312038207a100", "hex");
+const SPKI_P384 = Buffer.from("3076301006072a8648ce3d020106052b81040022036200", "hex");
+const spkiKey = (head, raw) => createPublicKey({ key: Buffer.concat([head, raw]), format: "der", type: "spki" });
+export const COMPOSITE_SUPPORTED = (() => {
+  try {
+    const key = spkiKey(SPKI_MLDSA65, Buffer.alloc(MLDSA65_PK));
+    if (key.asymmetricKeyType !== "ml-dsa-65") return false;
+    // a Node with ML-DSA but without `context` ignores the member: one that reads it refuses a context that is not bytes
+    try { edVerify(null, Buffer.alloc(1), { key, context: 1 }, Buffer.alloc(MLDSA65_SIG)); return false; }
+    catch (e) { return e.code === "ERR_INVALID_ARG_TYPE"; }
+  } catch { return false; }
+})();
+
+// an Ecdsa-Sig-Value in DER (RFC 3279 §2.2.3) with nothing after it and no negative number; at most 104 bytes, so every
+// length is one byte. A zero r or s is DER: ECDSA refuses it.
+export function isDerEcdsa(b) {
+  if (b.length < 8 || b[0] !== 0x30 || b[1] !== b.length - 2) return false;
+  let i = 2;
+  for (let k = 0; k < 2; k++) {
+    const n = b[i + 1];
+    if (b[i] !== 0x02 || !(n >= 1) || i + 2 + n > b.length) return false;
+    if (b[i + 2] & 0x80 || (n > 1 && b[i + 2] === 0 && !(b[i + 3] & 0x80))) return false;
+    i += 2 + n;
+  }
+  return i === b.length;
+}
+
+function compositeProblem(entry, pin, required, supported) {   // null: absent and not asked for; "ok"; or the reason
+  const has = (k) => Object.prototype.hasOwnProperty.call(entry, k);
+  const a = has("signature_composite"), b = has("signer_composite");
+  if (!a && !b) return required ? "composite_missing" : null;
+  const sig = entry.signature_composite, pk = entry.signer_composite;
+  if (!a || !b || typeof sig !== "string" || typeof pk !== "string") return "composite_partial";
+  if (pin && pk !== pin) return "composite_signer_mismatch";
+  const rawPk = b64Strict(pk, COMPOSITE_PK);
+  const n = sig.length / 4 * 3 - (sig.endsWith("==") ? 2 : sig.endsWith("=") ? 1 : 0);
+  const rawSig = n > MLDSA65_SIG && n <= COMPOSITE_SIG_MAX ? b64Strict(sig, n) : null;
+  if (rawPk === null || rawSig === null) return "malformed_composite_field";
+  const spq = b64Strict(entry.signer_pq, MLDSA65_PK);
+  if (spq !== null && spq.equals(rawPk.subarray(0, MLDSA65_PK))) return "composite_key_reuse";
+  if (!supported) return "composite_unverifiable";
+  const bad = (stage) => "bad_composite_signature:" + stage;
+  let pq, ec;
+  try { pq = spkiKey(SPKI_MLDSA65, rawPk.subarray(0, MLDSA65_PK)); if (rawPk[MLDSA65_PK] === 4) ec = spkiKey(SPKI_P384, rawPk.subarray(MLDSA65_PK)); }
+  catch { ec = undefined; }   // a point that is not on P-384
+  if (ec === undefined || !isDerEcdsa(rawSig.subarray(MLDSA65_SIG))) return bad("MALFORMED_KEY_OR_SIGNATURE");
+  // a self_hash that is not a string is no message: String(["ab"]) is "ab", and the signature over "ab" would verify
+  if (typeof entry.self_hash !== "string") return bad("MLDSA_SIGNATURE_INVALID");
+  const mp = Buffer.concat([COMPOSITE_HEAD, createHash("sha512").update(entry.self_hash, "utf-8").digest()]);
+  if (!edVerify(null, mp, { key: pq, context: COMPOSITE_LABEL }, rawSig.subarray(0, MLDSA65_SIG))) return bad("MLDSA_SIGNATURE_INVALID");
+  return edVerify("sha384", mp, ec, rawSig.subarray(MLDSA65_SIG)) ? "ok" : bad("TRADITIONAL_SIGNATURE_INVALID");
+}
+
+// the layer on every entry (SPEC §34 rule 2), required when pinned, asked for or carried by any entry: the members of signer.py's receipt
+export function verifyComposite(entries, pin = null, require = false, supported = COMPOSITE_SUPPORTED) {
+  const carries = (e) => ["signature_composite", "signer_composite"].some((k) => Object.prototype.hasOwnProperty.call(e, k));
+  const pinned = Boolean(pin) || require, present = entries.some(carries), signers = new Set(), failures = [];
+  let verified = 0, unverifiable = 0;
+  entries.forEach((e, i) => {
+    const why = compositeProblem(e, pin, pinned || present, supported);
+    if (why === "ok") { verified++; signers.add(e.signer_composite); }
+    else if (why === "composite_unverifiable" && !pinned) unverifiable++;
+    else if (why !== null) failures.push(`idx ${i}: ${why}`);
+  });
+  const status = failures.length ? "invalid" : !present && !pinned ? "absent" : unverifiable ? "unverifiable" : pin ? "pinned" : "unpinned";
+  return { composite_status: status, composite_verified: verified, composite_failures: failures, composite_signers: [...signers].sort() };
+}
+
 function hasDuplicateKeys(text) {
   const seen = []; let inStr = false, esc = false, expectKey = false, i = 0, curKey = null, readingKey = false;
   while (i < text.length) {
@@ -452,7 +527,7 @@ export function hasFloatLexeme(t) {
   return false;
 }
 
-export function verifyLedger(text, { algo = null, pubkey = null, tip = null, trustedPubkey = null, requireTip = false, tipNotBefore = null, expectLedgerId = null } = {}) {
+export function verifyLedger(text, { algo = null, pubkey = null, tip = null, trustedPubkey = null, requireTip = false, tipNotBefore = null, expectLedgerId = null, compositePubkey = null, requireComposite = false } = {}) {
   const entries = [], errors = [];
   const tooMuch = inputTooComplex(text);
   if (tooMuch) return { verdict: "FAIL", chain_integrity: false, algorithm: null, entries: 0, hash_failures_idx: [], link_failures_idx: [],
@@ -534,9 +609,6 @@ export function verifyLedger(text, { algo = null, pubkey = null, tip = null, tru
     // ML-DSA-65 is not verified here (Node has no ML-DSA): said, by count, when the ledger carries it
     const pq = entries.filter((e) => has(e, "signature_pq") || has(e, "signer_pq")).length;
     if (pq > 0) signatures.pq_not_checked = pq;
-    // SPEC v0.18 §34: the composite layer is not verified here either (no ML-DSA): counted, the verdict is not changed
-    const composite = entries.filter((e) => has(e, "signature_composite") || has(e, "signer_composite")).length;
-    if (composite > 0) signatures.composite_not_checked = composite;
   }
   // with --pubkey the caller PINNED the signer: a signature layer that does not verify fails the run, as in Java -pubkey
   // (audit V1 A16, 30/09/2026: before, a broken signature gave all_verified false but verdict PASS, exit 0)
@@ -544,14 +616,21 @@ export function verifyLedger(text, { algo = null, pubkey = null, tip = null, tru
   if (pinnedSigFail) errors.push({ error: "signatures_failed: the pinned signature layer does not verify" });
   const layerSigFail = !pubkey && layer && !(signatures && signatures.all_verified);
   if (layerSigFail) errors.push({ error: "signatures_failed: the signature layer the ledger carries does not verify (no key pinned)" });
-  const verdictPass = chainIntegrity && !pinnedSigFail && !layerSigFail;
+  // SPEC §34 rule 2, as the Go verifier: a layer that does not verify fails the run; one this Node cannot verify is
+  // "unverifiable", and fails it only when the caller pinned the key
+  if (requireComposite && !compositePubkey) throw new Error("require_composite_without_key: --require-composite needs --composite-pubkey");
+  if (compositePubkey && b64Strict(compositePubkey, COMPOSITE_PK) === null) throw new Error("bad_expected_composite_key: strict base64 of 2049 bytes");
+  const composite = verifyComposite(entries, compositePubkey, requireComposite);
+  const compositeFail = composite.composite_failures.length > 0;
+  if (compositeFail) errors.push({ error: `composite_failed: the composite layer does not verify (${composite.composite_status})` });
+  const verdictPass = chainIntegrity && !pinnedSigFail && !layerSigFail && !compositeFail;
   const receiptPayload = Buffer.from(canon({ algorithm: use, chain_integrity: chainIntegrity, entries: entries.length,
     hash_failures_idx: hashFailures.map((f) => f.idx), link_failures_idx: linkFailures.map((f) => f.idx),
     verdict: verdictPass ? "PASS" : "FAIL" }), "utf-8");
   return {
     verdict: verdictPass ? "PASS" : "FAIL", chain_integrity: chainIntegrity, algorithm: use,
     entries: entries.length, hash_failures_idx: hashFailures.map((f) => f.idx), link_failures_idx: linkFailures.map((f) => f.idx),
-    errors, schema_failures: schemaFailures, signatures, tip: tipCheck, verifier: "cvverify.mjs (independent, Node stdlib)",
+    errors, schema_failures: schemaFailures, signatures, ...(composite.composite_status === "absent" ? {} : { composite }), tip: tipCheck, verifier: "cvverify.mjs (independent, Node stdlib)",
     independent_receipt_sha256: createHash("sha256").update(receiptPayload).digest("hex"), // this impl's own fingerprint, NOT the reference receipt
   };
 }
@@ -622,12 +701,12 @@ if (argv[0] === "--conformance") {
 } else if (argv[0]) {
   // one grammar (21/09/2026, found on cra-evidence: an unknown flag, a value flag without a value or with "", a second positional
   // were silently taken as the ledger path and the constraint the operator asked for vanished): usage error, exit 2, no verdict
-  const VALUE_FLAGS = new Set(["--algo", "--pubkey", "--tip", "--trusted-pubkey", "--tip-not-before", "--expect-ledger-id"]);
-  const usage = () => { console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] | --conformance <vectors_dir>"); process.exit(2); };
+  const VALUE_FLAGS = new Set(["--algo", "--pubkey", "--tip", "--trusted-pubkey", "--tip-not-before", "--expect-ledger-id", "--composite-pubkey"]);
+  const usage = () => { console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] [--composite-pubkey b64 [--require-composite]] | --conformance <vectors_dir>"); process.exit(2); };
   const opts = {};
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--require-tip") { opts[a] = true; continue; }
+    if (a === "--require-tip" || a === "--require-composite") { opts[a] = true; continue; }
     if (VALUE_FLAGS.has(a)) { const v = argv[i + 1]; if (v === undefined || v === "" || v.startsWith("-") || Object.prototype.hasOwnProperty.call(opts, a)) usage(); opts[a] = v; i++; continue; }   // given twice: usage (the first value would be dropped, SPEC v0.9 §17)
     usage();   // unknown flag, --flag=value form, or a second positional
   }
@@ -640,6 +719,9 @@ if (argv[0] === "--conformance") {
   const tipNotBefore = opts["--tip-not-before"] ?? null;
   const expectLedgerId = opts["--expect-ledger-id"] ?? null;
   if (expectLedgerId !== null && !/^[0-9a-f]{64}$/.test(expectLedgerId)) usage();   // SPEC v0.9 §17: can match no ledger
+  const compositePubkey = opts["--composite-pubkey"] ?? null, requireComposite = Boolean(opts["--require-composite"]);
+  if (requireComposite && compositePubkey === null) usage();   // a layer verified against the key inside the ledger is self-declared
+  if (compositePubkey !== null && b64Strict(compositePubkey, COMPOSITE_PK) === null) usage();
   readLedgerInput(argv[0], (fail, bytes) => {
     if (fail) { emitReceipt(fail, fail.verdict === "FAIL" ? 1 : 2); return; }
     const tooMuch = inputTooComplex(bytes);   // before the text is decoded, as verifier.py counts before it parses
@@ -669,11 +751,11 @@ if (argv[0] === "--conformance") {
         } catch (e) { tip = { [TIP_UNREADABLE]: TIP_UNREADABLE_JSON }; }
       }
     }
-    const r = verifyLedger(text, { algo, pubkey, tip, trustedPubkey, requireTip, tipNotBefore, expectLedgerId });
+    const r = verifyLedger(text, { algo, pubkey, tip, trustedPubkey, requireTip, tipNotBefore, expectLedgerId, compositePubkey, requireComposite });
     emitReceipt(r, r.verdict === "PASS" ? 0 : 1);   // exit code after the write is drained (see emitReceipt)
   });
 } else {
-  console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] | --conformance <vectors_dir>");
+  console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] [--composite-pubkey b64 [--require-composite]] | --conformance <vectors_dir>");
   process.exit(2);
 }
 }

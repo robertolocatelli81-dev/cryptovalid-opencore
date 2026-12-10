@@ -29,7 +29,6 @@ import hashlib
 import json
 import os
 import stat
-import struct
 import zlib
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads, read_bounded
@@ -502,14 +501,13 @@ def verify_tiles(directory: str, size: int, root=None, profile: str = "tlog-tile
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, canonical_payload, emit, receipt_cli, say
+    from verifier import Parser, canonical_payload, emit, receipt_cli
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, canonical_payload, emit, receipt_cli, say
+    from opencore.verifier import Parser, canonical_payload, emit, receipt_cli
 
 
 @receipt_cli
 def main(argv=None):
-    import argparse
     p = Parser(prog="cryptovalid_merkle",
                                 description="RFC 6962 Merkle proofs for a cryptovalid ledger.")
     sub = p.add_subparsers(dest="cmd", required=True)

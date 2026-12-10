@@ -43,7 +43,6 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
 import base64
-import hashlib
 import json
 import os
 import sys
@@ -520,14 +519,13 @@ def verify_cose(cose: bytes, trusted_pubkey_hex: str, leaf_hash_hex: Optional[st
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import emit, Parser, read_input_text, read_text_regular, receipt_cli, say, write_output, read_seed
+    from verifier import emit, Parser, read_input_text, read_text_regular, receipt_cli, write_output, read_seed
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import emit, Parser, read_input_text, read_text_regular, receipt_cli, say, write_output, read_seed
+    from opencore.verifier import emit, Parser, read_input_text, read_text_regular, receipt_cli, write_output, read_seed
 
 
 @receipt_cli
 def main(argv: Optional[List[str]] = None) -> int:
-    import argparse
     try:
         import cryptovalid_tsa as _T_arg
     except ImportError:   # python3 -m opencore.<module>

@@ -959,7 +959,7 @@ class Parser(argparse.ArgumentParser):
 
 def receipt_cli(main_fn):
     """Decorator for a command's main(): ReceiptNotWritten → 74 (stdout silenced), OutputNotWritten → 74; any other
-    exception keeps exit 1 with its traceback written by say() (a full stderr no longer turns it into 120)."""
+    exception is exit 1 and one line on stderr: its type, its text and the line that raised it (a traceback until 0.31.0)."""
     import functools
 
     @functools.wraps(main_fn)
@@ -973,9 +973,14 @@ def receipt_cli(main_fn):
         except KeyNotUsable as e:   # SPEC §32 rule 4: an error of use, one line, never the content
             say(f"{e}\n")
             return 2
-        except Exception:
+        except Exception as e:
             import traceback
-            say(traceback.format_exc())
+            here = os.path.dirname(os.path.abspath(__file__))     # the last line of this package, not of the library it called
+            frames = traceback.extract_tb(e.__traceback__)
+            at = next((f for f in reversed(frames) if os.path.dirname(os.path.abspath(f.filename)) == here), frames[-1])
+            text = redact(f"{type(e).__name__}: {os_error_text(e)}")[:500]
+            text = "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+            say(f"error: {text} ({os.path.basename(at.filename)}:{at.lineno})\n")
             return 1
     return wrapper
 
@@ -1896,7 +1901,7 @@ class VersionAction(argparse.Action):
 
 @receipt_cli
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = Parser(allow_abbrev=False, 
+    parser = Parser(allow_abbrev=False,
         prog="verifier.py",
         description="Independent verification of an OMEGA .jsonl ledger (auditor-grade, stdlib-only).",
     )

@@ -245,5 +245,121 @@ class Sha1Legacy(unittest.TestCase):
             self.assertEqual(T._cert_sig_names(made)[0], want, oid)
 
 
+@K.NEEDS
+class BrokenDigests(unittest.TestCase):
+    """SPEC §11 step 7 (0.32.0): a certificate that only the token carries, signed with MD2, MD4 or MD5, is no link to a
+    pinned one (RFC 6151 §2: MD5 "must not be used for digital signatures"). Until 0.31.0: `verified`, reported nowhere"""
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.td)
+
+    def lab(self, name, md="sha256", signer="ca"):
+        """a lab whose CA has an RSA key (ECDSA has no MD5 identifier); `signer`="ca": it signs the TSA certificate with md"""
+        lab = K.Lab(self.td, name)
+        j = lab.j
+        K._run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", j("ca.key"), "-out", j("ca.crt"),
+               "-subj", f"/CN={name}-ca", "-days", "2", "-config", j("req.cnf"), "-extensions", "v3_ca",
+               f"-{md if signer == 'self' else 'sha256'}")
+        K._run("openssl", "x509", "-req", "-in", j("tsa.csr"), "-CA", j("ca.crt"), "-CAkey", j("ca.key"), "-CAcreateserial",
+               f"-{md if signer == 'ca' else 'sha256'}", "-out", j("tsa.crt"), "-days", "2", "-extfile", j("ext.cnf"),
+               "-extensions", "v3_tsa")
+        return lab
+
+    def check(self, lab, pins, want):
+        tok = lab.token()
+        for form, t in (("issuer_serial", tok), ("key_id", lab.resign(tok))):
+            v = T.verify_token(t, K.DIGEST, "sha256", pins)
+            self.assertEqual((v["status"], v["reason"]), want, (form, v))
+            if v["reason"]:
+                self.assertIn("MD5", v["detail"])
+                self.assertFalse(v["counts_as_timestamp"])
+        return tok
+
+    REFUSED = ("invalid", "not_issued_by_pinned_tsa")
+
+    def test_the_tsa_certificate(self):
+        lab = self.lab("m", "md5")
+        self.check(lab, [lab.j("ca.crt")], self.REFUSED)
+        self.check(lab, [lab.j("tsa.crt")], ("verified", None))      # pinned itself: its signature is not relied on
+
+    def test_the_closed_list(self):
+        """each identifier, in a certificate made by hand (openssl makes neither MD2 nor RSASSA-PSS with MD5)"""
+        lab = self.lab("o")
+        cert = T._der_items(T._der_one(T._first_pem_der(pem(lab.j("tsa.crt"))), "certificate", 0x30), "certificate")
+        oid = lambda x: K.der(0x06, bytes.fromhex(x))  # noqa: E731
+        pss = lambda md: oid("2a864886f70d01010a") + K.der(0x30, K.der(0xA0, K.der(0x30, oid(md))))  # noqa: E731
+        for alg, want in ((oid("2a864886f70d010102"), True), (oid("2a864886f70d010103"), True), (oid("2a864886f70d010104"), True),
+                          (oid("2b0e030203"), True), (oid("2a864886f70d010105"), False), (oid("2a864886f70d01010b"), False),
+                          (pss("2a864886f70d0202"), True), (pss("2a864886f70d0204"), True), (pss("2a864886f70d0205"), True),
+                          (pss("608648016503040201"), False)):
+            made = K.der(0x30, T._tlv_bytes(*cert[0]) + K.der(0x30, alg) + T._tlv_bytes(*cert[2]))
+            self.assertIs(T._cert_sig_names(made)[3], want, alg.hex())
+
+    def test_the_self_signature_of_a_pinned_root(self):
+        lab = self.lab("s", "md5", signer="self")
+        self.check(lab, [lab.j("ca.crt")], ("verified", None))
+
+    def test_an_intermediate_of_the_token(self):
+        """also with the name of the root that signed it: such a certificate is self-issued and not a trust anchor"""
+        root = self.lab("r")
+        for n, name in enumerate(("i-ca", "r-ca")):
+            lab = K.Lab(self.td, f"i{n}")
+            j = lab.j
+            K._run("openssl", "req", "-new", "-key", j("ca.key"), "-subj", f"/CN={name}", "-config", j("req.cnf"), "-out", j("ca.csr"))
+            for md, want in (("sha256", ("verified", None)), ("md5", self.REFUSED)):
+                K._run("openssl", "x509", "-req", "-in", j("ca.csr"), "-CA", root.j("ca.crt"), "-CAkey", root.j("ca.key"),
+                       "-set_serial", "9", f"-{md}", "-days", "2", "-extfile", j("ext.cnf"), "-extensions", "v3_ca", "-out", j("ca.crt"))
+                reissue_tsa(lab, "sha256")
+                with self.subTest(name=name, md=md):
+                    self.check(lab, [root.j("ca.crt")], want)
+
+    def test_the_name_of_the_link_as_openssl_compares_it(self):
+        """the intermediate of the token with its name in other letters (X509_NAME_cmp: case and spaces do not count):
+        openssl takes it as the issuer, so it is the link"""
+        root, lab = self.lab("n"), K.Lab(self.td, "v")
+        j = lab.j
+        for subj, md, want in (("/CN=v-ca", "sha256", ("verified", None)), ("/CN=V-CA", "md5", self.REFUSED)):
+            K._run("openssl", "req", "-new", "-key", j("ca.key"), "-subj", subj, "-config", j("req.cnf"), "-out", j("ca.csr"))
+            K._run("openssl", "x509", "-req", "-in", j("ca.csr"), "-CA", root.j("ca.crt"), "-CAkey", root.j("ca.key"),
+                   "-set_serial", "9", f"-{md}", "-days", "2", "-extfile", j("ext.cnf"), "-extensions", "v3_ca", "-out", j("ca.crt"))
+            if md == "sha256":
+                reissue_tsa(lab, "sha256")      # the TSA certificate names "v-ca"; the token then carries "V-CA"
+            self.check(lab, [root.j("ca.crt")], want)
+
+    def test_a_certificate_of_the_token_that_cannot_be_read_here(self):
+        """a certificate beside the chain, RSASSA-PSS with no parameters: openssl loads it, this reader does not, so the
+        path is not known and the token is refused (until 0.31.0: `verified`, `sha1_signature_legacy` null)"""
+        lab, other = self.lab("u"), self.lab("w")
+        cert = T._der_items(T._der_one(T._first_pem_der(pem(other.j("tsa.crt"))), "certificate", 0x30), "certificate")
+        made = K.der(0x30, T._tlv_bytes(*cert[0]) + K.der(0x30, K.der(0x06, bytes.fromhex("2a864886f70d01010a")))
+                     + T._tlv_bytes(*cert[2]))
+        tree = K.tree(lab.token())
+        hole = b"Z" * (len(made) - 4)
+        next(n for n in tree[1][1][1][0][1] if n[0] == 0xA0)[1].append([0x04, hole])
+        tok = K.enc(tree).replace(K.der(0x04, hole), made)
+        self.assertIn(made, tok)
+        v = T.verify_token(tok, K.DIGEST, "sha256", [lab.j("ca.crt")])
+        self.assertEqual((v["status"], v["reason"], v["detail"]),
+                         (*self.REFUSED, "a certificate of the token is not read here"), v)
+
+    def test_a_certificate_this_reader_does_not_read(self):
+        """the TSA certificate in BER, a length in one byte more than DER allows: openssl reads it, so it is the link"""
+        lab = self.lab("b", "md5")
+        der = T._first_pem_der(pem(lab.j("tsa.crt")))
+        self.assertEqual(der[:2], b"\x30\x82")
+        ber = b"\x30\x83\x00" + der[2:]
+        tree = K.tree(lab.token())
+        certs = next(n for n in tree[1][1][1][0][1] if n[0] == 0xA0)
+        i = next(k for k, c in enumerate(certs[1]) if K.enc(c) == der)
+        hole = b"Z" * (len(ber) - 4)
+        certs[1][i] = [0x04, hole]
+        made = K.enc(tree).replace(K.der(0x04, hole), ber)
+        v = T.verify_token(made, K.DIGEST, "sha256", [lab.j("ca.crt")])
+        self.assertEqual(T._token_certificates(made), [])
+        self.assertEqual((v["status"], v["reason"]), self.REFUSED, v)
+        self.assertIn("MD5", v["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()

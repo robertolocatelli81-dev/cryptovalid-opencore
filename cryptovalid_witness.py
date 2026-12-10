@@ -757,14 +757,13 @@ def submit_checkpoint(url: str, note: bytes, leaves: List[bytes], witness_vkeys:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, read_text_regular, receipt_cli, refuse_directory, say, write_output
+    from verifier import os_error_text, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, read_text_regular, receipt_cli, refuse_directory, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, read_text_regular, receipt_cli, refuse_directory, say, write_output
+    from opencore.verifier import os_error_text, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, read_text_regular, receipt_cli, refuse_directory, write_output
 
 
 @receipt_cli
 def main(argv=None) -> int:
-    import argparse
     ap = Parser(description="witness for C2SP checkpoints of cryptovalid ledgers")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cosign"); c.add_argument("note"); c.add_argument("--state", required=True); c.add_argument("--log-vkey", required=True)

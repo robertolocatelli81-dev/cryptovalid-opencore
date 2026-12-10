@@ -48,6 +48,7 @@ def _run(*cmd, cwd=None):
 
 class Lab:
     """a CA with an index (openssl ca), a TSA certificate it issued, tokens and CRLs, all made by openssl"""
+    key_ids = "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n"   # OpenSSL 4.1 no longer adds them by itself
 
     def __init__(self, td, name="lab"):
         self.d = os.path.join(td, name)
@@ -58,7 +59,7 @@ class Lab:
             f.write(f"[ ca ]\ndefault_ca = CA_default\n[ CA_default ]\ndatabase = {c('index.txt')}\n"
                     f"crlnumber = {c('crlnumber')}\ncertificate = {c('ca.crt')}\nprivate_key = {c('ca.key')}\n"
                     "default_md = sha256\ndefault_crl_days = 1\n[ v3_tsa ]\nextendedKeyUsage = critical,timeStamping\n"
-                    "basicConstraints = CA:FALSE\n")
+                    "basicConstraints = CA:FALSE\n" + self.key_ids)
         with open(j("tsa.cnf"), "w", encoding="utf-8", newline="") as f:
             f.write(f"[ tsa ]\ndefault_tsa = t1\n[ t1 ]\nserial = {c('serial')}\ncrypto_device = builtin\n"
                     f"signer_cert = {c('tsa.crt')}\ncerts = {c('ca.crt')}\nsigner_key = {c('tsa.key')}\n"
@@ -115,6 +116,128 @@ class Lab:
 
 def tick():
     time.sleep(1.2)   # a CRL's revocation date has one-second resolution, a token's genTime too
+
+
+class LabWithoutAuthorityKeyId(Lab):
+    key_ids = "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = none\n"   # the certificate names its issuer, not its key
+
+
+def resign(tok, lab, td):      # the same token with its signer named by subjectKeyIdentifier (the other branch of step 7)
+    from test_tsa_qualified_statement_20261117 import resign_with_extensions
+    return resign_with_extensions(tok, [], lab.j("tsa.crt"), lab.j("tsa.key"), lab.j("ca.crt"), td, True)
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+class PinsOfOneName(unittest.TestCase):
+    """0.32.0: the order of the pinned certificates decides nothing, also when two CAs have one name and the TSA
+    certificate does not say whose key signed it (until 0.31.0 openssl tried the first one only)"""
+
+    def test_every_order_gives_one_verdict(self):
+        from itertools import permutations
+        with tempfile.TemporaryDirectory() as td:
+            for cls in (Lab, LabWithoutAuthorityKeyId):
+                labs = [cls(tempfile.mkdtemp(dir=td), "one-name") for _ in range(3)]
+                tok = labs[0].token()
+                by_key_id = resign(tok, labs[0], td)
+                for t in (tok, by_key_id):
+                    for pins in permutations(labs):
+                        v = T.verify_token(t, DIGEST, "sha256", [x.j("ca.crt") for x in pins])
+                        self.assertEqual((v["status"], v["reason"]), ("verified", None), (cls.__name__, [labs.index(x) for x in pins], v))
+                    for pins in permutations(labs[1:]):      # the CA that signed is not among them
+                        v = T.verify_token(t, DIGEST, "sha256", [x.j("ca.crt") for x in pins])
+                        self.assertEqual((v["status"], v["reason"]), ("invalid", "not_issued_by_pinned_tsa"), (cls.__name__, v))
+
+    def test_names_at_two_levels_and_a_pin_named_as_a_certificate_of_the_token(self):
+        """the TSA certificate under an intermediate under a root, no authorityKeyIdentifier anywhere, the intermediate in
+        the token: two roots and two intermediates of one name each, pinned in every order; then a pinned certificate
+        with the intermediate's name and another key, which openssl takes before the one of the token"""
+        from itertools import permutations
+
+        def root(td):
+            d = tempfile.mkdtemp(dir=td)
+            _run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout",
+                 os.path.join(d, "r.key"), "-out", os.path.join(d, "r.crt"), "-subj", "/CN=one-root", "-days", "2",
+                 "-addext", "basicConstraints=critical,CA:TRUE")
+            return d
+
+        def under(lab, r):      # the lab's CA, with its name and key, as a certificate the root issued
+            with open(lab.j("i.ext"), "w", encoding="utf-8", newline="") as f:
+                f.write("basicConstraints=critical,CA:TRUE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=none\n")
+            _run("openssl", "x509", "-in", lab.j("ca.crt"), "-CA", os.path.join(r, "r.crt"), "-CAkey", os.path.join(r, "r.key"),
+                 "-set_serial", "77", "-days", "2", "-out", lab.j("i.crt"), "-extfile", lab.j("i.ext"))
+            os.replace(lab.j("i.crt"), lab.j("ca.crt"))
+        with tempfile.TemporaryDirectory() as td:
+            a, x = (LabWithoutAuthorityKeyId(tempfile.mkdtemp(dir=td), "one-name") for _ in range(2))
+            ra, rx = root(td), root(td)
+            self_issued_x = x.j("x.crt")
+            shutil.copy(x.j("ca.crt"), self_issued_x)
+            under(a, ra)
+            under(x, rx)
+            tok = a.token()                                           # carries a's intermediate
+            roots, inter = [os.path.join(r, "r.crt") for r in (ra, rx)], [a.j("ca.crt"), x.j("ca.crt")]
+            by_key_id = resign(tok, a, td)
+            for t in (tok, by_key_id):
+                for pins, want in ((roots + inter, "verified"), (roots, "verified"), ([roots[0], self_issued_x], "verified"),
+                                   ([roots[0], x.j("ca.crt")], "verified"), (roots + [x.j("ca.crt")], "verified"),
+                                   ([roots[1], x.j("ca.crt"), self_issued_x], "invalid")):      # no chain to a pinned certificate
+                    seen = set()
+                    for order in permutations(pins):
+                        v = T.verify_token(t, DIGEST, "sha256", list(order))
+                        seen.add((v["status"], v["reason"], v["detail"] if len(pins) == 3 and want == "invalid" else None))
+                    self.assertEqual({s[:2] for s in seen}, {(want, None if want == "verified" else "not_issued_by_pinned_tsa")}, pins)
+                    self.assertEqual(len(seen), 1, seen)      # and one detail: the one of the pins as given
+
+    def test_a_certificate_the_pins_reject_stays_rejected(self):
+        """a TRUSTED CERTIFICATE block with -addreject, or a block openssl cannot load, beside two certificates: no pin is
+        tried alone. Positive control, measured on 668484d: verified"""
+        with tempfile.TemporaryDirectory() as td:
+            a, x = (Lab(tempfile.mkdtemp(dir=td), n) for n in ("one", "other"))
+            _run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout",
+                 a.j("r.key"), "-out", a.j("r.crt"), "-subj", "/CN=root", "-days", "2", "-addext", "basicConstraints=critical,CA:TRUE")
+            with open(a.j("i.ext"), "w", encoding="utf-8", newline="") as f:
+                f.write("basicConstraints=critical,CA:TRUE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=none\n")
+            _run("openssl", "x509", "-in", a.j("ca.crt"), "-CA", a.j("r.crt"), "-CAkey", a.j("r.key"), "-set_serial", "77",
+                 "-days", "2", "-out", a.j("i.crt"), "-extfile", a.j("i.ext"))
+            os.replace(a.j("i.crt"), a.j("ca.crt"))                  # the CA of the TSA is an intermediate, in the token
+            _run("openssl", "x509", "-in", a.j("ca.crt"), "-addreject", "anyExtendedKeyUsage", "-trustout", "-out", a.j("no.crt"))
+            pem = []
+            for p in (a.j("r.crt"), x.j("ca.crt"), a.j("no.crt")):
+                with open(p, "rb") as f:
+                    pem.append(f.read())
+            root, other, no = pem
+            broken = b"-----BEGIN X509 CRL-----\n!!!!\n-----END X509 CRL-----\n"
+            tok = a.token()
+            for t in (tok, resign(tok, a, td)):
+                for pins, want in ((root + other, "verified"), (no + root + other, "invalid"), (root + other + no, "invalid"),
+                                   (root + other + broken, "invalid"),
+                                   # shaped as a certificate and not one for openssl; a BEGIN line openssl does not see.
+                                   # Measured on 0.31.0: invalid; on 9499978: verified
+                                   (root + other + b"-----BEGIN CERTIFICATE-----\nMAcwADAAAwEA\n-----END CERTIFICATE-----\n", "invalid"),
+                                   (b"# " + root + other, "invalid")):
+                    self.assertEqual(T.verify_token(t, DIGEST, "sha256", [pins])["status"], want)
+
+    def test_the_signer_certificate_only_among_the_pins(self):
+        """the token carries a certificate with the CA's name that is no CA, and not the signer certificate; pinned: the
+        TSA certificate, the CA, and another CA of that name. Each pin alone needs the signer certificate beside it"""
+        from itertools import permutations
+        import test_tsa_signer_key_id_20261116 as K
+        with tempfile.TemporaryDirectory() as td:
+            a, x = (LabWithoutAuthorityKeyId(tempfile.mkdtemp(dir=td), "one-name") for _ in range(2))
+            shutil.copy(a.j("ca.crt"), a.j("good.crt"))
+            _run("openssl", "req", "-x509", "-new", "-key", a.j("ca.key"), "-subj", "/CN=one-name-ca", "-days", "2",
+                 "-out", a.j("ca.crt"), "-addext", "basicConstraints=critical,CA:FALSE")
+            with open(a.j("tsa.crt"), "rb") as f:
+                signer = T._first_pem_der(f.read())
+            tree = K.tree(T._token_of(a.token()))
+            certs = next(n for n in tree[1][1][1][0][1] if n[0] == 0xA0)
+            certs[1][:] = [c for c in certs[1] if K.enc(c) != signer]
+            tok = K.enc(tree)
+            self.assertEqual(len(T._token_certificates(tok)), 1)
+            v = T.verify_token(tok, DIGEST, "sha256", [a.j("tsa.crt")])      # the leaf does not end the chain (step 7)
+            self.assertEqual((v["status"], v["reason"]), ("invalid", "not_issued_by_pinned_tsa"), v)
+            for pins in permutations([a.j("tsa.crt"), x.j("ca.crt"), a.j("good.crt")]):
+                v = T.verify_token(tok, DIGEST, "sha256", list(pins))
+                self.assertEqual((v["status"], v["reason"]), ("verified", None), (pins, v))
 
 
 @NEEDS
@@ -297,6 +420,87 @@ class Revocation(unittest.TestCase):
         forged = self._crl(lab, issuer_key=other.j("ca.key"))           # issuer name of lab's CA, signed by other's CA
         v = T.verify_token(tok, DIGEST, "sha256", [lab.j("ca.crt"), other.j("ca.crt")], [forged])
         self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_revocation_unknown"))
+
+    def test_the_crl_of_another_pinned_ca_of_the_same_name_does_not_answer(self):
+        for cls in (Lab, LabWithoutAuthorityKeyId):
+            a, b = (cls(tempfile.mkdtemp(dir=self.td), "one-name") for _ in range(2))
+            tok, other = a.token(), b.crl()
+            tick()
+            a.revoke("keyCompromise")
+            for pins in ([a, b], [b, a]):
+                certs = [x.j("ca.crt") for x in pins]
+                v = T.verify_token(tok, DIGEST, "sha256", certs, [other])
+                self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_revocation_unknown"), cls.__name__)
+                with open(other, "rb") as f, open(a.crl(), "rb") as g:
+                    v = T.verify_token(tok, DIGEST, "sha256", certs, [f.read(), g.read()])
+                self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_certificate_revoked"), cls.__name__)
+
+    def test_the_crl_of_a_ca_that_signed_with_sha1_still_applies(self):
+        """cryptography's verify_directly_issued_by refuses SHA-1; step 7 takes such a certificate (sha1_signature_legacy)"""
+        import warnings
+        caught = warnings.catch_warnings()
+        caught.__enter__()
+        self.addCleanup(caught.__exit__, None, None, None)
+        warnings.filterwarnings("ignore", "DSA is deprecated")      # cryptography 51
+        _run("openssl", "dsaparam", "-out", os.path.join(self.td, "dsa.pem"), "2048")
+        for alg in (["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], ["rsa:2048"], ["dsa:" + os.path.join(self.td, "dsa.pem")]):
+            a, b = (Lab(tempfile.mkdtemp(dir=self.td), "one-name") for _ in range(2))
+            _run("openssl", "req", "-x509", "-newkey", *alg, "-nodes", "-keyout", a.j("ca.key"), "-out", a.j("ca.crt"),
+                 "-subj", "/CN=one-name-ca", "-days", "2")
+            _run("openssl", "x509", "-req", "-in", a.j("tsa.csr"), "-CA", a.j("ca.crt"), "-CAkey", a.j("ca.key"), "-sha1",
+                 "-set_serial", "7", "-out", a.j("tsa.crt"), "-days", "2", "-extfile", a.j("ca.cnf"), "-extensions", "v3_tsa")
+            tok, pins = a.token(), [b.j("ca.crt"), a.j("ca.crt")]
+            if alg[0].startswith("dsa"):      # cryptography 51 says it will remove DSA: without it the CRL cannot apply
+                from cryptography import x509
+                with open(a.j("ca.crt"), "rb") as f:
+                    try:
+                        x509.load_pem_x509_certificate(f.read()).public_key()
+                    except Exception:
+                        continue
+            tick()
+            v = T.verify_token(tok, DIGEST, "sha256", pins, [a.crl()])
+            self.assertEqual((v["status"], v["sha1_signature_legacy"], v["revocation"]["status"]),
+                             ("verified", True, "not_revoked"), (alg[0], v))
+            v = T.verify_token(tok, DIGEST, "sha256", pins, [b.crl()])
+            self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_revocation_unknown"), alg[0])
+            a.revoke("keyCompromise")
+            v = T.verify_token(tok, DIGEST, "sha256", pins, [a.crl()])
+            self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_certificate_revoked"), alg[0])
+
+    def test_pinned_certificates_of_the_name_with_keys_of_other_kinds(self):
+        """beside the CA, pinned certificates with its name and a key that cannot have signed (X25519, Ed25519, RSA,
+        P-521): the CRL of the CA still applies, whatever signed the TSA certificate, and nothing is raised"""
+        import datetime
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa, x25519
+        name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "one-name-ca")])
+        now, by, others = datetime.datetime.now(datetime.timezone.utc), ec.generate_private_key(ec.SECP256R1()), []
+        for n, key in enumerate((x25519.X25519PrivateKey.generate(), ed25519.Ed25519PrivateKey.generate(),
+                                 rsa.generate_private_key(65537, 2048),
+                                 ec.generate_private_key(ec.SECP521R1()))):
+            c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                 .serial_number(1000 + n).not_valid_before(now - datetime.timedelta(days=1))
+                 .not_valid_after(now + datetime.timedelta(days=2))
+                 .add_extension(x509.BasicConstraints(True, None), True).sign(by, hashes.SHA256()))
+            others.append(os.path.join(self.td, f"other{n}.pem"))
+            with open(others[-1], "wb") as f:
+                f.write(c.public_bytes(serialization.Encoding.PEM))
+        for alg, md in ((["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], "-sha1"), (["rsa:2048"], "-sha1"),
+                        (["ed25519"], None), (["rsa:2048"], "-sha256"), (["rsa:2048"], "-sha512-256")):
+            a = Lab(tempfile.mkdtemp(dir=self.td), "one-name")
+            _run("openssl", "req", "-x509", "-newkey", *alg, "-nodes", "-keyout", a.j("ca.key"), "-out", a.j("ca.crt"),
+                 "-subj", "/CN=one-name-ca", "-days", "2")
+            _run("openssl", "x509", "-req", "-in", a.j("tsa.csr"), "-CA", a.j("ca.crt"), "-CAkey", a.j("ca.key"),
+                 *([md] if md else []), "-set_serial", "7", "-out", a.j("tsa.crt"), "-days", "2", "-extfile", a.j("ca.cnf"),
+                 "-extensions", "v3_tsa")
+            tok, crl = a.token(), a.crl()
+            for pins in (others + [a.j("ca.crt")], [a.j("ca.crt")] + others):
+                v = T.verify_token(tok, DIGEST, "sha256", pins, [crl])
+                if md == "-sha512-256":   # a digest cryptography does not name: refused at step 7 (OpenSSL 3.0) or unknown here
+                    self.assertIn(v["reason"], ("not_issued_by_pinned_tsa", "tsa_revocation_unknown"), v)
+                else:
+                    self.assertEqual((v["status"], v["revocation"]["status"]), ("verified", "not_revoked"), (alg[0], md, v))
 
     def test_crl_path_that_is_a_fifo(self):
         """a pinned CRL path that is a FIFO is a ValueError at once, never a read that blocks (stat before open)"""

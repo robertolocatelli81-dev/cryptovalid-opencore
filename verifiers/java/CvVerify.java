@@ -2,14 +2,16 @@
 // Copyright (C) 2026 Roberto Locatelli
 //
 // CvVerify \u2014 independent Java verifier of the cryptovalid evidence-ledger profile (spec/CONFORMANCE.md), JDK
-// standard library only (no dependencies): strict JSON per the acceptance profile (nesting <= 512, no floats,
+// standard library only (no dependencies; one optional, below): strict JSON per the acceptance profile (nesting <= 512, no floats,
 // no duplicate keys, no lone surrogates, integers within +/-(2^53-1)), canonical JSON identical byte for byte to
 // Python json.dumps(sort_keys=True, separators=(",",":"), ensure_ascii=True), SHA-256 / SHA3-256 hash chain,
 // per-entry Ed25519 (JDK 15+) and ML-DSA-65 (JDK 24+, FIPS 204, EMPTY context \u2014 JEP 497 has no context API,
 // which is why the profile uses none) signatures, and the signed chain tip (cryptovalid_tip/1), with the SAME
 // tri-state and rules as signer.py / cvverify (Go). Run:  java CvVerify.java <ledger.jsonl> [flags]  (JDK 24+)
 //   flags: -tip F -trusted-pubkey HEX -trusted-pq-pubkey B64 -require-tip -tip-not-before ISO -expect-ledger-id HEX
-//          -pubkey HEX -pq-pubkey B64 -require-pq
+//          -pubkey HEX -pq-pubkey B64 -require-pq -composite-pubkey B64 -require-composite
+// The composite layer of SPEC section 34 needs ML-DSA with a context: Bouncy Castle (bcprov-jdk18on) on the class path,
+//   java -cp bcprov-jdk18on-1.87.jar CvVerify.java <ledger.jsonl>; without it the layer is "unverifiable", never ok.
 // Exit 0 = PASS, 1 = FAIL, 2 = usage, 74 = the receipt was not written whole (stdout full, closed or a reader gone:
 // a write to fd 1 that fails; 0.20.3), whatever the verdict. Output: one JSON receipt (fields named as the Go
 // verifier's).
@@ -300,6 +302,93 @@ public class CvVerify {
     static Boolean mldsaSupported() { try { Signature.getInstance("ML-DSA-65"); return true; } catch (Exception e) { return false; } }
     static boolean mldsaVerify(byte[] pk, byte[] msg, byte[] sig) { try { Signature v = Signature.getInstance("ML-DSA-65"); v.initVerify(key("ML-DSA", MLDSA65_SPKI, pk)); v.update(msg); return v.verify(sig); } catch (Exception e) { return false; } }
 
+    // SPEC v0.18 section 34: signature_composite / signer_composite, RFC 10073 id-MLDSA65-ECDSA-P384-SHA512 over the UTF-8
+    // bytes of self_hash with the empty application context. Verify is RFC 10073 3.3: M' = Prefix || Label || len(ctx) || ctx
+    // || SHA512(M); ML-DSA-65 over M' with the Label as context, ECDSA P-384 with SHA-384 over M', valid only together. The
+    // reasons are signer.py's. ECDSA and SHA-512 are the JDK's.
+    static final byte[] COMPOSITE_LABEL = "COMPSIG-MLDSA65-ECDSA-P384-SHA512".getBytes(StandardCharsets.US_ASCII);
+    static final byte[] P384_SPKI = hex("3076301006072a8648ce3d020106052b81040022036200");
+    static final int PQ_PK = 1952, PQ_SIG = 3309, COMPOSITE_PK = PQ_PK + 97, COMPOSITE_SIG_MAX = PQ_SIG + 104;
+    static final Provider BC = bouncyCastle();
+    static Provider bouncyCastle() {
+        try {
+            Provider p = (Provider) Class.forName("org.bouncycastle.jce.provider.BouncyCastleProvider").getDeclaredConstructor().newInstance();
+            contextSpec(); Signature.getInstance("ML-DSA-65", p);
+            return p;
+        } catch (ReflectiveOperationException | LinkageError | GeneralSecurityException e) { return null; }
+    }
+    static AlgorithmParameterSpec contextSpec() throws ReflectiveOperationException {
+        return (AlgorithmParameterSpec) Class.forName("org.bouncycastle.jcajce.spec.ContextParameterSpec").getConstructor(byte[].class).newInstance((Object) COMPOSITE_LABEL);
+    }
+    static boolean mldsaVerifyLabel(byte[] pk, byte[] mp, byte[] sig) throws Exception {
+        byte[] spki = Arrays.copyOf(MLDSA65_SPKI, MLDSA65_SPKI.length + PQ_PK); System.arraycopy(pk, 0, spki, MLDSA65_SPKI.length, PQ_PK);
+        Signature v = Signature.getInstance("ML-DSA-65", BC);
+        v.initVerify(KeyFactory.getInstance("ML-DSA", BC).generatePublic(new X509EncodedKeySpec(spki)));
+        v.setParameter(contextSpec()); v.update(mp);
+        try { return v.verify(sig); } catch (SignatureException e) { return false; }
+    }
+    // an Ecdsa-Sig-Value in DER (RFC 3279 2.2.3), nothing after it, no negative number; at most 104 bytes, so every length is
+    // one byte. A zero r or s is DER: ECDSA refuses it.
+    static boolean isDerEcdsa(byte[] b) {
+        if (b.length < 8 || b[0] != 0x30 || b[1] != b.length - 2) return false;
+        int i = 2;
+        for (int k = 0; k < 2; k++) {
+            if (i + 2 > b.length) return false;
+            int n = b[i + 1];
+            if (b[i] != 0x02 || n < 1 || i + 2 + n > b.length) return false;
+            if (b[i + 2] < 0 || (n > 1 && b[i + 2] == 0 && b[i + 3] >= 0)) return false;
+            i += 2 + n;
+        }
+        return i == b.length;
+    }
+    static PublicKey p384Key(byte[] point) throws GeneralSecurityException {   // 0x04 || x || y on the curve, else an exception
+        java.math.BigInteger x = new java.math.BigInteger(1, Arrays.copyOfRange(point, 1, 49)), y = new java.math.BigInteger(1, Arrays.copyOfRange(point, 49, 97));
+        java.security.interfaces.ECPublicKey k;
+        try { k = (java.security.interfaces.ECPublicKey) key("EC", P384_SPKI, point); } catch (Exception e) { throw new GeneralSecurityException(e); }
+        java.math.BigInteger p = ((ECFieldFp) k.getParams().getCurve().getField()).getP(), a = k.getParams().getCurve().getA(), b = k.getParams().getCurve().getB();
+        if (x.compareTo(p) >= 0 || y.compareTo(p) >= 0 || !y.multiply(y).mod(p).equals(x.multiply(x).add(a).multiply(x).add(b).mod(p))) throw new GeneralSecurityException("not on P-384");
+        return k;
+    }
+    static String compositeProblem(Obj e, String pin, boolean required) throws Exception {   // null: absent and not asked for; "ok"; or the reason
+        if (e == null) return null;   // a line that is not an object fails in the chain already: as Go and signer.py, no reason here
+        boolean a = e.vals.containsKey("signature_composite"), b = e.vals.containsKey("signer_composite");
+        if (!a && !b) return required ? "composite_missing" : null;
+        if (!(e.vals.get("signature_composite") instanceof String) || !(e.vals.get("signer_composite") instanceof String)) return "composite_partial";
+        String sig = (String) e.vals.get("signature_composite"), pk = (String) e.vals.get("signer_composite");
+        if (!pin.isEmpty() && !pk.equals(pin)) return "composite_signer_mismatch";
+        int n = sig.length() / 4 * 3 - (sig.endsWith("==") ? 2 : sig.endsWith("=") ? 1 : 0);
+        byte[] rawPk = b64Strict(pk, COMPOSITE_PK), rawSig = n > PQ_SIG && n <= COMPOSITE_SIG_MAX ? b64Strict(sig, n) : null;
+        if (rawPk == null || rawSig == null) return "malformed_composite_field";
+        byte[] pqPk = Arrays.copyOf(rawPk, PQ_PK), ecSig = Arrays.copyOfRange(rawSig, PQ_SIG, n);
+        if (e.vals.get("signer_pq") instanceof String && Arrays.equals(b64Strict((String) e.vals.get("signer_pq"), PQ_PK), pqPk)) return "composite_key_reuse";
+        if (BC == null) return "composite_unverifiable";
+        PublicKey ec;
+        try { ec = p384Key(Arrays.copyOfRange(rawPk, PQ_PK, COMPOSITE_PK)); } catch (GeneralSecurityException x) { ec = null; }
+        if (ec == null || !isDerEcdsa(ecSig)) return "bad_composite_signature:MALFORMED_KEY_OR_SIGNATURE";
+        ByteArrayOutputStream mp = new ByteArrayOutputStream();
+        mp.write("CompositeAlgorithmSignatures2025".getBytes(StandardCharsets.US_ASCII)); mp.write(COMPOSITE_LABEL); mp.write(0);
+        mp.write(MessageDigest.getInstance("SHA-512").digest((e.vals.get("self_hash") instanceof String ? (String) e.vals.get("self_hash") : "").getBytes(StandardCharsets.UTF_8)));
+        if (!mldsaVerifyLabel(pqPk, mp.toByteArray(), Arrays.copyOf(rawSig, PQ_SIG))) return "bad_composite_signature:MLDSA_SIGNATURE_INVALID";
+        Signature v = Signature.getInstance("SHA384withECDSA"); v.initVerify(ec); v.update(mp.toByteArray());
+        boolean ok; try { ok = v.verify(ecSig); } catch (SignatureException x) { ok = false; }   // r or s zero or not below the order
+        return ok ? "ok" : "bad_composite_signature:TRADITIONAL_SIGNATURE_INVALID";
+    }
+    /** The layer on every entry (SPEC section 34 rule 2), required when pinned or carried by any entry: the members of signer.py's receipt. */
+    static Map<String, Object> composite(List<Obj> entries, String pin) throws Exception {
+        boolean present = entries.stream().anyMatch(e -> e != null && (e.vals.containsKey("signature_composite") || e.vals.containsKey("signer_composite")));
+        List<String> fails = new ArrayList<>(); Set<String> signers = new TreeSet<>(); int verified = 0, unverifiable = 0;
+        for (int k = 0; k < entries.size(); k++) {
+            String why = compositeProblem(entries.get(k), pin, present || !pin.isEmpty());
+            if ("ok".equals(why)) { verified++; signers.add((String) entries.get(k).vals.get("signer_composite")); }
+            else if ("composite_unverifiable".equals(why) && pin.isEmpty()) unverifiable++;
+            else if (why != null) fails.add("idx " + k + ": " + why);
+        }
+        Map<String, Object> c = new LinkedHashMap<>();
+        c.put("composite_status", !fails.isEmpty() ? "invalid" : !present && pin.isEmpty() ? "absent" : unverifiable > 0 ? "unverifiable" : pin.isEmpty() ? "unpinned" : "pinned");
+        c.put("composite_verified", verified); c.put("composite_failures", fails); c.put("composite_signers", new ArrayList<>(signers));
+        return c;
+    }
+
     // \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 instants (same value profile as Python/JS/Go) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
     static long[] parseInstant(String s) throws Bad {   // (epoch seconds, nanos) or Bad
         Matcher m = TS.matcher(s == null ? "" : s);
@@ -343,7 +432,7 @@ public class CvVerify {
         }
     }
     static void run(String[] args) throws Exception {
-        String ledger = null, tip = "", tpk = "", tpq = "", nb = "", lid = "", epk = "", epq = ""; boolean reqTip = false, reqPQ = false;
+        String ledger = null, tip = "", tpk = "", tpq = "", nb = "", lid = "", epk = "", epq = "", ecp = ""; boolean reqTip = false, reqPQ = false, reqComposite = false;
         for (int k = 0; k < args.length; k++) {
             String a = args[k];
             try {
@@ -351,13 +440,15 @@ public class CvVerify {
                     case "-tip": tip = once(tip, args, ++k); break; case "-trusted-pubkey": tpk = once(tpk, args, ++k); break; case "-trusted-pq-pubkey": tpq = once(tpq, args, ++k); break;
                     case "-tip-not-before": nb = once(nb, args, ++k); break; case "-expect-ledger-id": lid = once(lid, args, ++k); break; case "-pubkey": epk = once(epk, args, ++k); break;
                     case "-pq-pubkey": epq = once(epq, args, ++k); break; case "-require-tip": reqTip = true; break; case "-require-pq": reqPQ = true; break;
+                    case "-composite-pubkey": ecp = once(ecp, args, ++k); break; case "-require-composite": reqComposite = true; break;
                     default: if (a.startsWith("-") || ledger != null) { usage(); return; } ledger = a;
                 }
             } catch (ArrayIndexOutOfBoundsException e) { usage(); return; }
         }
         if (ledger == null) { usage(); return; }
         if (!lid.isEmpty() && !isHexN(lid, 64)) { usage(); return; }   // SPEC v0.9 \u00a717: a value that can match no ledger is a usage error
-        Map<String, Object> out = verify(ledger, tip, tpk, tpq, epk, epq, reqPQ, reqTip, nb, lid);
+        if (ecp.isEmpty() ? reqComposite : b64Strict(ecp, COMPOSITE_PK) == null) { usage(); return; }   // a layer verified against the key inside the ledger is self-declared
+        Map<String, Object> out = verify(ledger, tip, tpk, tpq, epk, epq, reqPQ, reqTip, nb, lid, ecp);
         emit(j(out), "PASS".equals(out.get("verdict")) ? 0 : 1);
     }
     static final int EX_IOERR = 74;   // sysexits.h: the receipt could not be written whole (0.20.3)
@@ -390,9 +481,9 @@ public class CvVerify {
     // a value flag given twice: usage (the first value would be dropped: SPEC v0.9 \u00a717, NEMESIS 16/11/2026)
     static String once(String current, String[] args, int k) { if (!current.isEmpty()) usage(); return val(args, k); }
     static String val(String[] args, int k) { if (k >= args.length || args[k].isEmpty() || args[k].startsWith("-")) usage(); return args[k]; }
-    static void usage() { System.err.println("usage: java CvVerify.java <ledger.jsonl> [-tip F] [-trusted-pubkey HEX] [-trusted-pq-pubkey B64] [-require-tip] [-tip-not-before ISO] [-expect-ledger-id HEX] [-pubkey HEX] [-pq-pubkey B64] [-require-pq]"); System.exit(2); }
+    static void usage() { System.err.println("usage: java CvVerify.java <ledger.jsonl> [-tip F] [-trusted-pubkey HEX] [-trusted-pq-pubkey B64] [-require-tip] [-tip-not-before ISO] [-expect-ledger-id HEX] [-pubkey HEX] [-pq-pubkey B64] [-require-pq] [-composite-pubkey B64 [-require-composite]]"); System.exit(2); }
 
-    static Map<String, Object> verify(String ledgerPath, String tipPath, String tpk, String tpq, String epk, String epq, boolean reqPQ, boolean reqTip, String nb, String lid) throws Exception {
+    static Map<String, Object> verify(String ledgerPath, String tipPath, String tpk, String tpq, String epk, String epq, boolean reqPQ, boolean reqTip, String nb, String lid, String ecp) throws Exception {
         Map<String, Object> v = new LinkedHashMap<>(); List<String> failures = new ArrayList<>();
         List<Obj> objects = new ArrayList<>();
         boolean hashOK = true, linkOK = true; String algo = ""; String prev = GENESIS, first = ""; int i = 0, line = 0;
@@ -465,10 +556,6 @@ public class CvVerify {
         for (Obj o : objects) if (o != null && (o.vals.containsKey("signature") || o.vals.containsKey("signer") || o.vals.containsKey("signature_pq") || o.vals.containsKey("signer_pq") || o.vals.containsKey("signature_composite") || o.vals.containsKey("signer_composite"))) { hasSig = true; break; }
         if (hasSig || !epk.isEmpty() || !epq.isEmpty()) {
             Map<String, Object> sc = signatures(objects, epk, epq, reqPQ);
-            // SPEC v0.18 \u00a734: the composite layer needs an ML-DSA context, which the JDK's ML-DSA has not: counted, not verified
-            int composite = 0;
-            for (Obj o : objects) if (o != null && (o.vals.containsKey("signature_composite") || o.vals.containsKey("signer_composite"))) composite++;
-            if (composite > 0) sc.put("composite_not_checked", composite);
             v.put("signatures", sc);
             Object pqp = sc.get("pq_protected");
             if ((!epk.isEmpty() || !epq.isEmpty()) && (!(Boolean) sc.get("ok") || (!epq.isEmpty() && !Boolean.TRUE.equals(pqp)))) {
@@ -477,6 +564,9 @@ public class CvVerify {
                 v.put("verdict", "FAIL"); failures.add("signatures_failed: the signature layer the ledger carries does not verify (no key pinned)");
             }
         }
+        Map<String, Object> cc = composite(objects, ecp);
+        if (!"absent".equals(cc.get("composite_status"))) v.put("composite", cc);
+        if (!((List<?>) cc.get("composite_failures")).isEmpty()) { v.put("verdict", "FAIL"); failures.add("composite_failed: the composite layer does not verify (" + cc.get("composite_status") + ")"); }
         // signed chain tip; SPEC v0.9 \u00a717 rule 2: the oldest acceptable tip makes the tip required (until 0.25.0: without a tip, PASS)
         if (!nb.isEmpty()) reqTip = true;
         if (!tpk.isEmpty()) reqTip = true;   // SPEC v0.14 \u00a722 rule 1: the trusted log key makes the tip required (until 0.27.0 without a tip: PASS)

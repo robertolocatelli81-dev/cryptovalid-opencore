@@ -154,14 +154,13 @@ def verify(jws: str, trusted_pubkey_hex: Optional[str] = None) -> Dict:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, say, read_seed
+    from verifier import emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, read_seed
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, say, read_seed
+    from opencore.verifier import emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, read_seed
 
 
 @receipt_cli
 def main(argv: Optional[List[str]] = None) -> int:
-    import argparse
     p = Parser(prog="cryptovalid_jws", description="JWS (EdDSA, optional x5c) for a ledger record")
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("sign"); a.add_argument("ledger"); a.add_argument("index", type=int); a.add_argument("keyfile"); a.add_argument("--x5c", nargs="*")
