@@ -9,6 +9,7 @@ graft bench
 graft verifiers
 graft .github
 prune verifiers/rust/target
+prune verifiers/rust-composite/target
 prune verifiers/swift/.build
 prune verifiers/js/node_modules
 global-exclude __pycache__ *.py[cod] *.key .DS_Store

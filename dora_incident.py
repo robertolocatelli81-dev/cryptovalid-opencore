@@ -183,14 +183,13 @@ def _load_phases(path: str) -> List[Phase]:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, read_text_regular, receipt_cli, say
+    from verifier import Parser, emit, read_text_regular, receipt_cli
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, read_text_regular, receipt_cli, say
+    from opencore.verifier import Parser, emit, read_text_regular, receipt_cli
 
 
 @receipt_cli
 def main(argv=None) -> int:
-    import argparse
     import sys
     p = Parser(
         prog="dora-incident",

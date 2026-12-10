@@ -138,14 +138,13 @@ def retrieve_record(record_id: str, key_id: str, worm: LocalWormStore, keyring: 
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import emit, open_regular, Parser, read_input, receipt_cli, say, write_all_bytes, write_new
+    from verifier import emit, open_regular, Parser, read_input, receipt_cli, write_all_bytes, write_new
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import emit, open_regular, Parser, read_input, receipt_cli, say, write_all_bytes, write_new
+    from opencore.verifier import emit, open_regular, Parser, read_input, receipt_cli, write_all_bytes, write_new
 
 
 @receipt_cli
 def main(argv=None):
-    import argparse
     import sys
     p = Parser(prog="cryptovalid-worm",
                                 description="WORM escrow store: immutable retention of the data (SEC 17a-4).")

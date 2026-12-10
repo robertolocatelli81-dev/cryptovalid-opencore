@@ -86,14 +86,13 @@ def plan(anchors: List[Dict], probe_fn: Callable[[str], Dict], now_ts: float,
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, read_text_regular, receipt_cli, say
+    from verifier import Parser, emit, read_text_regular, receipt_cli
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, read_text_regular, receipt_cli, say
+    from opencore.verifier import Parser, emit, read_text_regular, receipt_cli
 
 
 @receipt_cli
 def main(argv=None):
-    import argparse
     import sys
     p = Parser(prog="cryptovalid-reanchor",
                                 description="Assess the decay of an anchor and say whether to re-anchor it.")

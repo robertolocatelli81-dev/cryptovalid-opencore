@@ -159,7 +159,6 @@ def markdown(res):
     per, core = res["modules"], res["core"]
     mods = sorted(per)
     L = []
-    row = "| {} | {} | {} | {} | {}/{} | {} | {} | {}/{} | {} | {} | {} |"
     L.append("| module | core | defs | with return type | params annotated | bare dict returns | public top-level | "
              "public funcs fully annotated | public used outside | private used outside | `__all__` |")
     L.append("|---|---|---|---|---|---|---|---|---|---|---|")

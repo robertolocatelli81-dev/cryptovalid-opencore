@@ -248,15 +248,13 @@ def verify_solana_anchor(signature, expected_sha3_hex, rpcs=DEFAULT_RPCS, timeou
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, receipt_cli, say
+    from verifier import Parser, emit, receipt_cli
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, receipt_cli, say
+    from opencore.verifier import Parser, emit, receipt_cli
 
 
 @receipt_cli
 def main(argv=None):
-    import argparse
-    import sys
     p = Parser(prog="cryptovalid_solana",
                                 description="Verify a Solana mainnet anchor of a CryptoValid digest.")
     p.add_argument("signature")

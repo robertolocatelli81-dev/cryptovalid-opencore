@@ -19,7 +19,7 @@ public time-stamping services, see [NOTICE](NOTICE)), offline once installed and
 `openssl`:
 
 ```bash
-pip install 'cryptovalid-opencore[sign]==0.31.0'
+pip install 'cryptovalid-opencore[sign]==0.32.0'
 git clone --depth 1 https://github.com/robertolocatelli81-dev/cryptovalid-opencore && cd cryptovalid-opencore/spec/vectors/beacon/nist
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030303.json --previous pulse_2030302.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['bounds']['not_before'], r['entry']['payment'])"
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030302.json --previous pulse_2030301.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['reason'])"
@@ -116,7 +116,8 @@ there should know:
   that must be refused, the declared dependency floors, and the verifiers in the other languages.
 - **Verifiers in six languages, by the same author:** Python (`verifier.py`, the reference), JavaScript
   (`verifiers/js`), Go (`verifiers/go`, which also writes ledgers), Java (`verifiers/java/CvVerify.java`, JDK
-  standard library only), Rust (`verifiers/rust`, no external crates for the hash chain) and Swift (`verifiers/swift`,
+  standard library only, Bouncy Castle optional for the composite layer), Rust (`verifiers/rust`, no external crates;
+  `verifiers/rust-composite` adds the composite layer) and Swift (`verifiers/swift`,
   reduced scope: no chain tip, no ML-DSA). The differential oracle (`verifiers/differential_oracle.py`) runs Python,
   JS, Go, Rust and Java on the same hostile inputs in CI and fails on any disagreement it does not declare by name and
   exact pattern (`DECLARED_DIVERGENCE`: layers a verifier does not check, such as entry signatures without a pinned key,
@@ -218,9 +219,11 @@ as unchecked.
 RFC 10073 (`<keyfile>.composite`); `sign --composite-key` adds `signature_composite` / `signer_composite` to every
 entry, over the same `self_hash`; `verify --composite-pubkey <b64> --require-composite` requires a valid composite
 signature on every entry by the pinned key. A composite key whose ML-DSA half is also the `signer_pq` key is refused
-(`composite_key_reuse`). The layer is verified by Python and Go (≥ 1.27, crypto/mldsa with a context); the JDK's
-ML-DSA takes no context, so Java, like JS, Rust, Swift and `verifier.py`, counts it as unchecked. The vectors are in
-`spec/vectors/composite/`.
+(`composite_key_reuse`). The layer is verified, with the same reasons, by Python, Go (≥ 1.27), JavaScript (Node ≥ 24.8),
+Java with Bouncy Castle on the class path (`java -cp bcprov-jdk18on-1.87.jar verifiers/java/CvVerify.java`: the JDK's
+ML-DSA takes no context) and Rust (`verifiers/rust-composite`, which uses the RustCrypto crates; `verifiers/rust` keeps no
+external crate). Where the cryptography is missing it is reported as `unverifiable`, a FAIL when the key is pinned;
+`verifier.py`, `verifiers/rust` and Swift count it as unchecked. The vectors are in `spec/vectors/composite/`.
 
 **Keys in an HSM or KMS** (`cryptovalid_kms.py`): the signature is delegated to a backend where the key is not
 exportable; the format and the verifier do not change.
@@ -345,7 +348,7 @@ listed in its `SHA256SUMS`; earlier releases are on GitHub and the index below o
 ### In a GitHub Actions workflow
 
 ```yaml
-- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.31.0
+- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.32.0
   with:
     args: auto evidence/
 ```
@@ -377,6 +380,10 @@ Other people's work this repository uses, each under its own licence:
   (secure-systems-lab/dsse v1.0.2, Apache-2.0) is in `test_dsse_20261123.py`.
 - **Data not shipped**: no ISO 4217 table; `tools/iso4217_table.py` builds the one you pin (`--currency-table`) from your
   own download of list one (SPEC §18 "Currencies").
+- **Libraries that two verifiers use for the composite layer** (SPEC §34), not copied here: the RustCrypto crates `ml-dsa`,
+  `p384` and `sha2` (Apache-2.0 or MIT) with the crates of `verifiers/rust-composite/Cargo.lock` (Apache-2.0 or MIT;
+  `subtle` is BSD-3-Clause), and Bouncy Castle
+  `bcprov-jdk18on` (Bouncy Castle Licence, MIT style).
 - **Independent implementations used as oracles in the tests** (not part of the package): pycose 1.1.0 (BSD-3-Clause)
   with cbor2 5.4 (MIT) for COSE_Sign1; golang.org/x/mod v0.41.0 (BSD-3-Clause), github.com/transparency-dev/formats at
   v0.1.2-0.20260916152522-091ce41666c0 (Apache-2.0), filippo.io/sunlight and filippo.io/torchwood (ISC, BSD-3-Clause)

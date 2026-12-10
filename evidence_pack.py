@@ -44,7 +44,6 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 path = self.get_filename(fullname)
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
-import argparse
 import base64
 import hashlib
 import json

@@ -784,14 +784,13 @@ def verify_archive(directory: str, prefix: str = "ledger",
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, receipt_cli, say, write_output
+    from verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, receipt_cli, say, write_output
+    from opencore.verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, receipt_cli, write_output
 
 
 @receipt_cli
 def main(argv=None) -> int:  # pragma: no cover - thin CLI
-    import argparse
     try:
         import cryptovalid_tsa as _T_arg
     except ImportError:   # python3 -m opencore.<module>

@@ -24,7 +24,6 @@ class TestPackaging(unittest.TestCase):
 
 
 import ast
-import sys
 
 HERE = _HERE
 

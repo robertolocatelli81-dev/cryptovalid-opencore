@@ -442,5 +442,21 @@ for (const g of ["", "not json\n{}", "{}\n", "null\n", "[1,2]\n"]) {
   ok("rule 9: an .expected.json of too many tokens is a vector not conformant", c9.conformant === false && c9.results[0].error === "unreadable: json_too_many_tokens", JSON.stringify(c9.results[0]).slice(0, 200));
 }
 
+// 0.32.0, SPEC §34: without ML-DSA (a Node below 24.8) the composite layer is "unverifiable", a failure when pinned
+{
+  const { verifyComposite, COMPOSITE_SUPPORTED } = await import("./cvverify.mjs");
+  // Node 24.6 and 24.7 have ML-DSA without a context: verified there, the layer would be checked with the wrong context
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  ok("composite: supported exactly from Node 24.8 (OpenSSL 3.5)", COMPOSITE_SUPPORTED === ((major > 24 || (major === 24 && minor >= 8)) && parseInt(process.versions.openssl, 10) * 10 + Number(process.versions.openssl.split(".")[1]) >= 35), `${process.version} ${COMPOSITE_SUPPORTED}`);
+  const entries = readFileSync(join(HERE, "..", "..", "spec", "vectors", "composite", "valid.jsonl"), "utf-8").trim().split("\n").map((l) => JSON.parse(l));
+  const free = verifyComposite(entries, null, false, false), pinned = verifyComposite(entries, entries[0].signer_composite, true, false);
+  const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n", thrown = (o) => { try { verifyLedger(text, o); return ""; } catch (e) { return e.message; } };
+  ok("composite: required without a key is refused by the library", thrown({ requireComposite: true }).startsWith("require_composite_without_key"));
+  ok("composite: a key that is not 2049 bytes in strict base64 is refused by the library", thrown({ compositePubkey: "AAAA" }).startsWith("bad_expected_composite_key"));
+  const bare = entries.map(({ signature_composite, signer_composite, ...rest }) => rest), asked = verifyComposite(bare, null, true);
+  ok("composite: required and absent is composite_missing on every entry", asked.composite_status === "invalid" && asked.composite_failures.length === bare.length && asked.composite_failures[0] === "idx 0: composite_missing", JSON.stringify(asked));
+  ok("composite, no ML-DSA: unverifiable, none verified", free.composite_status === "unverifiable" && free.composite_verified === 0, JSON.stringify(free));
+  ok("composite, no ML-DSA, pinned: every entry fails", pinned.composite_status === "invalid" && pinned.composite_failures.length === entries.length, JSON.stringify(pinned));
+}
 console.log(`\ncvverify test: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
