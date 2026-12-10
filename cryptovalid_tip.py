@@ -40,9 +40,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 path = self.get_filename(fullname)
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
-import argparse
 import calendar
-import hashlib
 import base64
 import json
 import os
@@ -330,7 +328,7 @@ def check_tip(entries_count: int, last_self_hash: str, tip: Dict, trusted_pubkey
     if not_before is not None:
         try:
             nb = parse_instant(not_before)   # same profile as the tip's ts, in the three checkers (review: py/js took a date-only)
-        except ValueError as e:
+        except ValueError:
             # the VERIFIER's argument is wrong, not the tip: never blame the file (independent review)
             return {"ok": False, "error": "bad_not_before: --tip-not-before must be YYYY-MM-DDThh:mm:ss[.f](Z|±hh:mm)",
                     "signature": sig["why"], "pq_protected": False}
@@ -379,9 +377,9 @@ TIP_UNREADABLE_OBJECT = "tip_unreadable: not a JSON object"
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, say, write_output, read_seed, read_pq_key
+    from verifier import os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, write_output, read_seed, read_pq_key
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, say, write_output, read_seed, read_pq_key
+    from opencore.verifier import os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, write_output, read_seed, read_pq_key
 
 
 @receipt_cli

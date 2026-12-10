@@ -51,7 +51,6 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 path = self.get_filename(fullname)
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
-import argparse
 import base64
 import hashlib
 import html
@@ -454,9 +453,9 @@ def generate_report(pack_dir: str, out: Optional[str] = None, html_only: bool = 
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, Parser, _reject_dup, emit, read_text_regular, receipt_cli, say, write_output
+    from verifier import os_error_text, Parser, _reject_dup, emit, read_text_regular, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, Parser, _reject_dup, emit, read_text_regular, receipt_cli, say, write_output
+    from opencore.verifier import os_error_text, Parser, _reject_dup, emit, read_text_regular, receipt_cli, write_output
 
 
 @receipt_cli

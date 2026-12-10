@@ -125,14 +125,13 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import CheckNotRun, Parser, emit, read_text_regular, receipt_cli, say
+    from verifier import CheckNotRun, Parser, emit, read_text_regular, receipt_cli
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import CheckNotRun, Parser, emit, read_text_regular, receipt_cli, say
+    from opencore.verifier import CheckNotRun, Parser, emit, read_text_regular, receipt_cli
 
 
 @receipt_cli
 def main(argv=None):
-    import argparse
     import sys
     p = Parser(prog="cryptovalid-heterogeneous",
                                 description="Verify a HETEROGENEOUS anchor (at least N independent trust domains).")

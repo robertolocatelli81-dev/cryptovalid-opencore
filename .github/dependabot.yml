@@ -1,4 +1,4 @@
-# Weekly update proposals for the pinned GitHub Actions and the Python dependencies (each one a pull request to review).
+# Weekly update proposals for the pinned GitHub Actions, the Python dependencies and the crates of verifiers/rust-composite (each one a pull request to review).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,5 +18,9 @@ updates:
           - "github/codeql-action*"
   - package-ecosystem: pip
     directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: cargo
+    directory: /verifiers/rust-composite
     schedule:
       interval: weekly

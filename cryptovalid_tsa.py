@@ -351,7 +351,6 @@ def _run_openssl(cmd, **kw):
     `valid: false`, exit 1), as in ap2-evidence-pack 1.5.2. Declared (0.21.0; measured 14/10/2026, the same on 0.20.3):
     openssl that STARTED and then ended by a signal (SIGKILL, SIGSEGV), or a wrapper that exits 127, answered — the token is
     not verified (False), not CheckNotRun: an input that makes openssl crash does not become a check that did not run."""
-    import shutil
     import subprocess
     if cmd and cmd[0] == "openssl":
         # the openssl of PATH (verifier.which), the one the checks above asked for: on Windows CreateProcess looks in
@@ -1196,14 +1195,13 @@ def timestamp_sth(root_hex: str, tsa_url: str, timeout: int = 30):
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, receipt_cli, say, which as _which
+    from verifier import Parser, emit, receipt_cli, which as _which
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, receipt_cli, say, which as _which
+    from opencore.verifier import Parser, emit, receipt_cli, which as _which
 
 
 @receipt_cli
 def main(argv=None):
-    import argparse
     import base64
     import json
     p = Parser(prog="cryptovalid_tsa",

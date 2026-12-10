@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cryptovalid-opencore"
-version = "0.31.0"
+version = "0.32.0"
 description = "Verifiable compliance evidence: hash-chained ledgers + standalone offline verifier (flat-layout modules, unchanged declared commands)"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE"]
@@ -50,3 +50,9 @@ packages = ["cryptovalid"]   # the declared, typed API (API.md); the flat module
 [tool.setuptools.package-data]
 # PEP 561: the marker and the stub must be inside the wheel
 cryptovalid = ["py.typed", "*.pyi"]
+
+[tool.ruff]
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["F", "E9", "W"]

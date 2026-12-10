@@ -5,11 +5,9 @@
 and the governance files name only things that exist.
 
 Every check is run on an input that must pass and on inputs that must be refused (positive controls)."""
-import datetime
 import hashlib
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +17,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HERE, "tools")
 sys.path.insert(0, TOOLS)
 
-import check_dco  # noqa: E402
 import misura_api  # noqa: E402
 
 DOCS = ["CONTRIBUTING.md", "GOVERNANCE.md", "SUPPORT.md", "API.md", "SECURITY.md"]

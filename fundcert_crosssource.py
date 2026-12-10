@@ -52,9 +52,9 @@ def _load(path: str, kind: str):
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, read_text_regular, receipt_cli, say
+    from verifier import emit, read_text_regular, receipt_cli, say
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, read_text_regular, receipt_cli, say
+    from opencore.verifier import emit, read_text_regular, receipt_cli, say
 
 
 @receipt_cli

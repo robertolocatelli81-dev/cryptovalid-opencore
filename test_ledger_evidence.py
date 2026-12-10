@@ -286,7 +286,7 @@ class TestMonitor(unittest.TestCase):
         self.assertFalse(os.path.exists(self.state))
         self.assertIn("replaying an OLDER signed state", va["scope"])
         # il writer pubblica lo STH firmato → l'auditor avanza la baseline con QUELLO, verificato
-        vw = MON.run(self.ledger, self.state + ".writer", keyfile=k)
+        MON.run(self.ledger, self.state + ".writer", keyfile=k)
         sth_file = os.path.join(self.tmp, "sth.json")
         with open(self.state + ".writer", encoding="utf-8") as f, open(sth_file, "w", encoding="utf-8", newline="") as g:
             json.dump({"sth": json.load(f)["sth"]}, g)

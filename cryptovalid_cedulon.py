@@ -55,7 +55,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 from typing import Any, Dict, List, Optional
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads

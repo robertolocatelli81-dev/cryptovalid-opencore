@@ -576,9 +576,9 @@ def verify_consistency_b64(old_size: int, old_root: bytes, new_size: int, new_ro
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, say, write_output
+    from verifier import os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, say, write_output
+    from opencore.verifier import os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
 
 
 @receipt_cli

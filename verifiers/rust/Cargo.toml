@@ -16,3 +16,8 @@ path = "src/lib.rs"
 # Zero external dependencies: SHA-256 and SHA3-256 are pure-Rust in this crate,
 # so the verifier compiles and runs fully offline / air-gapped.
 [dependencies]
+
+# The feature is declared by ../rust-composite, which builds these sources with the RustCrypto crates: an optional
+# dependency here would need the registry even for the default build, which must work with no network.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("composite"))'] }

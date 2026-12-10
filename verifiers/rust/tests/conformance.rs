@@ -252,4 +252,14 @@ fn composite_layer_is_counted_not_checked() {
         count += 1;
     }
     assert!(count >= 19, "composite vectors: {}", count);
+    // the count above is also the Ed25519 layer's: entries that carry the composite fields alone are counted too, and
+    // a pinned composite key, which this build cannot check, is never a PASS
+    let text = fs::read_to_string(dir.join("valid.jsonl")).unwrap();
+    let bare: String = text
+        .lines()
+        .map(|l| format!("{}{}\n", &l[..l.find("\"signature\": ").unwrap()], &l[l.find("\"signature_composite\": ").unwrap()..]))
+        .collect();
+    let r = verify_ledger(&bare, None);
+    assert_eq!((r.verdict.as_str(), r.signatures_not_checked), ("PASS", 3));
+    assert_eq!(cvverify::verify_ledger_composite(&bare, None, Some("pinned")).verdict, "FAIL");
 }

@@ -223,8 +223,8 @@ forces a boolean where reality had none.
    Not covered: a path a command WRITES. Six output arguments still wait when the path is a FIFO with no reader
    (`--out` of `verifier.py`, `cryptovalid_tip sign`, `cryptovalid_checkpoint sign`, `cryptovalid_scitt sign` and
    `cryptovalid_acta sign`; `--cose` of `cryptovalid_receipt inclusion`). And the FORM of the error is each command's:
-   for 48 of the 179 arguments the command given a FIFO or `/dev/zero` ends in a traceback and exit 1, not in a named
-   failure (25 on 54fc7eb, where others waited).
+   for 48 of the 179 arguments the command given a FIFO or `/dev/zero` ends in an error on stderr and exit 1, not in a
+   receipt with a named failure (25 on 54fc7eb, where others waited; a traceback until 0.31.0, one line since 0.32.0).
 1. Parse every line as JSON; any parse error → FAIL.
 2. Detect profile on entry 0; recompute `self_hash` for EVERY entry → any
    mismatch → FAIL.
@@ -2919,8 +2919,8 @@ are both at 192 bits and valid only together. This section was written before th
    `--pq-pubkey` requires the ML-DSA layer. `--require-composite` states that requirement and is refused without the
    pin, as `--require-pq` is. A field present with the value `null`, or with a value that is not a
    string, is a field present (`composite_partial`), not an absent one. A layer present but not verifiable where it is
-   read (a `cryptography` without ML-DSA, `signer.py` vendored without `cryptovalid_composite.py`, a Go below 1.27) is
-   a FAIL when pinned or required and is reported as `unverifiable` otherwise, as the ML-DSA layer is: its signatures
+   read (a `cryptography` without ML-DSA, `signer.py` vendored without `cryptovalid_composite.py`, a Go below 1.27, a
+   Node below 24.8, Java without Bouncy Castle) is a FAIL when pinned or required and is reported as `unverifiable` otherwise, as the ML-DSA layer is: its signatures
    are then not verified, and a broken one is not seen. Without `cryptography` at all `signer.py verify` verifies no
    layer and ends in an error, as before.
 3. **Keys do not move** (§15 rule 3, §29 rule 4; RFC 10073 §5.3, §9.3). An entry whose composite key has, as its
@@ -2934,12 +2934,17 @@ are both at 192 bits and valid only together. This section was written before th
    for this layer. The key file is a private key of §32: its base64 form (96 bytes, the ECPrivateKey framing at byte
    32) is one of the forms of §32 rule 2, so an output never replaces it (§32 rule 3), and a file that does not hold
    one is refused in one line (§32 rule 4).
-5. **Who performs it.** `signer.py verify` and the Go verifier verify the layer (Go: `crypto/mldsa` with
-   `Options.Context`, Go 1.27, pkg.go.dev read on 2026-12-08). The ML-DSA component of a composite needs a context
-   string (the Label); the JDK's ML-DSA has none (JEP 497; the JDK 27 Standard Algorithm Names, read on 2026-12-08,
-   name none), so the Java verifier does not verify it. The other verifiers accept the two fields in the closed schema
-   (§2.1) and count the entries that carry them: `verifier.py` and Rust in `signatures_not_checked`, Java, JS and Swift
-   in `composite_not_checked`. A ledger whose composite signature is broken is PASS there.
+5. **Who performs it.** `signer.py verify`, the Go verifier (both since 0.31.0) and, since 0.32.0, the JavaScript, Java
+   and Rust verifiers, with the same reasons; `idx N` counts every line that is not blank in `signer.py`, Go and Java, and
+   only the lines that are JSON objects in JavaScript and Rust, as their other lists do, so the numbers differ after a
+   line that is not a JSON object (a FAIL everywhere). The ML-DSA component of a composite needs a context string (the Label), which decides what each one uses:
+   Go `crypto/mldsa` (Go 1.27); JavaScript `node:crypto` (Node 24.8); Java Bouncy Castle (`bcprov-jdk18on`) when it is
+   on the class path, because the JDK's ML-DSA takes no context (JEP 497; the JDK 27 Standard Algorithm Names, read on
+   2026-12-08, name none); Rust the crates `ml-dsa` and `p384`, in the separate build `verifiers/rust-composite`.
+   Without them Go, JavaScript and Java still check the fields and report the signatures as `unverifiable` (rule 2).
+   `verifier.py`, the dependency-free Rust build `verifiers/rust` (both in `signatures_not_checked`) and Swift (in
+   `composite_not_checked`) only count the entries that carry the layer: a ledger whose composite signature is broken
+   is PASS there.
 6. **Vectors.** The signatures of Appendix E of RFC 10073 for `id-MLDSA65-ECDSA-P384-SHA512` (read from
    `spec/vectors/rfc10073/rfc10073.txt`, §29 rule 5) fix verification; the vectors of `spec/vectors/composite/` are
    ledgers with the layer valid, broken, partial, with key reuse and signed by another key.

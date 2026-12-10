@@ -69,7 +69,6 @@ import base64
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -1128,7 +1127,6 @@ except ImportError:   # python3 -m opencore.<module> from the parent directory
 
 @receipt_cli
 def main(argv=None) -> int:  # pragma: no cover - thin CLI
-    import argparse
     p = Parser(prog="cryptovalid-kms",
                                 description="KMS/HSM signing backends for CryptoValid.")
     sub = p.add_subparsers(dest="cmd")
