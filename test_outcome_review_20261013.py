@@ -611,9 +611,9 @@ print(rc, b"".join(got).lstrip(b"P").decode())
             self.assertEqual(f.read(), b"AB" + "PASS\n".encode("utf-16-le"))   # past offset 0: no mark, as the text layer
 
 
-class TestTracebackWithStderrLost(_Tmp):
+class TestErrorWithStderrLost(_Tmp):
     def test_unexpected_error_keeps_exit_1(self):
-        """README: a TSA that cannot be reached is a traceback and exit 1, written by the stderr writer, so a full stderr
+        """a TSA that cannot be reached is one line on stderr and exit 1, written by the stderr writer, so a full stderr
         keeps exit 1 (an uncaught traceback on a full stderr is the interpreter's 120)"""
         for redir in ("2>" + shlex.quote(full_sink()), "2>&-"):
             p = subprocess.run([BASH, "-c", 'exec "$@" ' + redir, "_", PY, os.path.join(HERE, "cryptovalid_tsa.py"), "ab" * 32,

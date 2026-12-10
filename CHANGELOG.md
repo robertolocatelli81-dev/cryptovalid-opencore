@@ -7,6 +7,60 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.32.0 (2026-12-10): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
+
+- **Composite layer (SPEC §34) in five languages.** `signer.py` and the Go verifier checked it in 0.31.0; the others
+  counted it, and a ledger with a broken composite signature was PASS there. Since this release the JavaScript, Java
+  and Rust verifiers check it, with the reasons of `signer.py`, on every entry when any entry carries it, and take the
+  key to pin:
+  - **JavaScript** (`--composite-pubkey`, `--require-composite`): `node:crypto`, Node 24.8 or newer, which has ML-DSA
+    with a context.
+  - **Java** (`-composite-pubkey`, `-require-composite`): ML-DSA from Bouncy Castle (`bcprov-jdk18on`, tested with
+    1.87) when it is on the class path, because the JDK's ML-DSA takes no context; ECDSA and SHA-512 from the JDK.
+    Without Bouncy Castle the file still runs alone (`java CvVerify.java`).
+  - **Rust**: a separate build, `verifiers/rust-composite` (`cvverify-composite`), the sources of `verifiers/rust` with
+    the RustCrypto crates `ml-dsa`, `p384` and `sha2`, pinned in its Cargo.lock. `verifiers/rust` still has no external
+    crate, builds with no network and counts the layer in `signatures_not_checked`.
+- **What changes for a caller.** On a ledger with the composite fields the JavaScript and Java receipts have a
+  `composite` object (`composite_status`, `composite_verified`, `composite_failures`, `composite_signers`) and no longer
+  `signatures.composite_not_checked`. A missing, partial, malformed or invalid layer is FAIL there. Where the
+  cryptography is missing the status is `unverifiable`: not a failure by itself, FAIL when the key is pinned. A ledger
+  without the two fields keeps its verdict and its receipt. `verifier.py`, `verifiers/rust` and Swift are unchanged.
+- **`signer.py verify` checks the composite layer on every entry**, also on one that an earlier step refuses (a field
+  nobody defined, a missing or broken Ed25519 signature, a `self_hash` that is not a string). In 0.31.0 it stopped at
+  that step and gave no composite reason for that entry, where the Go verifier gave one. The verdict does not change:
+  such a ledger was a FAIL already. `idx N` counts every line that is not blank in `signer.py`, Go and Java, and only
+  the lines that are JSON objects in JavaScript and Rust, as their other lists do: the numbers differ after a line that
+  is not a JSON object (a FAIL everywhere). A line with a float, `NaN` or `Infinity` is not a line of the format (SPEC
+  §3): `signer.py` now answers `json_decode` for it, as it does for a line that is not JSON, and looks no further.
+- **Tests:** the 19 vectors of `spec/vectors/composite/` and a ledger of more than 400 changed entries (the ECDSA half
+  in DER, points off the curve or with a coordinate above the prime, base64 that is not canonical, JSON types) give the
+  reasons of `signer.py` in Go, JavaScript, Java and Rust; a CI job requires all four.
+- **Errors in one line.** A command that cannot use its input ended in a Python traceback for 438 of 2604 command lines
+  tried on 0.31.0 (27 scripts, 17 of them with a traceback; up to 12 forms of file for each argument). It now writes one
+  line on stderr, `error: <type>: <text> (<file>:<line>)`, without key material and without control characters; now 0
+  of 2604. The exit code stays 1.
+- **Pinned TSA certificates of one name** (SPEC §11 step 7): with two pinned CAs of the same subject and a TSA certificate
+  without authorityKeyIdentifier, a token was `verified` or `not_issued_by_pinned_tsa` depending on the order of the pins,
+  because openssl tries the first one only. Every order now gives the same verdict, also with such names at two levels
+  of the pinned certificates (measured: 24 orders of two roots and two intermediates). A pinned certificate with the
+  name of an intermediate that only the token carries, and another key, made openssl refuse the token in every order,
+  though its chain ends at a pinned root: the check is now repeated without such pins. A token whose CA is not pinned is
+  refused as before. Found by the tests on OpenSSL 4.1.0, which no longer adds the key identifiers by itself when it
+  issues a certificate; measured with 3.0.22 too. Each repetition is one more run of openssl (41 runs for 40
+  pinned certificates of one name and a token that none of them issued: about a second where it was measured).
+- **Revocation with two pinned CAs of one name** (SPEC §11 step 8): the CRL of the CA that did not issue the TSA
+  certificate was applied to it, so a certificate its own CA had revoked for key compromise was `not_revoked` when only
+  the other CRL was given. A CRL now applies when it is signed by the pinned certificate whose key signed the TSA
+  certificate; the other one alone gives `tsa_revocation_unknown`, and so does a CRL signed with a second key of that CA.
+- **MD5 in the TSA chain** (SPEC §11 step 7): a token whose TSA certificate, or an intermediate it carries, is signed with
+  MD2, MD4 or MD5 was `verified`; it is now `invalid`, `not_issued_by_pinned_tsa` (RFC 6151 §2). A certificate pinned by
+  the caller is trusted as before, whatever signed it. A token that carries a certificate this reader cannot read, on the
+  path or not, is refused too (it was `verified`, `sha1_signature_legacy` `null`).
+- **CI:** Linux and Windows on ARM64, macOS 15 (ARM64) and macOS on Intel (15 and 26, cryptography built from source)
+  besides macOS 26 and Windows;
+  ruff (unused and undefined names) on every push. Unused imports are removed from 42 files.
+
 ## 0.31.0 (2026-12-08): verdicts change — an entry may carry a composite signature of RFC 10073 (SPEC v0.18 §34)
 
 - **Format (SPEC v0.18, §34):** two optional entry fields, `signature_composite` and `signer_composite`: a composite

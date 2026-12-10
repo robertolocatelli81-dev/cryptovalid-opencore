@@ -1,4 +1,5 @@
-//! cvverify — CLI. Usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256]
+//! cvverify — CLI. Usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256], and built by ../rust-composite
+//! [--composite-pubkey <base64> [--require-composite]]; a build without it refuses the two flags (usage, exit 2).
 //! Exit 0 = PASS, 1 = FAIL, 2 = usage or an unreadable file, 74 = the receipt was not written whole (stdout full,
 //! closed, a file size limit or a reader gone; 0.20.3), whatever the verdict. A full non-blocking stdout is waited for.
 use std::io::Write;
@@ -14,7 +15,11 @@ fn say(msg: &str) {
 }
 
 fn usage() -> ! {
-    say("usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256]");
+    say(if cfg!(feature = "composite") {
+        "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256] [--composite-pubkey b64 [--require-composite]]"
+    } else {
+        "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256]"
+    });
     exit(2);
 }
 
@@ -99,6 +104,9 @@ fn main() {
     };
     // one grammar (21/09/2026): an unknown flag, "--algo" without a value or with "", a second positional = usage error, exit 2
     let mut algo: Option<&str> = None;
+    #[cfg_attr(not(feature = "composite"), allow(unused_mut))]
+    let mut composite_pin: Option<&str> = None;
+    let mut require_composite = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -110,8 +118,17 @@ fn main() {
                     _ => usage(),
                 }
             }
+            #[cfg(feature = "composite")]
+            "--composite-pubkey" => match args.get(i + 1) {
+                Some(v) if composite_pin.is_none() && cvverify::composite::is_composite_key(v) => { composite_pin = Some(v); i += 2; }
+                _ => usage(),
+            },
+            "--require-composite" if cfg!(feature = "composite") => { require_composite = true; i += 1; }
             _ => usage(),
         }
+    }
+    if require_composite && composite_pin.is_none() {
+        usage(); // a layer verified against the key inside the ledger is self-declared
     }
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -125,6 +142,6 @@ fn main() {
             emit("{\"verdict\":\"FAIL\",\"error\":\"ledger is not valid UTF-8\"}", 1);
         }
     };
-    let r = cvverify::verify_ledger(&text, algo);
+    let r = cvverify::verify_ledger_composite(&text, algo, composite_pin);
     emit(&r.to_json(), if r.verdict == "PASS" { 0 } else { 1 });
 }

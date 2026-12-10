@@ -557,7 +557,6 @@ class TestIngestSignatureRead(unittest.TestCase):
         # sth_signature_invalid (mutants that dropped the hex rule or the verify call itself survived the suite: the
         # suite's tamper changed R, which the order rule refuses first)
         import glob
-        import hashlib
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         import cryptovalid_ingest as ing
         sk = Ed25519PrivateKey.generate()

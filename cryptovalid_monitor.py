@@ -219,14 +219,13 @@ def run(ledger_path: str, state_path: str, keyfile: Optional[str] = None, max_si
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, read_text_regular, receipt_cli, say, write_output
+    from verifier import Parser, emit, read_text_regular, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, read_text_regular, receipt_cli, say, write_output
+    from opencore.verifier import Parser, emit, read_text_regular, receipt_cli, write_output
 
 
 @receipt_cli
 def main(argv: Optional[List[str]] = None) -> int:
-    import argparse
     p = Parser(prog="cryptovalid_monitor", description="append-only / non-equivocation monitor for a cryptovalid ledger")
     p.add_argument("ledger"); p.add_argument("state", help="state file (last green tree head)")
     p.add_argument("--keyfile", help="log key: sign the state's tree head"); p.add_argument("--max-silence-h", type=float)

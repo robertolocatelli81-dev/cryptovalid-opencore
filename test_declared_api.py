@@ -25,7 +25,6 @@ sys.path.insert(0, os.path.join(HERE, "tools"))
 import check_stub  # noqa: E402
 import cryptovalid  # noqa: E402
 import cryptovalid.receipts as receipts  # noqa: E402
-import verifier  # noqa: E402
 
 STUB = os.path.join(HERE, "cryptovalid", "__init__.pyi")
 ORIGIN = {  # declared name -> flat module that defines it

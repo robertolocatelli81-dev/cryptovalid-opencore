@@ -8,7 +8,6 @@
    exit 0) and `--tip ""` read the default tip. Now exit 2, like verifier.py since 21/09/2026.
 3. `parse_errors` keeps 10 lines: with 10 earlier errors `ledger_id_mismatch` was not in the receipt. It comes first.
 """
-import json
 import os
 import shutil
 import subprocess

@@ -19,10 +19,15 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci-prova-') }}
 jobs:
   verify:
-    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}   # 3.9 has no build for ubuntu-26.04 (ubuntu-latest from 2026-10-19)
+    name: verify (${{ matrix.python-version }}${{ matrix.arm && ', arm' || '' }})
+    runs-on: ${{ matrix.arm && 'ubuntu-24.04-arm' || matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}   # 3.9 has no build for ubuntu-26.04 (ubuntu-latest from 2026-10-19)
     strategy:
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # every Python from the declared floor (>=3.9) to the newest
+        arm: [false]
+        include:   # Linux on ARM64, the oldest and the newest Python
+          - {arm: true, python-version: "3.9"}
+          - {arm: true, python-version: "3.14"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -135,11 +140,21 @@ jobs:
   other-os:
     # the same suites on macOS and Windows: every test_*.py with cryptography, then in a clean venv without it
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120   # a hung job ends here, not after GitHub's 6 hours
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # every Python, as on Linux
+        include:   # Windows on ARM64, macOS 15 and macOS on Intel, the oldest and the newest Python; macos-latest is macOS 26 on ARM64
+          - {os: macos-15, python-version: "3.9"}
+          - {os: macos-15, python-version: "3.14"}
+          - {os: macos-15-intel, python-version: "3.10"}
+          - {os: macos-15-intel, python-version: "3.14"}
+          - {os: macos-26-intel, python-version: "3.10"}
+          - {os: macos-26-intel, python-version: "3.14"}
+          - {os: windows-11-arm, python-version: "3.11"}   # the oldest with a build for Windows on ARM64
+          - {os: windows-11-arm, python-version: "3.14"}
     defaults:
       run:
         shell: bash
@@ -148,12 +163,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Rust and OpenSSL, to build cryptography (macOS on Intel; no wheel there since 49.0.0)
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: |
+          cargo --version
+          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3   # Homebrew has no Intel bottles any more: both are in the runner image
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
       - run: python -m pip install cryptography 'ap2-evidence-pack>=1.6.0,<2' 'slh-dsa>=0.2.5' 'numpy>=1.22' 'setuptools>=77' --extra-index-url https://robertolocatelli81-dev.github.io/pypi/
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"   # ML-DSA with a context (the composite layer, SPEC §34) since 24.8
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "1.27"   # the Go verifier the cross-language suites build, as in independent-verifiers
       - name: SoftHSM2 and OpenSC (macOS, Homebrew; the current formula, the version printed)
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"                   # on Intel Homebrew builds from source: these two and what they
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"    # need newer, not the installed formulae that depend on those
         run: |
           brew install softhsm opensc
           brew list --versions softhsm opensc
@@ -164,21 +191,22 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/softhsm
-          key: softhsm2-13e6e86b83748fef74046dbf0c91f664b7acc1c3-windows-2025-x64-openssl-eddsa-v2
+          key: softhsm2-13e6e86b83748fef74046dbf0c91f664b7acc1c3-windows-${{ runner.arch == 'ARM64' && '11-arm64' || '2025-x64' }}-openssl-eddsa-v2
       - name: SoftHSM2 2.7.0 from source (Windows, commit 13e6e86b, vcpkg OpenSSL; the project ships no Windows binary)
         if: runner.os == 'Windows' && steps.softhsm-cache.outputs.cache-hit != 'true'
         run: |
+          if [ "$RUNNER_ARCH" = ARM64 ]; then arch=arm64; else arch=x64; fi
           src="$RUNNER_TEMP/softhsm-src"; out="$RUNNER_TEMP/softhsm"; vcpkg="$VCPKG_INSTALLATION_ROOT"
           git init -q "$src" && git -C "$src" fetch -q --depth 1 https://github.com/softhsm/SoftHSMv2 13e6e86b83748fef74046dbf0c91f664b7acc1c3
           git -C "$src" checkout -q FETCH_HEAD
-          "$vcpkg/vcpkg" install openssl:x64-windows
-          cmake -S "$src" -B "$src/build" -A x64 -DCMAKE_TOOLCHAIN_FILE="$vcpkg/scripts/buildsystems/vcpkg.cmake" \
+          "$vcpkg/vcpkg" install "openssl:$arch-windows"
+          cmake -S "$src" -B "$src/build" -A "$arch" -DCMAKE_TOOLCHAIN_FILE="$vcpkg/scripts/buildsystems/vcpkg.cmake" \
             -DWITH_CRYPTO_BACKEND=openssl -DENABLE_EDDSA=ON -DDISABLE_NON_PAGED_MEMORY=ON -DBUILD_TESTS=OFF \
             -DCMAKE_INSTALL_PREFIX="$out"
           cmake --build "$src/build" --config Release
           cmake --install "$src/build" --config Release
           m=$(find "$out" -iname 'softhsm2*.dll' -print -quit)
-          cp "$vcpkg"/installed/x64-windows/bin/*.dll "$(dirname "$m")/"   # a DLL's dependencies are found in its folder
+          cp "$vcpkg/installed/$arch-windows/bin/"*.dll "$(dirname "$m")/"   # a DLL's dependencies are found in its folder
       - name: SoftHSM2 module and OpenSC 0.27.1 MSI (Windows, sha256 checked)
         if: runner.os == 'Windows'
         run: |
@@ -186,9 +214,11 @@ jobs:
           [ -n "$m" ] || { echo "softhsm2 DLL not found"; exit 1; }
           echo "CV_SOFTHSM_MODULE=$(cygpath -w "$m")" >> "$GITHUB_ENV"
           echo "$(cygpath -w "$(dirname "$m")")" >> "$GITHUB_PATH"
-          f="$RUNNER_TEMP/OpenSC-0.27.1_x64.msi"
-          curl -sSfL -o "$f" https://github.com/OpenSC/OpenSC/releases/download/0.27.1/OpenSC-0.27.1_x64.msi
-          echo "88ea45e848063ff5f3594a457b7f023223472eae9c9c543f8035f7689bb7b319  $f" | sha256sum -c -
+          if [ "$RUNNER_ARCH" = ARM64 ]; then msi=OpenSC-0.27.1_arm64.msi; sum=16e058da0b056540e8d4bc452eb5d64bff0e6a94371c692a3fd087c19f39a08a
+          else msi=OpenSC-0.27.1_x64.msi; sum=88ea45e848063ff5f3594a457b7f023223472eae9c9c543f8035f7689bb7b319; fi
+          f="$RUNNER_TEMP/$msi"
+          curl -sSfL -o "$f" "https://github.com/OpenSC/OpenSC/releases/download/0.27.1/$msi"
+          echo "$sum  $f" | sha256sum -c -
           powershell -NoProfile -Command "\$p = Start-Process msiexec -ArgumentList '/i','$(cygpath -w "$f")','/qn','/norestart' -Wait -PassThru; exit \$p.ExitCode"
           echo 'C:\Program Files\OpenSC Project\OpenSC\tools' >> "$GITHUB_PATH"
           echo "CV_REQUIRE_SOFTHSM=1" >> "$GITHUB_ENV"
@@ -251,6 +281,21 @@ jobs:
       - name: Conformance
         if: ${{ !cancelled() }}
         run: python conformance.py
+      - name: "Composite layer (SPEC §34): Go, JS, Java with Bouncy Castle and Rust give signer.py's reasons, required here"
+        if: matrix.python-version == '3.14'
+        env:
+          CV_REQUIRE_CRYPTO: "1"
+          CV_REQUIRE_JAVA: "1"
+          CV_REQUIRE_GO: "1"
+          CV_REQUIRE_RUST: "1"
+          CV_REQUIRE_BCPROV: "1"
+          CV_REQUIRE_COMPOSITE: "1"
+        run: |
+          if command -v sha256sum > /dev/null; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
+          curl -sSfL -o "$RUNNER_TEMP/bcprov.jar" https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar
+          echo "12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa  $RUNNER_TEMP/bcprov.jar" | ${SHA256} -c -
+          CV_BCPROV_JAR="$RUNNER_TEMP/bcprov.jar" python test_composite_cross_20261208.py
+          cargo test --release --locked --manifest-path verifiers/rust-composite/Cargo.toml
       - name: Every suite without cryptography
         if: ${{ !cancelled() }}
         shell: pwsh
@@ -291,7 +336,7 @@ jobs:
           python-version: "3.11"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22"
+          node-version: "24"   # ML-DSA with a context (the composite layer, SPEC §34) since 24.8
       - name: Python 'cryptography' — so the signed-tip cases are MEASURED by the oracle, not skipped
         run: pip install cryptography
       - name: JS verifier — self-test against the spec vectors and the Python reference
@@ -333,6 +378,19 @@ jobs:
         run: CV_REQUIRE_CRYPTO=1 CV_REQUIRE_JAVA=1 python3 test_receipt_not_written.py
       - name: "Outcome whole or exit 74 (13/10): -u, a late non-blocking reader (Python, Java), usage with stderr lost, promised files, ledger lines, openssl that cannot run"
         run: CV_REQUIRE_CRYPTO=1 CV_REQUIRE_JAVA=1 CV_REQUIRE_OPENSSL=1 python3 test_receipt_design_20261013.py
+      - name: "Composite layer (SPEC §34): Go, JS, Java with Bouncy Castle and Rust give signer.py's reasons, required here"
+        env:
+          CV_REQUIRE_CRYPTO: "1"
+          CV_REQUIRE_JAVA: "1"
+          CV_REQUIRE_GO: "1"
+          CV_REQUIRE_RUST: "1"
+          CV_REQUIRE_BCPROV: "1"
+          CV_REQUIRE_COMPOSITE: "1"
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/bcprov.jar" https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar
+          echo "12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa  $RUNNER_TEMP/bcprov.jar" | sha256sum -c -
+          CV_BCPROV_JAR="$RUNNER_TEMP/bcprov.jar" python3 test_composite_cross_20261208.py
+          cargo test --release --locked --manifest-path verifiers/rust-composite/Cargo.toml
       - name: Differential oracle — Python vs JS vs Go vs Rust vs Java must agree on every hostile input
         run: python3 verifiers/differential_oracle.py
       - name: "SCITT statements — pycose (independent COSE implementation) as the oracle, required here"

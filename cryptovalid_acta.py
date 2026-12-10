@@ -73,7 +73,6 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 path = self.get_filename(fullname)
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
-import argparse
 import base64
 import binascii
 import hashlib
@@ -81,7 +80,6 @@ import json
 import os
 import re
 import stat
-import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
@@ -478,14 +476,14 @@ def _ed25519_problem(pk: bytes) -> Optional[str]:
         return "Ed25519 key is a non-canonical encoding (sign bit set on x = 0)"
     if (x & 1) != sign:
         x = _ED_P - x
-    # [8]P with extended coordinates (X:Y:Z:T); identity is X = 0, Y = Z
-    X, Y, Z, T = x, y, 1, (x * y) % _ED_P
+    # [8]P with projective coordinates (X:Y:Z); identity is X = 0, Y = Z
+    X, Y, Z = x, y, 1
     for _ in range(3):
         A, B = (X * X) % _ED_P, (Y * Y) % _ED_P
         C, H = (2 * Z * Z) % _ED_P, (A + B) % _ED_P
         E, G = (H - (X + Y) * (X + Y)) % _ED_P, (A - B) % _ED_P
         F = (C + G) % _ED_P
-        X, Y, Z, T = (E * F) % _ED_P, (G * H) % _ED_P, (F * G) % _ED_P, (E * H) % _ED_P
+        X, Y, Z = (E * F) % _ED_P, (G * H) % _ED_P, (F * G) % _ED_P
     if X % _ED_P == 0 and (Y - Z) % _ED_P == 0:
         return "Ed25519 key is a point of small order: anyone can forge a signature on any message (R=identity, S=0 for the identity key; a few tries for the other small-order points)"
     return None

@@ -35,6 +35,21 @@ jobs:
         # Dependabot signs off with another address than its author address: exempt by author, by name
         run: python3 tools/check_dco.py --exempt-author '49699333+dependabot[bot]@users.noreply.github.com' "$BASE..$HEAD"
 
+  lint:
+    # unused and undefined names, syntax errors, trailing blanks ([tool.ruff] in pyproject.toml)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - run: |
+          echo "ruff==0.15.12 --hash=sha256:83b2f4f2f3b1026b5fb449b467d9264bf22067b600f7b6f41fc5958909f449d0" > "$RUNNER_TEMP/lint.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/lint.txt"
+          ruff check .
+
   api:
     # the declared package agrees with its stub on the floor and on a current Python (the suites run in verify.yml)
     runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}

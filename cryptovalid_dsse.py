@@ -22,7 +22,6 @@ P-256 with SHA-256. `code` is one of CODES (SPEC §25 rule 6). The keys are load
 import base64
 import binascii
 import hashlib
-import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python

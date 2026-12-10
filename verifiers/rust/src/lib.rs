@@ -1,11 +1,14 @@
 //! CryptoValid hash-chain verifier — independent, zero-dependency Rust implementation.
 //! Verdict/fields identical to the Python reference and the JS/Swift verifiers on the
-//! shared normative vectors. Air-gapped: SHA-256 and SHA3-256 are pure Rust in-crate.
+//! shared normative vectors. Air-gapped: SHA-256 and SHA3-256 are pure Rust in-crate. The feature
+//! `composite` (built by ../rust-composite) adds the composite layer of SPEC §34 with the RustCrypto crates.
 //!
 //! Honest scope: proves integrity, prev_hash linkage and sequential idx. Ed25519
 //! signature verification is intentionally OUT of this zero-dependency core (as in the
 //! reference's stdlib verifier); verify signatures with the signer tool / a vetted
 //! Ed25519 crate. This crate never proves the truth of the recorded facts.
+#[cfg(feature = "composite")]
+pub mod composite;
 pub mod json;
 pub mod keccak;
 pub mod sha256;
@@ -36,6 +39,9 @@ pub struct VerifyResult {
     /// 0.21.0 (SPEC v0.4 §5 step 5): entries carrying a signature field (signature, signer, signature_pq, signer_pq),
     /// which this verifier does not check; written in the receipt only when it is not zero
     pub signatures_not_checked: usize,
+    /// SPEC §34: the composite layer, when an entry carries it or the caller pins its key
+    #[cfg(feature = "composite")]
+    pub composite: Option<composite::CompositeResult>,
 }
 
 /// SPEC v0.17 §2.1 (2026-12-06): the core fields of §2 in code-point order; an entry without one of them is a schema failure.
@@ -105,6 +111,12 @@ fn detect_algo(entries: &[BTreeMap<String, Json>]) -> Option<&'static str> {
 }
 
 pub fn verify_ledger(text: &str, algo: Option<&str>) -> VerifyResult {
+    verify_ledger_composite(text, algo, None)
+}
+
+/// `verify_ledger` with the key (base64 of 2049 bytes) the composite layer of every entry must verify with (SPEC §34).
+/// Without the feature `composite` the layer is not verified: a pin is then a FAIL, never silence.
+pub fn verify_ledger_composite(text: &str, algo: Option<&str>, composite_pin: Option<&str>) -> VerifyResult {
     let mut entries: Vec<BTreeMap<String, Json>> = Vec::new();
     let mut parse_errors = 0usize;
     for line in text.split('\n') {
@@ -167,13 +179,20 @@ pub fn verify_ledger(text: &str, algo: Option<&str>) -> VerifyResult {
     let signatures_not_checked = entries
         .iter()
         .filter(|e| {
-            ["signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"]
+            let fields = ["signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"];
+            fields[..if cfg!(feature = "composite") { 4 } else { 6 }]
                 .iter()
                 .any(|k| e.contains_key(*k))
         })
         .count();
+    #[cfg(feature = "composite")]
+    let composite = composite::verify_composite(&entries, composite_pin);
+    #[cfg(feature = "composite")]
+    let composite_ok = composite.failures.is_empty();
+    #[cfg(not(feature = "composite"))]
+    let composite_ok = composite_pin.is_none();
     VerifyResult {
-        verdict: if chain { "PASS" } else { "FAIL" }.into(),
+        verdict: if chain && composite_ok { "PASS" } else { "FAIL" }.into(),
         chain_integrity: chain,
         algorithm: use_algo,
         entries: entries.len(),
@@ -182,6 +201,8 @@ pub fn verify_ledger(text: &str, algo: Option<&str>) -> VerifyResult {
         schema_failures_idx: schema_failures,
         parse_errors,
         signatures_not_checked,
+        #[cfg(feature = "composite")]
+        composite: (composite.status != "absent").then_some(composite),
     }
 }
 
@@ -199,9 +220,19 @@ impl VerifyResult {
         } else {
             String::new()
         };
+        #[cfg(not(feature = "composite"))]
+        let composite = "";
+        // reasons and valid base64 only: nothing to escape
+        #[cfg(feature = "composite")]
+        let composite = self.composite.as_ref().map_or(String::new(), |c| {
+            format!(
+                "\"composite\":{{\"composite_failures\":{:?},\"composite_signers\":{:?},\"composite_status\":\"{}\",\"composite_verified\":{}}},",
+                c.failures, c.signers.iter().collect::<Vec<_>>(), c.status, c.verified
+            )
+        });
         format!(
-            "{{\"algorithm\":\"{}\",\"chain_integrity\":{},\"entries\":{},\"hash_failures_idx\":[{}],\"link_failures_idx\":[{}],\"schema_failures_idx\":[{}]{},\"verdict\":\"{}\"}}",
-            self.algorithm, self.chain_integrity, self.entries, idxs(&self.hash_failures_idx), idxs(&self.link_failures_idx), idxs(&self.schema_failures_idx), not_checked, self.verdict
+            "{{\"algorithm\":\"{}\",\"chain_integrity\":{},{}\"entries\":{},\"hash_failures_idx\":[{}],\"link_failures_idx\":[{}],\"schema_failures_idx\":[{}]{},\"verdict\":\"{}\"}}",
+            self.algorithm, self.chain_integrity, composite, self.entries, idxs(&self.hash_failures_idx), idxs(&self.link_failures_idx), idxs(&self.schema_failures_idx), not_checked, self.verdict
         )
     }
 }

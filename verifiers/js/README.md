@@ -9,6 +9,7 @@ different runtime — proof that the format is vendor-neutral, not tool-locked.
 ```bash
 node cvverify.mjs ledger.jsonl                 # verify a hash-chained ledger
 node cvverify.mjs ledger.signed.jsonl --pubkey <hex>   # + pin the Ed25519 signer: a signature that does not verify -> verdict FAIL, exit 1
+node cvverify.mjs ledger.jsonl --composite-pubkey <b64> --require-composite   # the composite layer (SPEC §34) on every entry
 node cvverify.mjs --conformance <vectors_dir>  # run the normative vector suite
 npm test                                        # 202-203 checks incl. cross-oracle vs Python (200 when its python3 has no cryptography)
 ```
@@ -24,8 +25,10 @@ written in a loop to the last byte (Node's stream took what fitted under `ulimit
 layer that does not verify fails the run with or without `--pubkey` (until 0.20.3 it was only reported in `signatures` without
 a key), the failing entries named in `signatures.failures`; a key or an R of small order and a key of mixed order are refused
 (`small_order_key`, `mixed_order_key`, `small_order_r`, `key_not_decodable`, `r_not_decodable`), the signed tip too; ML-DSA-65
-is not verified here: `signatures.pq_not_checked` counts the entries that carry it.
+is not verified here: `signatures.pq_not_checked` counts the entries that carry it. The composite layer of SPEC §34
+(ML-DSA-65 with ECDSA P-384, RFC 10073) is verified since 0.32.0 on Node 24.8 or newer, where `node:crypto` has ML-DSA with a
+context; on an older Node its signatures are reported as `unverifiable`, and that is a FAIL when the key is pinned.
 Library: `import { verifyLedger, conformance } from "./cvverify.mjs"` (no CLI side-effect).
 
 Honest scope: proves integrity, linkage and signature; it does NOT prove the truth of
-the recorded facts. Ed25519 is not post-quantum.
+the recorded facts. Ed25519 is not post-quantum; the composite layer is.
