@@ -300,7 +300,6 @@ class TestSignedSth(unittest.TestCase):
         self.assertFalse(any("unsigned" in x for x in r["warnings"]))
 
 
-import shutil
 import subprocess
 _OPENSSL = shutil.which("openssl")
 

@@ -156,9 +156,9 @@ def run_mutation(target_path: str, test_cmd: List[str], limit: int = 0) -> Dict:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, receipt_cli, say
+    from verifier import emit, receipt_cli, say
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, receipt_cli, say
+    from opencore.verifier import emit, receipt_cli, say
 
 
 @receipt_cli

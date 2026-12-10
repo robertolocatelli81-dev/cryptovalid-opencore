@@ -18,7 +18,7 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 import cryptovalid_tsa as T  # noqa: E402
-from test_tsa_signer_key_id_20261116 import NEEDS, Lab, der, enc, ess_v2, signer_info, tree  # noqa: E402
+from test_tsa_signer_key_id_20261116 import NEEDS, Lab, enc, ess_v2, signer_info, tree  # noqa: E402
 
 
 @NEEDS

@@ -351,7 +351,6 @@ def _run_openssl(cmd, **kw):
     `valid: false`, exit 1), as in ap2-evidence-pack 1.5.2. Declared (0.21.0; measured 14/10/2026, the same on 0.20.3):
     openssl that STARTED and then ended by a signal (SIGKILL, SIGSEGV), or a wrapper that exits 127, answered — the token is
     not verified (False), not CheckNotRun: an input that makes openssl crash does not become a check that did not run."""
-    import shutil
     import subprocess
     if cmd and cmd[0] == "openssl":
         # the openssl of PATH (verifier.which), the one the checks above asked for: on Windows CreateProcess looks in
@@ -528,7 +527,9 @@ def _revocation(token_der: bytes, signer_sha256: str, pins_pem: bytes, crls: lis
     import hashlib
     from datetime import datetime, timezone
     from cryptography import x509
+    from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
     from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
     pinned = x509.load_pem_x509_certificates(pins_pem)
     carried = []
     for der in _token_certificates(token_der):
@@ -542,14 +543,24 @@ def _revocation(token_der: bytes, signer_sha256: str, pins_pem: bytes, crls: lis
         return "tsa_revocation_unknown", {"status": "unknown", "detail": "signer certificate not found"}
     cert = signer[0]
 
-    def _signed_by_pin(crl):
+    def _signed_the_signer(p):
+        md, key = cert.signature_hash_algorithm, p.public_key()
+        if md is None or md.name != "sha1":
+            return cert.verify_directly_issued_by(p)
+        # SHA-1, legacy (step 7): verify_directly_issued_by does not take it
+        pad = cert.signature_algorithm_parameters      # None for DSA
+        how = (ec.ECDSA(md),) if isinstance(key, ec.EllipticCurvePublicKey) else (md,) if pad is None else (pad, md)
+        key.verify(cert.signature, cert.tbs_certificate_bytes, *how)
+
+    def _signed_by_pin(crl):      # by the pinned certificate whose key signed the signer certificate: two can share a name
         for p in pinned:
             if p.subject == crl.issuer:
                 try:
+                    _signed_the_signer(p)
                     if crl.is_signature_valid(p.public_key()):
                         return True
-                except (TypeError, ValueError):
-                    pass
+                except (AttributeError, TypeError, ValueError, InvalidSignature, UnsupportedAlgorithm):
+                    pass      # AttributeError, TypeError: a key of another kind than the signature
         return False
     applicable = [c for c in crls if c.issuer == cert.issuer and _signed_by_pin(c)]
     if not applicable:
@@ -843,7 +854,6 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
     certificate, the ones after it limit the certificates of the path; (b) the `tsa` field; (c) openssl verify with the
     timestampsign purpose, the chain to a pinned certificate (through the certificates (a) allows) and the validity at
     genTime."""
-    import base64
     import hashlib
     try:
         ci = _der_items(_der_one(token_der, "ContentInfo", 0x30), "ContentInfo")
@@ -910,11 +920,10 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
     except (TokenError, IndexError, ValueError) as e:
         return f"signer certificate or attributes not read: {e}"[:160]
     # (c) chain, purpose, validity at genTime: the OpenSSL chain building of ts -verify
-    pem = lambda der: b"-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(der) + b"-----END CERTIFICATE-----\n"  # noqa: E731
     sp, cp, up = (os.path.join(tmp, n) for n in ("ski_signer.pem", "ski_pinned.pem", "ski_untrusted.pem"))
-    _tmp_write(sp, pem(signer_der))
+    _tmp_write(sp, _pem(signer_der))
     _tmp_write(cp, pins_pem)
-    _tmp_write(up, pins_pem + b"".join(pem(c) for c in token_certs if allowed is None or c in allowed))
+    _tmp_write(up, pins_pem + b"".join(_pem(c) for c in token_certs if allowed is None or c in allowed))
     p = _run_openssl(["openssl", "verify", "-purpose", "timestampsign", "-partial_chain", "-attime", str(at),
                       "-CAfile", cp, "-no-CApath", "-no-CAstore", "-untrusted", up, sp], capture_output=True, timeout=30)
     if _crashed(p.returncode):
@@ -930,10 +939,13 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
 
 SHA1_SIGNATURE_OIDS = {"1.2.840.113549.1.1.5", "1.3.14.3.2.29", "1.2.840.10045.4.1", "1.2.840.10040.4.3", "1.3.14.3.2.27"}
 OID_RSASSA_PSS = "1.2.840.113549.1.1.10"
+# MD2, MD4, MD5: the signature algorithms (the last one is OIW's md5WithRSA) and the digests RSASSA-PSS can name
+BROKEN_SIGNATURE_OIDS = {"1.2.840.113549.1.1.2", "1.2.840.113549.1.1.3", "1.2.840.113549.1.1.4", "1.3.14.3.2.3"}
+BROKEN_DIGEST_OIDS = {"1.2.840.113549.2.2", "1.2.840.113549.2.4", "1.2.840.113549.2.5"}
 
 
 def _cert_sig_names(der: bytes):
-    """(signed with SHA-1, issuer Name TLV, subject Name TLV) of one certificate (SPEC §11 step 7, SHA-1 legacy)"""
+    """(signed with SHA-1, issuer Name TLV, subject Name TLV, signed with MD2, MD4 or MD5) of one certificate (SPEC §11 step 7)"""
     cert = _der_items(_der_one(der, "certificate", 0x30), "certificate")
     if len(cert) != 3 or cert[0][0] != 0x30 or cert[1][0] != 0x30 or cert[2][0] != 0x03:
         raise TokenError("malformed", "certificate is not {tbsCertificate, signatureAlgorithm, signature}")
@@ -943,15 +955,21 @@ def _cert_sig_names(der: bytes):
         raise TokenError("malformed", "certificate issuer or subject is not a Name")
     alg = _der_items(cert[1][1], "signatureAlgorithm")
     oid = _der_oid(_der_one(_tlv_bytes(*alg[0]), "signatureAlgorithm", 0x06), "signatureAlgorithm")
-    sha1 = oid in SHA1_SIGNATURE_OIDS
+    sha1, broken = oid in SHA1_SIGNATURE_OIDS, oid in BROKEN_SIGNATURE_OIDS
     if oid == OID_RSASSA_PSS:   # RFC 4055 §3.1: hashAlgorithm [0] DEFAULT sha1; the parameters MUST be present
         if len(alg) != 2 or alg[1][0] != 0x30:
             raise TokenError("malformed", "RSASSA-PSS signatureAlgorithm without RSASSA-PSS-params (RFC 4055 §3.1)")
         params = _der_items(alg[1][1], "RSASSA-PSS-params")
         h = [v for t, v in params if t == 0xA0]
-        sha1 = not h or _der_oid(_der_items(_der_one(h[0], "hashAlgorithm", 0x30), "hashAlgorithm")[0][1],
-                                 "hashAlgorithm") == "1.3.14.3.2.26"
-    return sha1, _tlv_bytes(0x30, tbs[k + 2][1]), _tlv_bytes(0x30, tbs[k + 4][1])
+        md = _der_oid(_der_items(_der_one(h[0], "hashAlgorithm", 0x30), "hashAlgorithm")[0][1],
+                      "hashAlgorithm") if h else "1.3.14.3.2.26"
+        sha1, broken = md == "1.3.14.3.2.26", md in BROKEN_DIGEST_OIDS
+    return sha1, _tlv_bytes(0x30, tbs[k + 2][1]), _tlv_bytes(0x30, tbs[k + 4][1]), broken
+
+
+def _pem(der: bytes) -> bytes:
+    import base64
+    return b"-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(der) + b"-----END CERTIFICATE-----\n"
 
 
 def _pem_ders(pem: bytes) -> list:
@@ -959,6 +977,26 @@ def _pem_ders(pem: bytes) -> list:
     import re
     return [base64.b64decode(b) for b in re.findall(rb"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+?)-----END CERTIFICATE-----",
                                                     pem or b"")]
+
+
+def _pin_sets(pins_pem: bytes, signer_sha256: str, loads=lambda: True):
+    """the pinned certificates as given, then each one alone (with the signer certificate, when that is pinned: the token
+    may not carry it). openssl builds the chain on one certificate of the issuer's name, a pinned one before one of the
+    token, and goes no further when a certificate with no authorityKeyIdentifier was signed by another key of that name.
+    Which one it takes is not the order given on every system (OpenSSL 3.5.9 on Windows, 2026-12-10), so one at a time is
+    tried: a chain ends at one pinned certificate. No set holds a certificate the caller did not pin"""
+    import hashlib
+    import re
+    yield pins_pem
+    ders = _pem_ders(pins_pem)
+    # only when openssl reads the pins as these certificates and nothing else: a TRUSTED CERTIFICATE block can reject one
+    # (x509 -addreject), and alone none would; a BEGIN line that does not start its line is no block for openssl; and a
+    # block it cannot load (`loads`) makes it refuse the whole file
+    if len(ders) > 1 and pins_pem.count(b"-----BEGIN") == len(ders) == len(
+            re.findall(rb"(?m)^-----BEGIN CERTIFICATE-----[ \t\r]*$", pins_pem)) and loads():
+        signer = [d for d in ders if hashlib.sha256(d).hexdigest() == signer_sha256][:1]
+        for d in ders:
+            yield b"".join(_pem(c) for c in [d] + [c for c in signer if c != d])
 
 
 def sha1_signature_legacy(signer_der: bytes, pins_pem: bytes, token_der: bytes):
@@ -971,13 +1009,49 @@ def sha1_signature_legacy(signer_der: bytes, pins_pem: bytes, token_der: bytes):
     except (TokenError, IndexError, ValueError):
         return None
     while todo:
-        der, sha1, issuer, subject = todo.pop()
+        der, sha1, issuer, subject, _broken = todo.pop()
         if der in seen or _names_equal(issuer, subject):
             continue
         seen.add(der)
         found = found or sha1
         todo.extend(c for c in pool if _names_equal(c[3], issuer))
     return found
+
+
+def _broken_link(signer_der: bytes, pins_pem: bytes, token_der: bytes, d: str):
+    """SPEC §11 step 7 (0.32.0): None, or why the chain to a pinned certificate may hold a link signed with MD2, MD4 or
+    MD5: the certificates only the token carries, reached from the signer certificate by names (openssl does not say which
+    ones it used). A pinned certificate ends the path: the caller trusts it, not its signature. The certificates are those
+    openssl finds in the token, since it builds the chain: it reads BER that _token_certificates does not"""
+    pinned = set(_pem_ders(pins_pem))
+    if signer_der in pinned:
+        return None
+    tp, pp, link_certs = (os.path.join(d, n) for n in ("link.der", "link_pinned.pem", "link_certs.pem"))
+    _tmp_write(tp, token_der)
+    _tmp_write(pp, pins_pem)
+    p = _run_openssl(["openssl", "cms", "-verify", "-noverify", "-binary", "-inform", "DER", "-in", tp, "-certfile", pp,
+                      "-certsout", link_certs, "-out", os.devnull], capture_output=True, timeout=30)
+    if _crashed(p.returncode):
+        raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
+    carried = []
+    if p.returncode == 0 and os.path.exists(link_certs):
+        with open(link_certs, "rb") as f:
+            carried = _pem_ders(f.read())
+    if signer_der not in carried:
+        return "the certificates of the token are not read here"
+    try:
+        pool = [(d, *_cert_sig_names(d)) for d in carried if d not in pinned]
+    except (TokenError, IndexError, ValueError):
+        return "a certificate of the token is not read here"
+    todo, seen = [c for c in pool if c[0] == signer_der], set()
+    while todo:
+        der, _sha1, issuer, _subject, broken = todo.pop()
+        if broken:
+            return "a certificate of the token is signed with MD2, MD4 or MD5 (RFC 6151 §2)"
+        if der not in seen:
+            seen.add(der)
+            todo.extend(c for c in pool if _names_equal(c[3], issuer))
+    return None
 
 
 def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_certs=None, crls=None) -> dict:
@@ -996,6 +1070,7 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
     `crls` (SPEC v0.10 §11 step 8, needs `tsa_certs`): CRLs the caller pins; a `verified` token is then checked for the
     revocation of its signer certificate, and the outcome gains `revocation`. None: no revocation check, as before."""
     import hashlib
+    import re
     import shutil
     from datetime import datetime, timezone
     out = {"status": "invalid", "counts_as_timestamp": False, "reason": None, "detail": None, "tst_info": None,
@@ -1043,7 +1118,6 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
     try:
         tp, cp = os.path.join(d, "t.der"), os.path.join(d, "pinned.pem")
         _tmp_write(tp, t["token_der"])
-        _tmp_write(cp, pins)
         at = int(datetime.strptime(t["gen_time"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
         signer_der = None
         # SPEC §11 step 7: subjectKeyIdentifier, which openssl ts cannot read; more than one ESSCertID (v0.11), where
@@ -1053,22 +1127,44 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
             if state6 != "valid" or hashlib.sha256(signer_der).hexdigest() != signer:
                 out.update(reason="not_issued_by_pinned_tsa", detail=f"signer certificate not read again: {why}"[:200])
                 return out
-            why = _key_id_anchor(t["token_der"], signer_der, pins, at, d)
-            if why is not None:
-                out.update(reason="not_issued_by_pinned_tsa", detail=why[:200])
-                return out
+            anchor = lambda some: _key_id_anchor(t["token_der"], signer_der, some, at, d)  # noqa: E731
         else:
-            p = _run_openssl(["openssl", "ts", "-verify", "-token_in", "-in", tp, "-digest", t["hashed_message"].hex(),
-                              "-CAfile", cp, "-untrusted", cp, "-partial_chain", "-attime", str(at)],
-                             capture_output=True, timeout=30)
-            if _crashed(p.returncode):
-                raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
-            if p.returncode != 0 or b"Verification: OK" not in (p.stdout or b"").splitlines():
-                out.update(reason="not_issued_by_pinned_tsa", detail=_last_line(p.stderr, "openssl ts -verify refused it"))
-                return out
-        out.update(status="verified", counts_as_timestamp=True, note="verified against the pinned TSA certificate(s)")
+            def anchor(some):
+                _tmp_write(cp, some)
+                # -propquery "": an option OpenSSL 1.1.1 does not know (and LibreSSL none of these). Its `ts -verify`
+                # builds another chain: a token OpenSSL 3 refuses was `verified` with 1.1.1w (measured on 2026-12-11)
+                p = _run_openssl(["openssl", "ts", "-verify", "-propquery", "", "-token_in", "-in", tp, "-digest",
+                                  t["hashed_message"].hex(), "-CAfile", cp, "-untrusted", cp, "-partial_chain", "-attime", str(at)],
+                                 capture_output=True, timeout=30)
+                if _crashed(p.returncode):
+                    raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
+                # its usage error, the first words on stderr: a token's own text can only come later
+                if p.returncode != 0 and re.match(rb"(?:[a-z0-9]+: )?(?:(?:Option )?[Uu]nknown option|Unrecognized flag)\b",
+                                                  p.stderr or b""):
+                    raise _not_run("this openssl does not know an option of `ts -verify` (OpenSSL 3.0 or later is needed)",
+                                   OSError(_last_line(p.stderr, "unknown option")))
+                if p.returncode != 0 or b"Verification: OK" not in (p.stdout or b"").splitlines():
+                    return _last_line(p.stderr, "openssl ts -verify refused it")
+                return None
+        first, gp = None, os.path.join(d, "pins_given.pem")
+        _tmp_write(gp, pins)
+        # `openssl verify` exits 1 when it cannot load -CAfile; 0 and 2 are its answers
+        for some in _pin_sets(pins, signer, lambda: _run_openssl(["openssl", "verify", "-partial_chain", "-CAfile", gp, gp],
+                                                                 capture_output=True, timeout=30).returncode in (0, 2)):
+            why = anchor(some)
+            if why is None:
+                break
+            first = first or why
+        else:
+            out.update(reason="not_issued_by_pinned_tsa", detail=first[:200])
+            return out
         if signer_der is None:
             state6, signer_der, _why = _token_signer(t["token_der"], pins)
+        why = "signer certificate not read again" if signer_der is None else _broken_link(signer_der, pins, t["token_der"], d)
+        if why is not None:
+            out.update(reason="not_issued_by_pinned_tsa", detail=why)
+            return out
+        out.update(status="verified", counts_as_timestamp=True, note="verified against the pinned TSA certificate(s)")
         out["sha1_signature_legacy"] = None if signer_der is None or hashlib.sha256(signer_der).hexdigest() != signer \
             else sha1_signature_legacy(signer_der, pins, t["token_der"])
         if crl_objs is ImportError:
@@ -1196,14 +1292,13 @@ def timestamp_sth(root_hex: str, tsa_url: str, timeout: int = 30):
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, receipt_cli, say, which as _which
+    from verifier import Parser, emit, receipt_cli, which as _which
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, receipt_cli, say, which as _which
+    from opencore.verifier import Parser, emit, receipt_cli, which as _which
 
 
 @receipt_cli
 def main(argv=None):
-    import argparse
     import base64
     import json
     p = Parser(prog="cryptovalid_tsa",

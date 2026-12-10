@@ -23,6 +23,10 @@ cargo clippy -- -D warnings && cargo fmt --check
 - Verifies canonical hash-chain: self_hash recompute, prev_hash linkage, sequential idx.
 - Ed25519 signature verification is intentionally OUT of this zero-dependency core (as
   in the reference's stdlib verifier); add a vetted Ed25519 crate to check signatures.
+- The composite layer of SPEC §34 (ML-DSA-65 with ECDSA P-384, RFC 10073) is counted here in `signatures_not_checked` and
+  verified by [`../rust-composite`](../rust-composite/Cargo.toml): the same sources built with the RustCrypto crates
+  `ml-dsa`, `p384` and `sha2` (Rust 1.88 or newer, versions pinned in its Cargo.lock):
+  `cargo build --release --locked`, then `cvverify-composite ledger.jsonl --composite-pubkey <b64> --require-composite`.
 
 Honest scope: proves integrity and linkage, not the truth of the recorded facts;
 Ed25519 (in the signer) is not post-quantum.

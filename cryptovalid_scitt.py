@@ -329,14 +329,13 @@ def _read_bytes(path: str) -> bytes:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, say, write_output, read_seed
+    from verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, write_output, read_seed
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, say, write_output, read_seed
+    from opencore.verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, write_output, read_seed
 
 
 @receipt_cli
 def main(argv=None) -> int:
-    import argparse
     ap = Parser(description="SCITT (RFC 9943) signed / transparent statements over a cryptovalid ledger")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sign"); s.add_argument("statement"); s.add_argument("--cty", required=True); s.add_argument("--iss", required=True)

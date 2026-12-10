@@ -35,7 +35,7 @@ def slurp(path):
 
 def run_blocks(text):
     """{step id: script} from the composite steps: the lines under `run: |`, indented deeper than `run:`."""
-    out, cur, ind, sid = {}, None, 0, None
+    out, cur, ind, sid, sid_run = {}, None, 0, None, None
     for line in text.splitlines():
         m = re.match(r"\s*- id: (\S+)$", line)
         if m:

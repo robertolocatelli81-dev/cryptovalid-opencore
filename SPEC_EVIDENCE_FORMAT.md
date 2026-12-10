@@ -223,8 +223,8 @@ forces a boolean where reality had none.
    Not covered: a path a command WRITES. Six output arguments still wait when the path is a FIFO with no reader
    (`--out` of `verifier.py`, `cryptovalid_tip sign`, `cryptovalid_checkpoint sign`, `cryptovalid_scitt sign` and
    `cryptovalid_acta sign`; `--cose` of `cryptovalid_receipt inclusion`). And the FORM of the error is each command's:
-   for 48 of the 179 arguments the command given a FIFO or `/dev/zero` ends in a traceback and exit 1, not in a named
-   failure (25 on 54fc7eb, where others waited).
+   for 48 of the 179 arguments the command given a FIFO or `/dev/zero` ends in an error on stderr and exit 1, not in a
+   receipt with a named failure (25 on 54fc7eb, where others waited; a traceback until 0.31.0, one line since 0.32.0).
 1. Parse every line as JSON; any parse error → FAIL.
 2. Detect profile on entry 0; recompute `self_hash` for EVERY entry → any
    mismatch → FAIL.
@@ -652,7 +652,15 @@ first that fails gives the outcome:
    not verify. ETSI EN 319 102-1 V1.4.1 (2024-06) §5.2.3.3: when the signing certificate cannot be identified the output
    is INDETERMINATE / NO_SIGNING_CERTIFICATE_FOUND.
 7. **Anchor.** With `tsa_certs` (certificates the verifier pins: the TSA certificate or a CA above it), the token is
-   checked against them. How depends on how the SignerInfo names its signer (`sid`, RFC 5652 §5.3: both forms are
+   checked against them. Since 0.32.0, when openssl finds no chain and more than one is pinned, the check is repeated with
+   each of them alone (and the signer certificate, when that is pinned too): openssl tries one certificate of the
+   issuer's name when no authorityKeyIdentifier says which key signed, a pinned one before one of the token, and which
+   one is not the order given on every system. The order of the pins does not decide, and every one of these checks uses
+   pinned certificates only. A pin file that holds any other PEM block is checked once, as openssl reads it: a
+   `TRUSTED CERTIFICATE` block can carry a refusal (`openssl x509 -addreject`), which must not be lost. So are pins of which
+   openssl cannot load a block (`openssl verify` exits 1 on them), or in which a `-----BEGIN` line does not start its
+   line: each alone is tried only when openssl reads the pins as those certificates and nothing else, and the order of
+   pins checked once can still decide. How depends on how the SignerInfo names its signer (`sid`, RFC 5652 §5.3: both forms are
    allowed, the SignedData version is 3 in both):
    - **issuerAndSerialNumber**, each signing-certificate attribute listing one ESSCertID: openssl `ts -verify` checks
      the token against them: signer certificate, ESS signing-certificate attribute, extended key usage timeStamping, the
@@ -749,9 +757,24 @@ first that fails gives the outcome:
    followed further, since OpenSSL does not check the signature of a trust anchor on itself. This path is read by names
    and not by the chain OpenSSL builds: when two certificates have the name of the issuer, both are read, and the
    flag can say `true` for a chain that OpenSSL built through the other one (it reports more, never less). A pinned
-   certificate or a certificate of the token that this reader cannot read (signatureAlgorithm, issuer, subject) makes
-   the member `null` even after step 7 passed: the path is then not known, and nothing is read as absent. The
+   certificate that this reader cannot read (signatureAlgorithm, issuer, subject) makes
+   the member `null` even after step 7 passed: the path is then not known, and nothing is read as absent (a certificate
+   of the token that it cannot read: refused since 0.32.0, see below). The
    token's own signature cannot use SHA-1 here: step 4 refuses it.
+
+   **MD2, MD4, MD5 (0.32.0).** RFC 6151 §2: MD5 "must not be used for digital signatures" (MD2 and MD4 are Historic, RFC
+   6149 and RFC 6150). OpenSSL 3.0.22 and 4.1.0 accept a TSA certificate signed with MD5, and until 0.31.0 the outcome was
+   `verified`, with nothing to report it. A certificate that only the token carries is refused as a link when it is signed
+   with md2WithRSAEncryption 1.2.840.113549.1.1.2, md4WithRSAEncryption 1.2.840.113549.1.1.3, md5WithRSAEncryption
+   1.2.840.113549.1.1.4, its OIW form 1.3.14.3.2.3, or RSASSA-PSS whose hashAlgorithm is MD2, MD4 or MD5: the signer
+   certificate, then, again and again, every certificate of the token that is not pinned and whose subject equals the
+   issuer of one already reached, a self-issued one included (a forged link can carry the name of the root). The path ends
+   at a pinned certificate: the caller trusts it, not the signature on it, so a pinned root signed with MD5 by itself, or
+   the TSA certificate pinned itself, stays `verified`. Read by names, as above: a token that carries such a certificate
+   beside the link OpenSSL used is refused too. The outcome is `not_issued_by_pinned_tsa`, also when a certificate of the
+   token cannot be read here, on the path or not (until 0.31.0: `verified`, `sha1_signature_legacy` `null`). Not in
+   this list, neither refused nor reported: ripemd160WithRSA 1.3.36.3.3.1.2, which OpenSSL 3.0.22 and 4.1.0 accept in
+   the signature of a TSA certificate (measured on 2026-12-10).
 
 Outcome `status`, a closed set:
 
@@ -831,8 +854,9 @@ bench, re-measured in `test_tsa_revocation_20261116.py`): without it, a token is
 certificate was revoked for key compromise is `verified`; `openssl ts -verify -crl_check` with the CRL refuses it.
 
 8. **Revocation.** The signer certificate (step 6) is taken from the token or the pinned certificates. A pinned CRL
-   applies when its issuer is the signer certificate's issuer and its signature verifies under a pinned certificate of
-   that name. No applicable CRL, or two that disagree, is `invalid` / `tsa_revocation_unknown` (the caller asked for a
+   applies when its issuer is the signer certificate's issuer and its signature verifies under the pinned certificate of
+   that name whose key signed the signer certificate (since 0.32.0: until then under any pinned certificate of that
+   name, so that with two pinned CAs of one name the CRL of the other one answered `not_revoked`). No applicable CRL, or two that disagree, is `invalid` / `tsa_revocation_unknown` (the caller asked for a
    revocation check that cannot be made). Not listed: `verified`, with `revocation` = `{"status": "not_revoked",
    "crl_this_update"}`. Listed, after RFC 3161 §4 item 1: with the reason unspecified, affiliationChanged, superseded or
    cessationOfOperation (RFC 5280 §5.3.1), a token whose genTime is before the revocation date stays `verified`
@@ -1685,6 +1709,7 @@ marks what could not be checked against its issuer today.
 | RFC 3739 (§11, qcStatements) | Proposed Standard (March 2004); not updated, not obsoleted (checked on 2026-11-17) | rfc-editor.org |
 | NIST IR 8547 (§15) | final, October 2026 (document history: final 10/27/26; the 2024 initial public draft superseded) | csrc.nist.gov, PDF sha256 3049cdfdd7c20417… |
 | NIST SP 800-131A (§11 step 7, SHA-1) | Rev. 2, March 2019, final; Rev. 3 initial public draft of 2024-10-21 (comments closed 2024-12-04), not final on 2026-11-17 | csrc.nist.gov |
+| RFC 6151, RFC 6150, RFC 6149 (§11 step 7, MD5, MD4, MD2) | Informational (March 2011); not updated, not obsoleted (checked on 2026-12-10) | rfc-editor.org |
 | RFC 5280 | Proposed Standard (2008), updated by RFC 6818, 8398, 8399, 9549, 9598, 9608, 9618, 9925, 10007; not obsoleted | rfc-editor.org |
 | RFC 6962 | Experimental (2013), obsoleted by RFC 9162: cited only for the Merkle tree hash that C2SP tlog-checkpoint and this format's §9 use | rfc-editor.org |
 | RFC 9562 (UUID) | Proposed Standard (May 2024), obsoletes RFC 4122 | rfc-editor.org |
@@ -2919,8 +2944,8 @@ are both at 192 bits and valid only together. This section was written before th
    `--pq-pubkey` requires the ML-DSA layer. `--require-composite` states that requirement and is refused without the
    pin, as `--require-pq` is. A field present with the value `null`, or with a value that is not a
    string, is a field present (`composite_partial`), not an absent one. A layer present but not verifiable where it is
-   read (a `cryptography` without ML-DSA, `signer.py` vendored without `cryptovalid_composite.py`, a Go below 1.27) is
-   a FAIL when pinned or required and is reported as `unverifiable` otherwise, as the ML-DSA layer is: its signatures
+   read (a `cryptography` without ML-DSA, `signer.py` vendored without `cryptovalid_composite.py`, a Go below 1.27, a
+   Node below 24.8, Java without Bouncy Castle) is a FAIL when pinned or required and is reported as `unverifiable` otherwise, as the ML-DSA layer is: its signatures
    are then not verified, and a broken one is not seen. Without `cryptography` at all `signer.py verify` verifies no
    layer and ends in an error, as before.
 3. **Keys do not move** (§15 rule 3, §29 rule 4; RFC 10073 §5.3, §9.3). An entry whose composite key has, as its
@@ -2934,12 +2959,17 @@ are both at 192 bits and valid only together. This section was written before th
    for this layer. The key file is a private key of §32: its base64 form (96 bytes, the ECPrivateKey framing at byte
    32) is one of the forms of §32 rule 2, so an output never replaces it (§32 rule 3), and a file that does not hold
    one is refused in one line (§32 rule 4).
-5. **Who performs it.** `signer.py verify` and the Go verifier verify the layer (Go: `crypto/mldsa` with
-   `Options.Context`, Go 1.27, pkg.go.dev read on 2026-12-08). The ML-DSA component of a composite needs a context
-   string (the Label); the JDK's ML-DSA has none (JEP 497; the JDK 27 Standard Algorithm Names, read on 2026-12-08,
-   name none), so the Java verifier does not verify it. The other verifiers accept the two fields in the closed schema
-   (§2.1) and count the entries that carry them: `verifier.py` and Rust in `signatures_not_checked`, Java, JS and Swift
-   in `composite_not_checked`. A ledger whose composite signature is broken is PASS there.
+5. **Who performs it.** `signer.py verify`, the Go verifier (both since 0.31.0) and, since 0.32.0, the JavaScript, Java
+   and Rust verifiers, with the same reasons; `idx N` counts every line that is not blank in `signer.py`, Go and Java, and
+   only the lines that are JSON objects in JavaScript and Rust, as their other lists do, so the numbers differ after a
+   line that is not a JSON object (a FAIL everywhere). The ML-DSA component of a composite needs a context string (the Label), which decides what each one uses:
+   Go `crypto/mldsa` (Go 1.27); JavaScript `node:crypto` (Node 24.8); Java Bouncy Castle (`bcprov-jdk18on`) when it is
+   on the class path, because the JDK's ML-DSA takes no context (JEP 497; the JDK 27 Standard Algorithm Names, read on
+   2026-12-08, name none); Rust the crates `ml-dsa` and `p384`, in the separate build `verifiers/rust-composite`.
+   Without them Go, JavaScript and Java still check the fields and report the signatures as `unverifiable` (rule 2).
+   `verifier.py`, the dependency-free Rust build `verifiers/rust` (both in `signatures_not_checked`) and Swift (in
+   `composite_not_checked`) only count the entries that carry the layer: a ledger whose composite signature is broken
+   is PASS there.
 6. **Vectors.** The signatures of Appendix E of RFC 10073 for `id-MLDSA65-ECDSA-P384-SHA512` (read from
    `spec/vectors/rfc10073/rfc10073.txt`, §29 rule 5) fix verification; the vectors of `spec/vectors/composite/` are
    ledgers with the layer valid, broken, partial, with key reuse and signed by another key.

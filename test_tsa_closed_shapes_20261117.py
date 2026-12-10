@@ -16,7 +16,6 @@ Positive control, measured: on the code before this correction 4 of the 5 tests 
 import copy
 import os
 import shutil
-import stat
 import sys
 import tempfile
 import time

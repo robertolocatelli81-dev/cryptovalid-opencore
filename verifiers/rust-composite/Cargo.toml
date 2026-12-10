@@ -1,0 +1,27 @@
+# The sources of ../rust built with the composite layer of SPEC §34 (ML-DSA-65 and ECDSA P-384, RFC 10073), which uses
+# the RustCrypto crates below, pinned in Cargo.lock. ../rust stays the zero-dependency, air-gapped build.
+[package]
+name = "cvverify-composite"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "The CryptoValid evidence-ledger verifier in Rust with the composite signature layer (id-MLDSA65-ECDSA-P384-SHA512, RFC 10073)."
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "cvverify"
+path = "../rust/src/lib.rs"
+
+[[bin]]
+name = "cvverify-composite"
+path = "../rust/src/main.rs"
+
+[features]
+default = ["composite"]
+composite = []
+
+[dependencies]
+ml-dsa = { version = "=0.1.2", default-features = false }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+sha2 = { version = "=0.11.3", default-features = false }

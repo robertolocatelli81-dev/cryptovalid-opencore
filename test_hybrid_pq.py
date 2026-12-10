@@ -128,7 +128,6 @@ class TestHybridEntries(unittest.TestCase):
     def test_empty_context_and_strict_decoding(self):
         # 0.13.0: EMPTY FIPS 204 context on purpose — the JDK (24-27, JEP 497) and AWS KMS RAW have no context API;
         # a plain verify(sig, msg) with no context must succeed, and a context MUST NOT be needed
-        from cryptography.hazmat.primitives.asymmetric import mldsa
         sk, pk_b64 = signer.load_pq_key(self.k + ".pq")
         e = json.loads(open(self.signed, encoding="utf-8").readline())
         sig = base64.b64decode(e["signature_pq"]); msg = e["self_hash"].encode()

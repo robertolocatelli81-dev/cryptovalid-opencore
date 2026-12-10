@@ -48,6 +48,7 @@ ALLOWED = {
     ("cryptovalid_ingest.py", "path"),                   # os.open of a DIRECTORY, to fsync it
     ("cryptovalid_witness.py", "os.path.dirname(os.path.abspath(path)) or '.'"),   # the same
     ("cryptovalid_tsa.py", "sp"),                        # the same (the signer openssl wrote)
+    ("cryptovalid_tsa.py", "link_certs"),                # the same (the certificates of the token openssl wrote)
     ("evidence_pack.py", "tsq"),                         # the same (the time-stamp query)
     ("verifier.py", "tmp"),                              # os.open of a temporary file to WRITE (O_EXCL)
     ("verifier.py", "os.path.join(here, 'pyproject.toml')"),   # this distribution's own version

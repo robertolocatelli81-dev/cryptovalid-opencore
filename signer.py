@@ -39,7 +39,6 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 path = self.get_filename(fullname)
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
-import argparse
 import base64, binascii, re
 import hashlib
 import json
@@ -418,6 +417,15 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
         if not isinstance(e, dict):
             failures.append({"idx": i, "reason": "not_a_json_object"})    # [], 1, "x", null — named, like the verifiers
             continue
+        # SPEC §34 rule 2: the composite layer on every entry, also on one that a step below refuses (as Go, JS, Java, Rust)
+        c_why = _composite_problem(e, e.get("self_hash"), expected_composite_pubkey_b64, c_pinned or c_any, cc)
+        if c_why == "ok":
+            c_ok += 1
+            c_signers.add(e["signer_composite"])
+        elif c_why == "composite_unverifiable" and not c_pinned:
+            c_unverifiable += 1      # present, not verifiable here, not asked for: reported, as the PQ layer is
+        elif c_why is not None:
+            c_failures.append({"idx": i, "reason": c_why})
         # SPEC §2.1: the entry is a closed object, here as in verifier.py (`unknown_field:<keys>`). A tree head, a HEAD or
         # a pack manifest that the key's holder signed is signed over the same kind of message as an entry: written as a
         # line with its hash as `self_hash`, it verified here as a signed entry under the pinned key (measured on
@@ -459,14 +467,6 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
             signers.add(signer)
         else:
             failures.append({"idx": i, "reason": why})
-        c_why = _composite_problem(e, sh, expected_composite_pubkey_b64, c_pinned or c_any, cc)
-        if c_why == "ok":
-            c_ok += 1
-            c_signers.add(e["signer_composite"])
-        elif c_why == "composite_unverifiable" and not c_pinned:
-            c_unverifiable += 1      # present, not verifiable here, not asked for: reported, as the PQ layer is
-        elif c_why is not None:
-            c_failures.append({"idx": i, "reason": c_why})
         pq_sig, pq_signer = e.get("signature_pq"), e.get("signer_pq")
         if not (pq_sig or pq_signer):
             if require:
@@ -540,7 +540,7 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
                                "pass --pubkey to pin the signer")}
 
 
-def _composite_problem(e: Dict, sh: str, pin: Optional[str], required: bool, cc) -> Optional[str]:
+def _composite_problem(e: Dict, sh, pin: Optional[str], required: bool, cc) -> Optional[str]:
     """SPEC v0.18 §34 for one entry: None (layer absent, not required), "ok", or the reason of the failure."""
     if "signature_composite" not in e and "signer_composite" not in e:
         return "composite_missing" if required else None
@@ -557,7 +557,7 @@ def _composite_problem(e: Dict, sh: str, pin: Optional[str], required: bool, cc)
         return "composite_key_reuse"                         # rule 3: one key, two constructions
     if cc is None:
         return "composite_unverifiable"
-    r = cc.verify(cc.SIGN_ALG, raw_pk, sh.encode(), raw_sig)
+    r = cc.verify(cc.SIGN_ALG, raw_pk, (sh if isinstance(sh, str) else "").encode("utf-8", "surrogatepass"), raw_sig)   # not a string: no message, never valid
     if r["ok"]:
         return "ok"
     return "composite_unverifiable" if r["stage"] == "BACKEND_MISSING" else "bad_composite_signature:" + r["stage"]
@@ -584,11 +584,15 @@ class _DuplicateKey(ValueError):
     pass
 
 
+def _not_in_the_format(x):
+    raise ValueError("SPEC §3: no floats, no NaN or Infinity")   # as verifier.py and the four verifiers: the line is not an entry
+
+
 def _load_line(ln):
     # SPEC §3: "duplicate object keys — a strict parser MUST reject them"; SPEC v0.13 §21 rule 2: until 0.27.0 this
     # reader kept the last of two equal keys and verified the signature over it (verifier.py refused the same line)
     try:
-        return json_loads(ln, object_pairs_hook=_no_duplicate_keys)
+        return json_loads(ln, object_pairs_hook=_no_duplicate_keys, parse_float=_not_in_the_format, parse_constant=_not_in_the_format)
     except _DuplicateKey:
         return _Undecodable("duplicate_key")
     except (ValueError, RecursionError):

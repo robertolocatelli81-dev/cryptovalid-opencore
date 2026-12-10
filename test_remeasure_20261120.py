@@ -9,7 +9,6 @@ import ast
 import base64
 import glob
 import hashlib
-import io
 import json
 import os
 import random
@@ -77,11 +76,11 @@ class Rule1MerkleInclusion(unittest.TestCase):
         # outside what the algorithm can tell: a root says nothing of its tree size, which a signed head binds to it
         lv = [b"leaf %d" % i for i in range(33)]
         plen, longer, accepted = {}, 0, 0
-        for N in range(1, 34):
-            root = M.mth(lv[:N])
-            for Mi in range(N):
-                pr = M.inclusion_proof(Mi, lv[:N])
-                for n in range(1, N + 1):
+        for size in range(1, 34):
+            root = M.mth(lv[:size])
+            for Mi in range(size):
+                pr = M.inclusion_proof(Mi, lv[:size])
+                for n in range(1, size + 1):
                     for m in range(n):
                         if (m, n) not in plen:
                             plen[(m, n)] = len(M.inclusion_proof(m, lv[:n]))

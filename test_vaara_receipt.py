@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """cryptovalid_vaara_receipt on receipts built HERE (fresh ES256 / RS256 / HS256 / ML-DSA-65 keys)."""
-import base64
 import hashlib
 import hmac
 import os
