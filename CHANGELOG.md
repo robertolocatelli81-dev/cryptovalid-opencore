@@ -7,7 +7,7 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.32.0 (2026-12-10): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
+## 0.32.0 (2026-12-11): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
 
 - **Composite layer (SPEC §34) in five languages.** `signer.py` and the Go verifier checked it in 0.31.0; the others
   counted it, and a ledger with a broken composite signature was PASS there. Since this release the JavaScript, Java
