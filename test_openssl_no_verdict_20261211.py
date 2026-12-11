@@ -35,9 +35,12 @@ class NoVerdict(unittest.TestCase):
 
     def test_it_is_a_check_not_run(self):
         self.assertEqual({k: f() for k, f in self.checks().items()},                                  # the real openssl
-                         {"token": True, "wrong pin": False, "with_openssl": False, "cms_signature": False})
+                         {"token": True, "wrong pin": False, "cms_signature": False,
+                          "with_openssl": False if os.path.isdir("/etc/ssl/certs") else None})   # no store there: not made
         for name, (rc, err) in self.SILENT.items():
             for check, f in self.checks().items():
+                if check == "with_openssl" and not os.path.isdir("/etc/ssl/certs"):
+                    continue
                 with self.subTest(openssl=name, check=check), self.assertRaises(CheckNotRun), \
                         mock.patch.object(subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, rc, b"", err)):
                     f()

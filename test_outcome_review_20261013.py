@@ -431,11 +431,15 @@ class TestCheckNotRunMore(_Tmp):
                 os.environ["PATH"] = env["PATH"]
                 try:
                     if "127" in body and os.name != "nt":
-                        for older in (lambda: T.verify_with_openssl(b"x", b"y"), lambda: T.verify_cms_signature(b"x")):
+                        older_checks = [lambda: T.verify_cms_signature(b"x")]
+                        if os.path.isdir("/etc/ssl/certs"):     # without it verify_with_openssl runs nothing (None)
+                            older_checks.append(lambda: T.verify_with_openssl(b"x", b"y"))
+                        for older in older_checks:
                             self.assertRaisesRegex(Exception, "exit 127", older)
                     else:
                         if "127" not in body:
-                            self.assertIs(T.verify_with_openssl(b"x", b"y"), False)
+                            # no /etc/ssl/certs (Windows): not made, whatever openssl would do (SPEC §10)
+                            self.assertIs(T.verify_with_openssl(b"x", b"y"), False if os.path.isdir("/etc/ssl/certs") else None)
                         self.assertIs(T.verify_cms_signature(b"x"), False)
                 finally:
                     os.environ["PATH"] = old

@@ -30,7 +30,9 @@ class TestVerifyWithOpensslRule(unittest.TestCase):
         def fake(cmd, **kw):
             seen.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, "Verification: OK\n", "")
-        with mock.patch.object(T, "_run_openssl", fake), mock.patch.object(shutil, "which", lambda n: "/usr/bin/openssl"):
+        isdir = os.path.isdir
+        with mock.patch.object(T, "_run_openssl", fake), mock.patch.object(shutil, "which", lambda n: "/usr/bin/openssl"), \
+                mock.patch.object(os.path, "isdir", lambda p: p == "/etc/ssl/certs" or isdir(p)):
             self.assertIs(T.verify_with_openssl(b"reply", b"data"), True)
         self.assertEqual(len(seen), 1)
         cmd = seen[0]
@@ -50,7 +52,8 @@ class TestVerifyWithOpensslRule(unittest.TestCase):
             subprocess.run(["openssl", "ts", "-reply", "-in", os.path.join(VEC, name + ".tsr"), "-token_out", "-out", tok],
                            check=True, capture_output=True)
             with open(tok, "rb") as fh:
-                self.assertIs(T.verify_with_openssl(fh.read(), data), False, name)
+                # no /etc/ssl/certs (Windows): openssl refuses the option and gives no verdict, so the check is not made
+                self.assertIs(T.verify_with_openssl(fh.read(), data), False if os.path.isdir("/etc/ssl/certs") else None, name)
 
 
 if __name__ == "__main__":

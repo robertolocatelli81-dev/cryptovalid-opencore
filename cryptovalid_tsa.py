@@ -1270,7 +1270,8 @@ def verify_cms_signature(token_der: bytes):
 
 
 def verify_with_openssl(token_der: bytes, digest_data: bytes):
-    """`openssl ts -verify -data` against the system CA store (/etc/ssl/certs), if openssl is installed (None if not).
+    """`openssl ts -verify -data` against the system CA store (/etc/ssl/certs), if openssl is installed and that folder
+    exists (None if not: on Windows openssl refuses the option, and writes no verdict).
     openssl present but not startable, or no temporary file: CheckNotRun (0.20.3). No caller in this repository uses it
     since v0.6 of the spec (`verify_token`, SPEC §11); kept for callers outside it.
 
@@ -1286,7 +1287,7 @@ def verify_with_openssl(token_der: bytes, digest_data: bytes):
     None of SPEC §11's closed structure checks are made. For a verdict that does not depend on the day or the machine,
     use `verify_token` with pinned `tsa_certs`."""
     import shutil
-    if not _which("openssl"):
+    if not _which("openssl") or not os.path.isdir("/etc/ssl/certs"):
         return None
     d = _openssl_tmpdir()
     try:
