@@ -36,6 +36,9 @@ run by the same author, not by a third party.
 - **Tests:** the 19 vectors of `spec/vectors/composite/` and a ledger of more than 400 changed entries (the ECDSA half
   in DER, points off the curve or with a coordinate above the prime, base64 that is not canonical, JSON types) give the
   reasons of `signer.py` in Go, JavaScript, Java and Rust; a CI job requires all four.
+- **`id-MLDSA87-ECDSA-P384-SHA512`** (SPEC §29): `cryptovalid_composite.verify` checks it too, the composite RFC 10073 §10.4
+  recommends where only NIST PQC Level 5 is allowed; until 0.31.0 it was `UNSUPPORTED_ALG`. Tested on the RFC's own vector.
+  Nothing is signed with it, and the composite layer of a ledger keeps `id-MLDSA65-ECDSA-P384-SHA512`.
 - **Errors in one line.** A command that cannot use its input ended in a Python traceback for 438 of 2604 command lines
   tried on 0.31.0 (27 scripts, 17 of them with a traceback; up to 12 forms of file for each argument). It now writes one
   line on stderr, `error: <type>: <text> (<file>:<line>)`, without key material and without control characters; now 0

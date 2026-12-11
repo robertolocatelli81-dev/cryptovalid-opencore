@@ -148,7 +148,7 @@ moved to the core in the same way, because it now signs the composite layer of a
 | `verifier.py` | stdlib-only reference verifier (SHA-256 / SHA3-256 chains, strict JSON profile, signed tip check) |
 | `cryptovalid_tip.py`, `ed25519_order.py` | signed chain tip (`cryptovalid_tip/1`); refusal of small- and mixed-order Ed25519 keys and R |
 | `signer.py`, `cryptovalid_kms.py` | per-entry Ed25519 (+ optional ML-DSA-65) signatures; keys in a PKCS#11 HSM, AWS KMS, Vault Transit or a Nitrokey NetHSM |
-| `cryptovalid_composite.py` | composite ML-DSA signatures of RFC 10073: verification of ML-DSA-65 with Ed25519, ECDSA P-256 or P-384 (SPEC §29, since 0.29.0); signing with `id-MLDSA65-ECDSA-P384-SHA512` for the composite layer of an entry (SPEC §34, since 0.31.0) |
+| `cryptovalid_composite.py` | composite ML-DSA signatures of RFC 10073: verification of ML-DSA-65 with Ed25519, ECDSA P-256 or P-384, and since 0.32.0 of ML-DSA-87 with ECDSA P-384 (SPEC §29); signing with `id-MLDSA65-ECDSA-P384-SHA512` for the composite layer of an entry (SPEC §34, since 0.31.0) |
 | `cryptovalid_tsa.py` | RFC 3161 timestamp client and token check |
 | `cryptovalid_net.py` | the one rule every module follows when it opens a URL: schemes closed per caller (https; plain http only where the caller allows it), a loopback endpoint never asked through a proxy (since 2026-11-15) |
 | `cryptovalid_merkle.py` (SPEC §9, §14) | RFC 6962 inclusion and consistency proofs; the tiles of C2SP tiled logs (tlog-tiles, static-ct-api: hash tiles, partial tiles, data tiles, entry bundles) checked against a checkpoint (since 2026-11-15) |

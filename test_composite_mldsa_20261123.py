@@ -66,12 +66,12 @@ def rfc_vectors():
 
 
 class Signer:
-    """§3.2 for the three algorithms (test helper)"""
+    """§3.2 for every algorithm of the module (test helper)"""
     def __init__(self, name):
         from cryptography.hazmat.primitives import serialization as ser
         from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa
         self.name, (_, self.label, self.trad) = name, CC.ALGORITHMS[name]
-        self.m = mldsa.MLDSA65PrivateKey.generate()
+        self.m = (mldsa.MLDSA87PrivateKey if "MLDSA87" in name else mldsa.MLDSA65PrivateKey).generate()
         self.t = ed25519.Ed25519PrivateKey.generate() if self.trad == "ed25519" else ec.generate_private_key(
             ec.SECP256R1() if self.trad == "p256" else ec.SECP384R1())
         tp = self.t.public_key()
@@ -125,7 +125,7 @@ class Vectors(unittest.TestCase):
         for t in d["tests"]:
             if t["tcId"] in CC.ALGORITHMS:
                 pk, s = base64.b64decode(t["pk"]), bytearray(base64.b64decode(t["s"]))
-                for k in (0, CC.MLDSA65_SIG - 1, CC.MLDSA65_SIG + 5, len(s) - 1):
+                for k in (0, CC.sizes(t["tcId"])[1] - 1, CC.sizes(t["tcId"])[1] + 5, len(s) - 1):
                     b = bytearray(s)
                     b[k] ^= 0x01
                     self.assertFalse(CC.verify(t["tcId"], pk, m, bytes(b))["ok"], (t["tcId"], k))
@@ -155,12 +155,12 @@ class Vectors(unittest.TestCase):
                     if other != t["tcId"]:
                         self.assertFalse(CC.verify(other, pk, m, s)["ok"], (t["tcId"], other))
                 if CC.ALGORITHMS[t["tcId"]][2] != "ed25519":                            # BER: long-form length
-                    der = s[CC.MLDSA65_SIG:]
+                    der = s[CC.sizes(t["tcId"])[1]:]
                     ber = der[:1] + b"\x81" + der[1:] if der[1] < 0x80 else None
                     if ber:
-                        out = CC.verify(t["tcId"], pk, m, s[:CC.MLDSA65_SIG] + ber)
+                        out = CC.verify(t["tcId"], pk, m, s[:CC.sizes(t["tcId"])[1]] + ber)
                         self.assertEqual(out["stage"], "MALFORMED_KEY_OR_SIGNATURE", out)
-            self.assertEqual(seen, 3, src)
+            self.assertEqual(seen, 4, src)
         if len(sets) == 2:
             pick = lambda d: {t["tcId"]: t for t in d["tests"] if t["tcId"] in CC.ALGORITHMS}  # noqa: E731
             self.assertEqual(pick(sets["rfc10073.txt"]), pick(sets["testvectors.json"]))
@@ -185,8 +185,8 @@ class Generated(unittest.TestCase):
         for n, sg in self.s.items():
             good = sg.sign(MSG)
             other = Signer(n).sign(MSG)
-            mixed_ml = other[:CC.MLDSA65_SIG] + good[CC.MLDSA65_SIG:]
-            mixed_tr = good[:CC.MLDSA65_SIG] + other[CC.MLDSA65_SIG:]
+            mixed_ml = other[:CC.sizes(n)[1]] + good[CC.sizes(n)[1]:]
+            mixed_tr = good[:CC.sizes(n)[1]] + other[CC.sizes(n)[1]:]
             self.assertEqual(CC.verify(n, sg.pk, MSG, mixed_ml)["stage"], "MLDSA_SIGNATURE_INVALID")
             self.assertEqual(CC.verify(n, sg.pk, MSG, mixed_tr)["stage"], "TRADITIONAL_SIGNATURE_INVALID")
             self.assertEqual(CC.verify(n, sg.pk, MSG + b"!", good)["stage"], "MLDSA_SIGNATURE_INVALID")
@@ -203,16 +203,16 @@ class Generated(unittest.TestCase):
         rng = random.Random(20261123)
         for n, sg in self.s.items():
             sig = sg.sign(MSG)
-            trad, tpk = sg.trad, sg.pk[CC.MLDSA65_PK:]
-            bad_keys = [sg.pk[:-1], sg.pk + b"\x00", sg.pk[:CC.MLDSA65_PK], b"", sg.pk[1:]]
+            trad, tpk = sg.trad, sg.pk[CC.sizes(n)[0]:]
+            bad_keys = [sg.pk[:-1], sg.pk + b"\x00", sg.pk[:CC.sizes(n)[0]], b"", sg.pk[1:]]
             if trad != "ed25519":
-                bad_keys += [sg.pk[:CC.MLDSA65_PK] + bytes([2 + (tpk[-1] & 1)]) + tpk[1:1 + (len(tpk) - 1) // 2],   # compressed
-                             sg.pk[:CC.MLDSA65_PK] + b"\x04" + bytes(len(tpk) - 1),                              # not on curve
-                             sg.pk[:CC.MLDSA65_PK] + bytes([6 + (tpk[-1] & 1)]) + tpk[1:]]                         # X9.62 hybrid form
+                bad_keys += [sg.pk[:CC.sizes(n)[0]] + bytes([2 + (tpk[-1] & 1)]) + tpk[1:1 + (len(tpk) - 1) // 2],   # compressed
+                             sg.pk[:CC.sizes(n)[0]] + b"\x04" + bytes(len(tpk) - 1),                              # not on curve
+                             sg.pk[:CC.sizes(n)[0]] + bytes([6 + (tpk[-1] & 1)]) + tpk[1:]]                         # X9.62 hybrid form
             for k in bad_keys:
                 self.assertFalse(CC.verify(n, k, MSG, sig)["ok"], (n, len(k)))
                 self.assertIn(CC.verify(n, k, MSG, sig)["stage"], ("MALFORMED_KEY", "MALFORMED_KEY_OR_SIGNATURE"))
-            for s in (sig[:CC.MLDSA65_SIG], sig[:-1], sig + b"\x00", b"", sig[:100]):
+            for s in (sig[:CC.sizes(n)[1]], sig[:-1], sig + b"\x00", b"", sig[:100]):
                 out = CC.verify(n, sg.pk, MSG, s)
                 self.assertFalse(out["ok"])
                 self.assertIn(out["stage"], ("MALFORMED_SIGNATURE", "MALFORMED_KEY_OR_SIGNATURE"), out)
@@ -221,7 +221,7 @@ class Generated(unittest.TestCase):
                 b = bytearray(sig)
                 b[rng.randrange(len(b))] ^= 1 << rng.randrange(8)
                 self.assertFalse(CC.verify(n, sg.pk, MSG, bytes(b))["ok"])
-        for alg in ("id-MLDSA44-Ed25519-SHA512", "1.3.6.1.5.5.7.6.39", "ID-MLDSA65-ED25519-SHA512", "", None, ["x"], 48):
+        for alg in ("id-MLDSA87-ECDSA-P521-SHA512", "id-MLDSA87-Ed25519-SHA512", "1.3.6.1.5.5.7.6.54", "id-MLDSA44-Ed25519-SHA512", "1.3.6.1.5.5.7.6.39", "ID-MLDSA65-ED25519-SHA512", "", None, ["x"], 48):
             self.assertEqual(CC.verify(alg, b"", MSG, b"")["stage"], "UNSUPPORTED_ALG")
         sg = self.s["id-MLDSA65-Ed25519-SHA512"]
         for bad in (("x", sg.pk, MSG, sg.sign(MSG)), (None, sg.pk, MSG, sg.sign(MSG))):
@@ -230,10 +230,10 @@ class Generated(unittest.TestCase):
 
     def test_ecdsa_der_only(self):
         from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-        for n in ("id-MLDSA65-ECDSA-P256-SHA512", "id-MLDSA65-ECDSA-P384-SHA512"):
+        for n in (x for x, v in CC.ALGORITHMS.items() if v[2] != "ed25519"):
             sg = self.s[n]
             sig = sg.sign(MSG)
-            der = sig[CC.MLDSA65_SIG:]
+            der = sig[CC.sizes(n)[1]:]
             r, s = decode_dss_signature(der)
             size = 32 if "P256" in n else 48
             raw = r.to_bytes(size, "big") + s.to_bytes(size, "big")          # COSE's r || s is not RFC 10073's form
@@ -245,7 +245,7 @@ class Generated(unittest.TestCase):
             else:
                 nonmin = b"\x30" + bytes([der[1] + 1]) + b"\x02" + bytes([der[3] + 1]) + b"\x00" + der[4:]
             for t in (raw, der + b"\x00", padded, der[:1] + b"\x81" + der[1:], nonmin):
-                out = CC.verify(n, sg.pk, MSG, sig[:CC.MLDSA65_SIG] + t)
+                out = CC.verify(n, sg.pk, MSG, sig[:CC.sizes(n)[1]] + t)
                 self.assertEqual(out["stage"], "MALFORMED_KEY_OR_SIGNATURE", (n, t.hex()[:12], out))
             self.assertTrue(CC.verify(n, sg.pk, MSG, sig)["ok"])
 
@@ -271,7 +271,7 @@ class Review(unittest.TestCase):
             self.assertIsNotNone(m, name)
             self.assertEqual((m.group(1), m.group(2).encode()), (oid, label), name)
         self.assertEqual({v[0] for v in CC.ALGORITHMS.values()},
-                         {"1.3.6.1.5.5.7.6.45", "1.3.6.1.5.5.7.6.46", "1.3.6.1.5.5.7.6.48"})
+                         {"1.3.6.1.5.5.7.6.45", "1.3.6.1.5.5.7.6.46", "1.3.6.1.5.5.7.6.48", "1.3.6.1.5.5.7.6.49"})
 
     def test_without_cryptography_nothing_is_valid(self):
         blocked = {m: None for m in ("cryptography", "cryptography.exceptions", "cryptography.hazmat.primitives",
@@ -289,7 +289,7 @@ class Review(unittest.TestCase):
                 out = CC.verify(t["tcId"], base64.b64decode(t["pk"]), m, base64.b64decode(t["s"]))
             self.assertEqual((out["ok"], out["stage"]), (False, "BACKEND_MISSING"), t["tcId"])
             self.assertIn("not evaluated", out["why"])
-        self.assertEqual(seen, 3)
+        self.assertEqual(seen, 4)
 
     @NEEDS
     def test_the_stage_of_a_key_or_signature_of_another_length(self):
@@ -298,8 +298,8 @@ class Review(unittest.TestCase):
             sig = sg.sign(MSG)
             self.assertEqual(CC.verify(n, sg.pk + b"\x00", MSG, sig)["stage"], "MALFORMED_KEY", n)
             self.assertEqual(CC.verify(n, sg.pk[:-1], MSG, sig)["stage"], "MALFORMED_KEY", n)
-            self.assertEqual(CC.verify(n, sg.pk, MSG, sig[:CC.MLDSA65_SIG])["stage"], "MALFORMED_SIGNATURE", n)
-            self.assertEqual(CC.verify(n, sg.pk, MSG, sig[:CC.MLDSA65_SIG + 1])["stage"], "MALFORMED_KEY_OR_SIGNATURE", n)
+            self.assertEqual(CC.verify(n, sg.pk, MSG, sig[:CC.sizes(n)[1]])["stage"], "MALFORMED_SIGNATURE", n)
+            self.assertEqual(CC.verify(n, sg.pk, MSG, sig[:CC.sizes(n)[1] + 1])["stage"], "MALFORMED_KEY_OR_SIGNATURE", n)
 
 
 if __name__ == "__main__":

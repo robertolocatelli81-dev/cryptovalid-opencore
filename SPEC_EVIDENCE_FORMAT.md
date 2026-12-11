@@ -2776,17 +2776,19 @@ of an entry (§34). §15 stays, the hybrid of this format is not a composite. Th
 1. **Algorithms** (RFC 10073 §6), each by its name or its OID: `id-MLDSA65-Ed25519-SHA512` (1.3.6.1.5.5.7.6.48),
    `id-MLDSA65-ECDSA-P256-SHA512` (1.3.6.1.5.5.7.6.45, ecdsa-with-SHA256 on secp256r1) and
    `id-MLDSA65-ECDSA-P384-SHA512` (1.3.6.1.5.5.7.6.46, ecdsa-with-SHA384 on secp384r1): ML-DSA-65 with the
-   traditional algorithms the COSE verifiers of this repository already check. Any other name is refused
-   (`UNSUPPORTED_ALG`); the RSA, brainpool, Ed448, ML-DSA-44 and ML-DSA-87 combinations are not verified here.
+   traditional algorithms the COSE verifiers of this repository already check; since 0.32.0 also
+   `id-MLDSA87-ECDSA-P384-SHA512` (1.3.6.1.5.5.7.6.49, ecdsa-with-SHA384 on secp384r1), the one RFC 10073 §10.4
+   recommends where only NIST PQC Level 5 is allowed. Any other name is refused (`UNSUPPORTED_ALG`): the RSA,
+   brainpool, P-521, Ed448 and ML-DSA-44 combinations are not verified here. The layer of §34 keeps its one algorithm.
 2. **Verify** follows §3.3: `ctx` longer than 255 bytes is an error; `M' = Prefix || Label || len(ctx) || ctx ||
    SHA512(M)` with Prefix the ASCII bytes of `CompositeAlgorithmSignatures2025` (§2.2) and the algorithm's Label; the
-   ML-DSA-65 signature is checked over `M'` with the Label as its context, the traditional one over `M'`; the result is
+   ML-DSA signature is checked over `M'` with the Label as its context, the traditional one over `M'`; the result is
    valid if and only if both are, and the answer names the component that failed.
 3. **Keys and signatures are closed** (§4.1, §4.3; §3.3 step 2: "if any of the component keys or signature values are not of
    the correct type or length ... output Invalid signature"): the public key is `mldsaPK || tradPK` with the 1952 bytes
-   of ML-DSA-65 first; the traditional key is 32 bytes for Ed25519, and for ECDSA an uncompressed X9.62 point (0x04,
+   of ML-DSA-65 (2592 of ML-DSA-87) first; the traditional key is 32 bytes for Ed25519, and for ECDSA an uncompressed X9.62 point (0x04,
    then 64 or 96 bytes; a compressed point is refused) on the algorithm's curve. The signature is `mldsaSig ||
-   tradSig` with the 3309 bytes of ML-DSA-65 first; Ed25519 64 bytes; ECDSA an `Ecdsa-Sig-Value` in DER (RFC 3279
+   tradSig` with the 3309 bytes of ML-DSA-65 (4627 of ML-DSA-87) first; Ed25519 64 bytes; ECDSA an `Ecdsa-Sig-Value` in DER (RFC 3279
    §2.2.3; §4: "All ASN.1 objects SHALL be encoded using DER"): a value that is not DER (a long-form length, a
    superfluous leading zero, a byte after the SEQUENCE, COSE's raw r || s) is refused before any signature check.
 4. **Keys do not move between the two constructions** (§15 rule 3; RFC 10073 §5.3, §9.3): the verifier takes the
@@ -2797,9 +2799,9 @@ of an entry (§34). §15 stays, the hybrid of this format is not a composite. Th
    modification as the IETF Trust Legal Provisions 5.0 §3.c.i allow (read on 2026-11-23), pinned by SHA-256. The test
    extracts the vectors of Appendix E from it at run time and fails, never skips, when the file is missing or its hash
    differs; with `CV_COMPOSITE_VECTORS` it also compares the copy of lamps-wg/draft-composite-sigs
-   (`src/testvectors.json`, commit b9e2674): identical for the three algorithms. Measured on 2026-11-23: the signatures `s`
-   (empty ctx) and `sWithContext` of the three algorithms verify, and are refused with one bit changed, with the
-   other ctx, under another of the three algorithms and with the ECDSA signature re-encoded in non-minimal BER.
+   (`src/testvectors.json`, commit b9e2674): identical for the algorithms of rule 1. Measured on 2026-11-23, for ML-DSA-87 on 2026-12-11: the signatures `s`
+   (empty ctx) and `sWithContext` of the four algorithms verify, and are refused with one bit changed, with the
+   other ctx, under another of the four algorithms and with the ECDSA signature re-encoded in non-minimal BER.
 
 ## 30. One nesting bound for every JSON text (NORMATIVE since v0.15, 2026-11-24)
 
