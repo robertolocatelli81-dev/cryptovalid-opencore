@@ -506,7 +506,7 @@ core; Merkle proofs are computed on demand and verified by any third party with
 answers on two axes, so that a reader takes one closed field per subject instead of combining booleans. The design is the
 one ap2-evidence-pack 1.6.0 uses (its SPEC §6.9, vocabulary `ap2-evidence-pack/states-1`): the same states, the same reason
 tokens with the same meaning, the same precedence. It is aligned with draft-krausz-verification-state-03 §3.1, §3.3, §5.4.2
-(work in progress); the identifier is ours: `states_vocabulary: "cryptovalid-evidence-pack/states-1"` (immutable: a change
+(work in progress; the three sections are the same, word for word, in -04 of 2026-12-10); the identifier is ours: `states_vocabulary: "cryptovalid-evidence-pack/states-1"` (immutable: a change
 of meaning is a new identifier).
 
 **Admission.** `admission` is `"admitted"` or `"refused"`. A refused pack has `refusal_class` — `format_unsupported`

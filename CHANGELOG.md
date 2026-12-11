@@ -62,6 +62,11 @@ run by the same author, not by a third party.
   (measured also with `default_properties` set in the configuration). It is a check not run (`CheckNotRun`, exit 74),
   as it already was for a token named by subjectKeyIdentifier. Until now OpenSSL 1.1.1w built another chain: a token
   OpenSSL 3 refuses was `verified` (measured on 2026-12-11: the test of the signer certificate only among the pins).
+- **Key resolution cases K1 to K4** of draft-krausz-verification-state (§5.4.2 of -04, 2026-12-10, work in progress), on
+  `cryptovalid_acta`: 134 cases, no disagreement; no change of code was needed. A key that was not supplied
+  (`unknown_key`), a refusal because the supplied keys are the whole trust list (`keys_are_complete`,
+  `issuer_not_trusted`) and a signature that fails stay three answers. Scope: ACTA receipts, not the draft's JWS receipts
+  (`test_key_resolution_k1k4_20261211.py`).
 - **An openssl that checked nothing is not an answer** (SPEC §10). `cryptovalid_tsa.verify_with_openssl` and
   `verify_cms_signature`, which no command of this repository calls, returned `True` for any bytes when openssl did nothing
   and exited 0, as LibreSSL 4.4.1 does when `OPENSSL_CONF` names a configuration of OpenSSL 3. They now raise
