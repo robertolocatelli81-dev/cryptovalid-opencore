@@ -67,6 +67,13 @@ run by the same author, not by a third party.
   MD2, MD4 or MD5 was `verified`; it is now `invalid`, `not_issued_by_pinned_tsa` (RFC 6151 §2). A certificate pinned by
   the caller is trusted as before, whatever signed it. A token that carries a certificate this reader cannot read, on the
   path or not, is refused too (it was `verified`, `sha1_signature_legacy` `null`).
+- **A `cryptography` that has the `mldsa` module and not the algorithm is "not checked here", as one without the module
+  is.** The Linux wheel of cryptography 47.0.0 has the `mldsa` module and refuses the algorithm. There a valid ML-DSA-65 layer was `invalid` for `signer.py verify` and for
+  the signed tip, `signature_ok: false` for `cryptovalid_vaara_receipt`, and an exception for the composite layer and
+  for an ML-DSA-44 cosignature. They now answer `unverifiable`, `pq_unverifiable`, `backend_missing`,
+  `BACKEND_MISSING` and `NON_VERIFICATA`; a pinned or required layer is still not a pass (a pinned composite layer keeps
+  `composite_status: invalid`, with the reason `composite_unverifiable`). The `[sign]` extra asks
+  for 48 or newer, as in 0.31.0. `test_no_ml_dsa_20261211.py`, 5 tests, all failing on 0.31.0.
 - **CI:** Linux and Windows on ARM64, macOS 15 (ARM64) and macOS on Intel (15 and 26, cryptography built from source)
   besides macOS 26 and Windows;
   ruff (unused and undefined names) on every push. Unused imports are removed from 42 files.

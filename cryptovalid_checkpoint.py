@@ -401,10 +401,15 @@ def cosign_v1(note: bytes, name: str, seed: bytes, timestamp: int) -> bytes:
 
 def _mldsa():
     try:
+        from cryptography.exceptions import UnsupportedAlgorithm
         from cryptography.hazmat.primitives.asymmetric import mldsa
-        return mldsa
     except ImportError:
         return None
+    try:
+        mldsa.MLDSA44PrivateKey.from_seed_bytes(bytes(32))      # 47.0.0 has the module and not the algorithm
+    except UnsupportedAlgorithm:
+        return None
+    return mldsa
 
 
 def mldsa44_pubkey_from_seed(seed: bytes) -> bytes:

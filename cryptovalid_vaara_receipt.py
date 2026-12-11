@@ -85,7 +85,7 @@ def load_key(alg: str, key):
 
 
 def verify_signature(alg: str, key, payload: bytes, sig_hex: str) -> bool:
-    from cryptography.exceptions import InvalidSignature
+    from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec, padding
     from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -109,6 +109,8 @@ def verify_signature(alg: str, key, payload: bytes, sig_hex: str) -> bool:
             from cryptography.hazmat.primitives.asymmetric import mldsa
             mldsa.MLDSA65PublicKey.from_public_bytes(k).verify(sig, payload)
             return True
+    except UnsupportedAlgorithm as e:     # 47.0.0 has the module and not the algorithm: not checked here, as without it
+        raise ImportError(f"this cryptography has no ML-DSA (>= 48 needed): {e}") from None
     except (InvalidSignature, ValueError, TypeError, KeyError):
         return False
     return False
@@ -209,7 +211,7 @@ def verify_receipt(r: Any, key, *, alg: str, predecessor: Any = None, runtime_re
         return out
     except ImportError as e:   # Backend (module docstring): the check did not run here
         out["signature_ok"] = None
-        out["why"] = f"backend_missing: cryptography is not installed here (pip install 'cryptovalid-opencore[sign]'): {e}"[:300]
+        out["why"] = f"backend_missing: not checked here (pip install 'cryptovalid-opencore[sign]'): {e}"[:300]
         return out
     except Exception as e:  # noqa: BLE001 — hostile input is a verdict
         out["why"] = f"{type(e).__name__}: {e}"[:300]

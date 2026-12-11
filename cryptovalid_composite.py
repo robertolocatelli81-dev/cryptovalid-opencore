@@ -39,6 +39,7 @@ ALGORITHMS = {
 _BY_OID = {v[0]: k for k, v in ALGORITHMS.items()}
 _TRAD_PK = {"ed25519": 32, "p256": 65, "p384": 97}   # §4: raw Ed25519 key; uncompressed X9.62 point
 BACKEND_MISSING_WHY = "cryptography is not installed here (pip install 'cryptovalid-opencore[sign]'): not evaluated"
+NO_ML_DSA_WHY = "this cryptography has no ML-DSA (cryptography >= 48 needed): not evaluated"
 
 
 def m_prime(label: bytes, message: bytes, ctx: bytes = b"") -> bytes:
@@ -68,7 +69,7 @@ def verify(alg: str, public_key: bytes, message: bytes, signature: bytes, ctx: b
         return _refuse("MALFORMED_SIGNATURE", f"the signature must be 3309 bytes of ML-DSA-65 then the {trad} "
                                               f"signature (§4.3); it is {len(sig)} bytes", name)
     try:
-        from cryptography.exceptions import InvalidSignature
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec, mldsa
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -86,6 +87,8 @@ def verify(alg: str, public_key: bytes, message: bytes, signature: bytes, ctx: b
             curve = ec.SECP256R1() if trad == "p256" else ec.SECP384R1()
             tpk = ec.EllipticCurvePublicKey.from_encoded_point(curve, pk[MLDSA65_PK:])
             decode_dss_signature(tsig)          # DER only (§4): BER, a superfluous zero, trailing bytes raise ValueError
+    except UnsupportedAlgorithm as e:
+        return _refuse("BACKEND_MISSING", NO_ML_DSA_WHY + f" ({e})"[:120], name)
     except ValueError as e:
         return _refuse("MALFORMED_KEY_OR_SIGNATURE", f"{e}"[:200], name)
     mp = m_prime(label, bytes(message), bytes(ctx))
@@ -116,10 +119,15 @@ COMPOSITE_SK_LEN = 32 + P384_SK_LEN                                  # 96
 
 def _backend():
     try:
+        from cryptography.exceptions import UnsupportedAlgorithm
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec, mldsa
     except ImportError as e:
         raise RuntimeError(BACKEND_MISSING_WHY + f" ({e})"[:120]) from None
+    try:
+        mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32))      # 47.0.0 has the module and not the algorithm
+    except UnsupportedAlgorithm as e:
+        raise RuntimeError(NO_ML_DSA_WHY + f" ({e})"[:120]) from None
     return hashes, ec, mldsa
 
 

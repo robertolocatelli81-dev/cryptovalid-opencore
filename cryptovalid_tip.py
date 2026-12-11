@@ -169,6 +169,15 @@ def chain_tip(ledger_path: str) -> Dict:
     return {"entries": n, "ledger_id": first, "tip_sha256": last}
 
 
+def _no_mldsa():
+    """what says that ML-DSA is not available here: no `cryptography`, or one without the algorithm (47.0.0)"""
+    try:
+        from cryptography.exceptions import UnsupportedAlgorithm
+        return ImportError, UnsupportedAlgorithm
+    except ImportError:
+        return ImportError
+
+
 def load_pq_key(keyfile):
     """(ml-dsa-65 private key, public raw base64) from a `signer.py keygen --pq` file, or an already loaded pair."""
     if isinstance(keyfile, tuple):
@@ -199,7 +208,7 @@ def write_tip(out: str, keyfile: str, entries: int, ledger_id: str, tip_sha256: 
         try:                                                         # self-verify against the DECLARED key (council 16/09 r4:
             from cryptography.hazmat.primitives.asymmetric import mldsa   # a KMS alias re-pointed between GetPublicKey and Sign
             mldsa.MLDSA65PublicKey.from_public_bytes(base64.b64decode(pq_backend.public_key_b64)).verify(pq_sig, payload)
-        except ImportError:
+        except _no_mldsa():
             raise RuntimeError("hybrid tip signing needs cryptography >= 48 (ML-DSA) to self-verify the post-quantum signature")
         tip["signature_pq_hex"] = pq_sig.hex()
         tip["log_pq_pubkey_b64"] = pq_backend.public_key_b64
@@ -286,7 +295,7 @@ def verify_tip_signature(tip: Dict, trusted_pubkey_hex: Optional[str], trusted_p
                 return {"ok": False, "why": "bad_trusted_pq_key: --trusted-pq-pubkey must be strict base64 of 1952 bytes", "trusted": True, "pq_protected": False}
             mldsa.MLDSA65PublicKey.from_public_bytes(raw_pk).verify(bytes.fromhex(sig_pq), payload)   # empty context
             pq = True
-        except ImportError:
+        except _no_mldsa():
             return {"ok": False, "why": "pq_unverifiable: ML-DSA-65 needs cryptography >= 48 (a required post-quantum layer cannot be checked here)", "trusted": True, "pq_protected": None}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "why": f"tip post-quantum signature invalid: {type(e).__name__}", "trusted": True, "pq_protected": False}

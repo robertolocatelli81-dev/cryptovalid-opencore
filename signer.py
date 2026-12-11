@@ -111,10 +111,15 @@ def _content_self_hash_ok(entry: Dict) -> bool:
 def _mldsa():
     """ML-DSA-65 (FIPS 204) from `cryptography` >= 48; None when not available (verdicts then say 'not verified')."""
     try:
+        from cryptography.exceptions import UnsupportedAlgorithm
         from cryptography.hazmat.primitives.asymmetric import mldsa
-        return mldsa
     except ImportError:
         return None
+    try:
+        mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32))      # 47.0.0 has the module and not the algorithm
+    except UnsupportedAlgorithm:
+        return None
+    return mldsa
 
 
 def _ed():

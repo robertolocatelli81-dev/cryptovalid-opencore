@@ -115,8 +115,7 @@ def base_packs(td):
     p = os.path.join(td, "signed")
     EP.build_pack([led], p, subject="bench", sign_key=k)
     out.append(("signed", p, {"none": (None, None, None), "right": (pub, None, pub), "other": (other, None, other)}))
-    try:
-        from cryptography.hazmat.primitives.asymmetric import mldsa  # noqa: F401
+    if signer._mldsa() is not None:
         kq = os.path.join(td, "kq")
         info = signer.keygen(kq)
         pqpub = signer.keygen_pq(kq + ".pq")["public_key_b64"]
@@ -126,8 +125,6 @@ def base_packs(td):
         EP.build_pack([ledq], p, subject="bench", sign_key=kq, pq_pubkey_b64=pqpub, signer_pubkey_hex=info["public_key_hex"])
         out.append(("hybrid", p, {"none": (None, None, None), "right": (info["public_key_hex"], pqpub, info["public_key_hex"]),
                                   "manifest_pin": (None, None, info["public_key_hex"])}))
-    except ImportError:
-        pass
     # a signed ledger in an unsigned manifest (the post-quantum claim can then be rewritten with the digest), and a ledger
     # whose first entry is unsigned and whose second carries a signature that does not verify (SPEC §5 step 5)
     p = os.path.join(td, "ledger_signed_only")
