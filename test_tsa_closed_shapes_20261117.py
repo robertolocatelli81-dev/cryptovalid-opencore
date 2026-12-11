@@ -16,6 +16,7 @@ Positive control, measured: on the code before this correction 4 of the 5 tests 
 import copy
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -170,7 +171,9 @@ class ClosedShapes(unittest.TestCase):
             except CheckNotRun:
                 pass
             else:
-                self.fail("CheckNotRun not raised: %r; %s" % ({k: got.get(k) for k in ("status", "reason", "detail")}, fake_calls(bindir)))
+                raw = subprocess.run([fake, "verify"], capture_output=True, timeout=60)   # the bytes the stand-in wrote
+                self.fail("CheckNotRun not raised: %r; stand-in: exit %d, stderr %r; %s" % (
+                    {k: got.get(k) for k in ("status", "reason", "detail")}, raw.returncode, raw.stderr, fake_calls(bindir)))
             v = T.verify_token(self.tok, K.DIGEST, "sha256", [self.lab.j("ca.crt")])   # the other form: no `verify`
             self.assertEqual(v["status"], "verified", v)
         finally:
