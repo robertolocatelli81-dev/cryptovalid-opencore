@@ -176,7 +176,8 @@ class Cross(unittest.TestCase):
         changes.append({"signature_composite": padded[:i] + chr(ord(padded[i]) + 1) + padded[i + 1:]})
         entries = [{**good, **c} for c in changes]
         entries += [{k: v for k, v in good.items() if k != gone} for gone in ("signature_composite", "signer_composite")]
-        entries += [[], {"idx": 1.5}]                    # not an object, a float (SPEC §3: not a line of the format); last: not entries of the layer, no reason for them
+        # last, the lines that are not of the format (SPEC §3), no reason for them: not an object, a float, an integer beyond 2^53-1, a lone surrogate
+        entries += [[], {"idx": 1.5}, {**good, "signature_composite": 2 ** 53}, {**good, "signer_composite": chr(0xD800)}]
         path = os.path.join(cls.tmp, "hostile.jsonl")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(json.dumps(e) + "\n" for e in entries)
@@ -187,7 +188,7 @@ class Cross(unittest.TestCase):
         kinds = {x["reason"] for x in why}
         assert len(kinds) == 6 and c["composite_verified"] >= 5, (kinds, c["composite_verified"])     # each reason but the pin's and the absent layer's
         assert {"idx": len(changes) - 5, "reason": "bad_composite_signature:MLDSA_SIGNATURE_INVALID"} in why, "the self_hash in a list"
-        assert not any(x["idx"] >= len(entries) - 2 for x in why), "the lines that are not entries"
+        assert not any(x["idx"] >= len(entries) - 4 for x in why), "the lines that are not entries"
         return [{"input": path, "pin": None, "require": False, "composite": {"failures": why, "status": "invalid", "verified": c["composite_verified"], "signers": c["composite_signers"]}}]
 
     def test_swift_counts_and_keeps_its_verdict(self):

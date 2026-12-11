@@ -51,6 +51,11 @@ class NoVerdict(unittest.TestCase):
             with self.subTest(rc=rc), mock.patch.object(subprocess, "run", run), self.assertRaises(CheckNotRun):
                 self.checks()["token"]()
 
+    @unittest.skipIf(os.name == "nt", "126 and 127 are the exits of a POSIX loader or shell")
+    def test_an_openssl_that_did_not_start(self):
+        for rc in (126, 127):
+            self.assertIn(f"exit {rc}", T._no_verdict(["verify", "x"], rc, b"", b"openssl: error while loading shared libraries\n"))
+
     def test_an_answer_is_left_alone(self):
         for args, rc, out, err in ((["ts", "-verify"], 1, b"", b"Verification: FAILED\r\n"), (["ts", "-verify"], 0, b"Verification: OK\r\n", b""),
                                    (["verify", "x"], 2, b"", b"error x: verification failed\n"), (["verify", "x"], 0, "x: OK\r\n", ""),

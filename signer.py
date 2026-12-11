@@ -596,8 +596,12 @@ def _not_in_the_format(x):
 def _load_line(ln):
     # SPEC §3: "duplicate object keys — a strict parser MUST reject them"; SPEC v0.13 §21 rule 2: until 0.27.0 this
     # reader kept the last of two equal keys and verified the signature over it (verifier.py refused the same line)
+    v = _verifier()
     try:
-        return json_loads(ln, object_pairs_hook=_no_duplicate_keys, parse_float=_not_in_the_format, parse_constant=_not_in_the_format)
+        if v.has_lone_surrogate(ln):      # SPEC §3, as verifier.py: neither this nor an integer beyond 2^53-1 is in the format
+            return _Undecodable()
+        return json_loads(ln, object_pairs_hook=_no_duplicate_keys, parse_float=_not_in_the_format, parse_constant=_not_in_the_format,
+                          parse_int=v._bounded_int)
     except _DuplicateKey:
         return _Undecodable("duplicate_key")
     except (ValueError, RecursionError):

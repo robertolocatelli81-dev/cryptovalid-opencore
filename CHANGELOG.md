@@ -31,8 +31,8 @@ run by the same author, not by a third party.
   that step and gave no composite reason for that entry, where the Go verifier gave one. The verdict does not change:
   such a ledger was a FAIL already. `idx N` counts every line that is not blank in `signer.py`, Go and Java, and only
   the lines that are JSON objects in JavaScript and Rust, as their other lists do: the numbers differ after a line that
-  is not a JSON object (a FAIL everywhere). A line with a float, `NaN` or `Infinity` is not a line of the format (SPEC
-  §3): `signer.py` now answers `json_decode` for it, as it does for a line that is not JSON, and looks no further.
+  is not a JSON object (a FAIL everywhere). A line with a float, `NaN`, `Infinity`, an integer beyond ±(2^53−1) or a
+  lone surrogate is not a line of the format (SPEC §3): `signer.py` now answers `json_decode` for it, as it does for a line that is not JSON, and looks no further.
 - **Tests:** the 19 vectors of `spec/vectors/composite/` and a ledger of more than 400 changed entries (the ECDSA half
   in DER, points off the curve or with a coordinate above the prime, base64 that is not canonical, JSON types) give the
   reasons of `signer.py` in Go, JavaScript, Java and Rust; a CI job requires all four.
