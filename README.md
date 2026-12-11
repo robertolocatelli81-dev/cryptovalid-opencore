@@ -167,7 +167,7 @@ moved to the core in the same way, because it now signs the composite layer of a
 | Confidential attestations (CLDMA, Pedersen commitments) | `cldma_confidential.py`, `pedersen_commit.py`, `verify_evidence.py cldma` |
 | Agent decision receipts of other formats (ACTA, APS, Cedulon, Vaara) | `cryptovalid_acta.py`, `cryptovalid_aps.py`, `cryptovalid_cedulon.py`, `cryptovalid_vaara_receipt.py` |
 | Domain records: DORA incidents, IRS 1099-DA transactions, fund metrics, microfinance | `dora_incident.py`, `tx_evidence.py`, `fundcert_canonical.py`, `fundcert_crosssource.py`, `microfinance.py` |
-| Payment entry profile `cryptovalid-payment/1` and a "not before" bound from the NIST Randomness Beacon 2.0 (SPEC §18, §19), since 0.26.0 | `cryptovalid_beacon.py`, `verify_evidence.py beacon` |
+| Payment entry profile `cryptovalid-payment/1` and a "not before" bound from the NIST Randomness Beacon 2.0 (SPEC §18, §19), since 0.26.0; from drand's chain `quicknet` too (§19 rule 16), since 0.32.0 | `cryptovalid_beacon.py`, `cryptovalid_drand.py`, `verify_evidence.py beacon` |
 | Integrity metadata (W3C SRI, as SD-JWT VC `#integrity` claims) and HTTP digests (RFC 3230, RFC 9530), since 0.26.0 | `cryptovalid_sri.py`, `cryptovalid_httpdigest.py` |
 | SLH-DSA (FIPS 205) archival anchors `omega-slhdsa-anchor-v2`, verification only (SPEC §24; the `slh` extra), since 0.29.0 | `cryptovalid_slhdsa.py` |
 | DSSE envelopes with in-toto Statements (GitHub and Sigstore attestations), verification only (SPEC §25), since 0.29.0 | `cryptovalid_dsse.py` |
@@ -373,7 +373,8 @@ Other people's work this repository uses, each under its own licence:
   forestrie/protocol (MIT) in `spec/vectors/forestrie-mmr/` and the CLL proof vectors of
   action-state-group/agent-action-capsule (BSD-3-Clause) in `spec/vectors/aac-cll-mmr/`, each with its licence text;
   the text of RFC 10073 (IETF Trust and the document authors), in full and without modification, in
-  `spec/vectors/rfc10073/`. See [NOTICE](NOTICE).
+  `spec/vectors/rfc10073/`; two drand signatures from the tests of drand/tlock and drand/drand-client (MIT or
+  Apache-2.0, licence texts beside them) in `spec/vectors/beacon/drand/`. See [NOTICE](NOTICE).
 - **Code ported from the author's other projects** (Apache-2.0 unless named): the SLH-DSA anchor verification of
   pq-scitt (`cryptovalid_slhdsa.py`); the DSSE envelope verification of omega-evidence (`cryptovalid_dsse.py`).
   `action.yml` follows the action of omega-cra-evol (AGPL-3.0, same author). The DSSE specification's test vector
@@ -388,12 +389,14 @@ Other people's work this repository uses, each under its own licence:
   with cbor2 5.4 (MIT) for COSE_Sign1; golang.org/x/mod v0.41.0 (BSD-3-Clause), github.com/transparency-dev/formats at
   v0.1.2-0.20260916152522-091ce41666c0 (Apache-2.0), filippo.io/sunlight and filippo.io/torchwood (ISC, BSD-3-Clause)
   and filippo.io/mldsa (BSD-3-Clause) for notes, checkpoints and tiles (`verifiers/note_oracle`, `verifiers/tile_oracle`);
-  @veritasacta/verify 0.10.18 (Apache-2.0) for the Acta receipts.
+  @veritasacta/verify 0.10.18 (Apache-2.0) for the Acta receipts; py_arkworks_bls12381 0.5.0 (MIT or Apache-2.0), run
+  on 2026-12-11 against `cryptovalid_drand.py` (CHANGELOG 0.32.0).
 - **Libraries and tools at run time**: OpenSSL (Apache-2.0) for RFC 3161 tokens and certificate chains; pyca/cryptography
   (Apache-2.0 or BSD-3-Clause); slh-dsa (colinxu2020/slhdsa, LGPL-3.0-or-later, the optional `slh` extra) for SLH-DSA.
 - **Formats and prior art** cited where they are used: the deployed NIST Beacon 2.0 serialization, cross-checked with
-  clcert/beacon-verifier (MIT, no code copied; SPEC §19); Tierion's Chainpoint and IACR ePrint 2019/644 (SPEC §19 rule 10);
-  the RFCs, C2SP specifications, W3C and IETF drafts named with their versions in the SPEC.
+  clcert/beacon-verifier (MIT, no code copied; SPEC §19); drand's specification and sources and RFC 9380 (SPEC §19 rule
+  16); Tierion's Chainpoint and IACR ePrint 2019/644 (SPEC §19 rule 10); the RFCs, C2SP specifications, W3C and IETF
+  drafts named with their versions in the SPEC.
 
 ## Licence, contact, citation
 

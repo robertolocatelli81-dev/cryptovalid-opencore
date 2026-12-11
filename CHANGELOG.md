@@ -74,6 +74,22 @@ run by the same author, not by a third party.
   `BACKEND_MISSING` and `NON_VERIFICATA`; a pinned or required layer is still not a pass (a pinned composite layer keeps
   `composite_status: invalid`, with the reason `composite_unverifiable`). The `[sign]` extra asks
   for 48 or newer, as in 0.31.0. `test_no_ml_dsa_20261211.py`, 5 tests, all failing on 0.31.0.
+- **A second beacon: drand's chain `quicknet`** (SPEC v0.19 §19 rule 16; experimental, as the rest of the beacon
+  module). An entry may carry `{"source": "drand-quicknet", "round", "randomness"}` in `beacons`, alone or beside a NIST
+  value; until now any source but NIST's was refused (`source_not_supported`). `cryptovalid-verify beacon` takes the
+  round, as drand's HTTP API serves it, with `--pulse`; `--previous` and `--certificate` are for NIST values only. The
+  chain, its public key, its first time and its period are fixed in the code. There is no promise of the operators
+  against themselves: a group holding the threshold of the key's shares can compute any future round, so
+  `not_before_operator_promise` is `null`.
+  - The BLS12-381 signature is checked by the new `cryptovalid_drand.py`, standard library only, no new dependency: one
+    check took a median of 71 ms (CPython 3.13) and 81 ms (3.9), 20 runs each, on an Intel Core i3-N305 under load.
+  - Compared on 2026-12-11 with arkworks (py_arkworks_bls12381 0.5.0): 927 cases (120 valid signatures, 747 invalid
+    ones, 60 hashes to the curve), the same answer in every one. The five vectors of RFC 9380 J.9.1 pass.
+  - A NIST value keeps its verdict and its receipt: the 74 earlier cases of `spec/vectors/beacon/conformance.json` are
+    unchanged. The file is now format `/5`, with 16 cases of drand. In the library, `previous` and `certificate` of
+    `verify_beacon_entry` have the default `None`.
+  - No terms of use for the API's data were found, so the repository has no round taken from it: the real round of the
+    tests is one in drand/tlock's own tests (MIT or Apache-2.0).
 - **CI:** Linux and Windows on ARM64, macOS 15 (ARM64) and macOS on Intel (15 and 26, cryptography built from source)
   besides macOS 26 and Windows;
   ruff (unused and undefined names) on every push. Unused imports are removed from 42 files.

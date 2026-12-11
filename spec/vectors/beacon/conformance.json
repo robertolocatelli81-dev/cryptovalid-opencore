@@ -1,6 +1,6 @@
 {
- "format": "cryptovalid-beacon-conformance/4",
- "spec": "SPEC_EVIDENCE_FORMAT.md v0.10 §18-§19",
+ "format": "cryptovalid-beacon-conformance/5",
+ "spec": "SPEC_EVIDENCE_FORMAT.md v0.19 §18-§19",
  "paths": "relative to spec/vectors/beacon/",
  "cases": [
   {
@@ -1098,6 +1098,268 @@
    "expected": {
     "status": "verified",
     "reason": null,
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_round",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "drand/round_12040883.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "verified",
+    "reason": null,
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_round_with_randomness",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_with_randomness.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "verified",
+    "reason": null,
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_and_nist",
+   "ledger": "conformance/ledgers/drand_and_nist.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "drand/round_12040883.json"
+    ],
+    [
+     "nist/pulse_2030303.json",
+     "nist/pulse_2030302.json"
+    ]
+   ],
+   "certificates": [
+    "nist/certificate_5b6386e6ac8a993b.pem"
+   ],
+   "expected": {
+    "status": "verified",
+    "reason": null,
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_value_unknown_member",
+   "ledger": "conformance/ledgers/drand_value_unknown_member.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "drand/round_12040883.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "refused",
+    "reason": "payment_malformed",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_value_round_0",
+   "ledger": "conformance/ledgers/drand_value_round_0.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "drand/round_12040883.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "refused",
+    "reason": "payment_malformed",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_value_randomness_upper_case",
+   "ledger": "conformance/ledgers/drand_value_randomness_upper_case.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "drand/round_12040883.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "refused",
+    "reason": "payment_malformed",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_round_unknown_member",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_unknown_member.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "refused",
+    "reason": "pulse_malformed",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_signature_upper_case",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_upper_case.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "refused",
+    "reason": "pulse_malformed",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_other_round",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_other_round.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "pulse_mismatch",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_signature_bit_changed",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_bit_changed.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "signature_invalid",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_signature_negated",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_negated.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "signature_invalid",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_signature_infinity",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_infinity.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "signature_invalid",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_signature_small_order",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_small_order.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "signature_invalid",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_signature_of_another_round",
+   "ledger": "conformance/ledgers/drand_signature_of_another_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_signature_of_another_round.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "signature_invalid",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_file_randomness_other",
+   "ledger": "conformance/ledgers/drand_round.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "conformance/pulses/drand_randomness_other.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "output_value_mismatch",
+    "record_complete": false
+   }
+  },
+  {
+   "name": "drand_value_randomness_other",
+   "ledger": "conformance/ledgers/drand_value_randomness_other.jsonl",
+   "entry": 1,
+   "pulses": [
+    [
+     "drand/round_12040883.json"
+    ]
+   ],
+   "certificates": [],
+   "expected": {
+    "status": "invalid",
+    "reason": "beacon_value_mismatch",
     "record_complete": false
    }
   },

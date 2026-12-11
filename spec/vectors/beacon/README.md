@@ -16,6 +16,10 @@ Fetched on 2026-11-16 at about 13:06 UTC, each file the bytes the service return
 Source and terms: NIST is an agency of the U.S. federal government; works of the U.S. government are not subject to
 copyright protection in the United States (17 U.S.C. §105). The values are public outputs of the beacon.
 
+## `drand/` — a round of drand's chain quicknet (SPEC v0.19 §19 rule 16)
+
+Sources and licences: `drand/README.md`.
+
 ## `payment_ledger.jsonl`
 
 Three entries made by `build_payment_ledger()` of `test_beacon_20261116.py` from `nist/pulse_2030302.json` and
@@ -35,7 +39,8 @@ writer's claim, not used by the check.
 
 ## `conformance.json` and `conformance/`
 
-The conformance cases of SPEC §19 rule 8, format `cryptovalid-beacon-conformance/4`: for each case the inputs (paths
+The conformance cases of SPEC §19 rule 8, format `cryptovalid-beacon-conformance/5` (/4 plus the cases `drand_*`,
+whose `pulses` hold one file and not a pair; the cases of /4 are unchanged): for each case the inputs (paths
 relative to this folder: ledger and entry, or for rule 14 an `entry_file` and its `proof` without the ledger; one pulse
 pair per beacon value, the pinned beacon certificates, and when the case
 needs them the evidence pack, the pinned TSA certificates, CRLs and trusted list, the maximum width, the checkpoint with
