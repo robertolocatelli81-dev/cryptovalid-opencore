@@ -553,6 +553,9 @@ def fake_openssl(tc, bindir, sh_body, py_body):
         f.write(_FAKE_SITE)
     _write_fake_body(bindir, py_body, real)
     env["PYTHONPATH"] = site   # the hook also through PYTHONPATH (without it, run 45490534605: test_outcome_review red)
+    # Python 3.14 warns on stderr that a venv launcher beside pyvenv.cfg has an unexpected sys.prefix, before the body
+    # writes a byte: openssl's answer was no longer its first line (windows-latest and windows-11-arm, 3.14, 2026-12-11)
+    env["PYTHONWARNINGS"] = "ignore::RuntimeWarning"
     probe_dir = os.path.join(bindir, "probe")
     os.makedirs(probe_dir, exist_ok=True)
     for n in os.listdir(bindir):   # a second stand-in, for the probe only, with its own body
