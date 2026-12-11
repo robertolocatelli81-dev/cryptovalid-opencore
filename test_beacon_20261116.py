@@ -1989,7 +1989,8 @@ def conformance_run(c):
             kw[a] = j(c[k])
     if "required_disclosures" in c:
         kw["required_disclosures"] = c["required_disclosures"]
-    pulses = ([j(p) for p, _ in c["pulses"]], [j(q) for _, q in c["pulses"]], [j(x) for x in c["certificates"]])
+    pulses = ([j(x[0]) for x in c["pulses"]], [j(x[1]) for x in c["pulses"] if len(x) == 2],   # one file: drand (rule 16)
+              [j(x) for x in c["certificates"]])
     if "entry_file" in c:   # SPEC §19 rule 14: one entry and its proof, no ledger
         return B.verify_beacon_entry_proof(j(c["entry_file"]), j(c["proof"]), *pulses, **kw)
     return B.verify_beacon_entry(j(c["ledger"]), c["entry"], *pulses, **kw)
@@ -2006,7 +2007,7 @@ class Conformance(unittest.TestCase):
 
     def test_format_and_coverage(self):
         self.assertEqual(set(self.doc), {"format", "spec", "paths", "cases", "window_cases"})
-        self.assertEqual(self.doc["format"], "cryptovalid-beacon-conformance/4")
+        self.assertEqual(self.doc["format"], "cryptovalid-beacon-conformance/5")
         for c in self.doc["cases"]:
             self.assertLessEqual(set(c), CASE_KEYS, c["name"])
             self.assertEqual(set(c["expected"]), {"status", "reason", "record_complete"}, c["name"])

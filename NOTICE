@@ -46,6 +46,20 @@ NIST asks distributions of its data to include is in
 spec/vectors/beacon/nist/NIST-STATEMENT.txt (read on nist.gov/open/license on
 2026-11-17).
 
+spec/vectors/beacon/drand/ holds two drand signatures, a chain's public key and
+their round numbers, copied from the tests of drand/tlock (commit 11afe7e, MIT or
+Apache-2.0, Copyright (c) 2022 drand team) and drand/drand-client (commit
+a9c24d4, MIT or Apache-2.0), used here under the MIT License; full texts in
+LICENSE.tlock and LICENSE.drand-client there, the sources of each value in its
+README.md. No round was taken from drand's HTTP API, for whose data no terms of
+use were found on 2026-12-11.
+
+cryptovalid_drand.py is written for this repository. It carries the constants of
+RFC 9380 (Sections 8.8.1 and the 11-isogeny map of Appendix E.2; Copyright (c)
+2023 IETF Trust and the persons identified as the document authors), and
+test_beacon_drand_20261211.py the test vectors of its Appendix J.9.1, values
+copied unchanged.
+
 examples/acta/autoresearch-safe.cedar, examples/acta/key-window/*,
 examples/acta/chain-link/*.json(l) and examples/acta/embedded-key/* are copied
 verbatim from ScopeBlind/agent-governance-testvectors (commits 49ad7c1,

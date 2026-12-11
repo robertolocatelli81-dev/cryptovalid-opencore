@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.18 (2026-12-08; v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.19 (2026-12-11; v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -1256,7 +1256,7 @@ alignment with their element names is claimed):
 | `payment_id` | yes | a random identifier the provider draws for the payment, never a reference of the payer: a version 4 UUID (RFC 9562) in its lowercase canonical form, 36 characters `xxxxxxxx-xxxx-4xxx-Yxxx-xxxxxxxxxxxx` with `x` in `0-9a-f` and `Y` in `8 9 a b` (the form of an ISO 20022 UETR); no two payment entries of the prefix of the ledger the verifier receives carry the same value (`payment_id_not_unique`) |
 | `amount` | yes | a string (never a JSON number, §3): the integer part `0` or 1 to 18 digits not starting with 0, then optionally `.` and 1 to 4 digits; greater than zero. With a pinned currency table (rule below, "Currencies") one canonical form: when the currency has N > 0 minor units, `.` and exactly N digits (`1.50`, never `1.5`), and when N = 0 nothing |
 | `currency` | yes | three capital letters `A`-`Z`; with a pinned currency table, one of its codes (rule below, "Currencies") |
-| `beacons` | yes | a list of 1 to 8 beacon values of §19 rule 1, each an object of exactly `source`, `chain_index`, `pulse_index`, `output_value` |
+| `beacons` | yes | a list of 1 to 8 beacon values of §19, each an object of exactly `source`, `chain_index`, `pulse_index`, `output_value` (rule 1), or for `drand-quicknet` (since v0.19) exactly `source`, `round`, `randomness` (rule 16) |
 | `record_salt` | yes | 32 to 128 lowercase hexadecimal characters, an even number (16 to 64 bytes: at least 128 bits) the provider draws at random for this entry |
 | `execution_date` | no | the date the payment service provider executed the payment, `YYYY-MM-DD` and a real calendar date, as the provider records it (a claim of the provider: the window dates the entry, not the execution) |
 | `payee_entity_id` | no | in clear, only for a payee that is not a natural person (a public body, a company): its identifier as the provider records it (for example a tax code), 1 to 35 characters `A-Z a-z 0-9`; for a natural person use `payee_name_commitment` |
@@ -1294,8 +1294,9 @@ in code-point order); (3) no required member missing (named in the order of the 
 `payee_entity_id`, `psp_id` when present, in this order; (8) each commitment present, in the order of the table; (8a) at
 least one party identifier; (9) `beacons`: a list of 1 to 8 elements, then each element in list order: its members, then
 `source` (a string; a value outside the closed list of §19 is `source_not_supported`), `chain_index`, `pulse_index`,
-`output_value`; then no two elements with the same `source` and `pulse_index`. Every failure of (2)-(9) other than
-`source_not_supported` is `payment_malformed`.
+`output_value` (for `drand-quicknet`: `round`, `randomness`; an element whose `source` is any other value is read with
+the members of `nist-beacon-2.0`); then no two elements with the same `source` and `pulse_index` (or `round`). Every
+failure of (2)-(9) other than `source_not_supported` is `payment_malformed`.
 
 **Commitment.** 64 lowercase hexadecimal characters:
 
@@ -1390,25 +1391,28 @@ combines with an RFC 3161 token into a window, and when an entry is fixed in one
 | `source` | Beacon | Status |
 |---|---|---|
 | `nist-beacon-2.0` | NIST Randomness Beacon, pulses of format version `2.0` of chain 2 (https://beacon.nist.gov/beacon/2.0/chain/2/), the chain measured on 2026-11-16 | supported |
-| `drand` | drand, a threshold beacon of several operators | planned as an independent second source; no grammar and no code in v0.10 (refused as any other value) |
+| `drand-quicknet` | drand, a threshold beacon of several operators (the League of Entropy): the chain `quicknet`, chain hash 52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971, read on 2026-12-11 | supported since v0.19, rule 16 |
 
-Any other value is refused (`source_not_supported`). Chain 1 is not accepted: a real pulse of chain 1 carries the version
-"Version 2.0" (measured by an independent review on 2026-11-16) and has not been measured here. CURBy (random.colorado.edu,
-Twine protocol) is not supported: its data path was not measured end to end here, its RNG sub-specification is a 0.1
-crate whose API is declared unstable, and its client libraries carry no licence; its quantum certification would stay out
-of scope even when supported: a verifier of this format checks a chain, its signatures and its commitments, never
-"quantum certified".
+Any other value is refused (`source_not_supported`), `drand` without a chain included: a source names one chain. The
+other chains of drand (`default`, `evmnet`, the testnets) are not accepted. Chain 1 of NIST is not accepted: a real
+pulse of chain 1 carries the version "Version 2.0" (measured by an independent review on 2026-11-16) and has not been
+measured here. CURBy (random.colorado.edu, Twine protocol) is not supported: its data path was not measured end to end
+here, its RNG sub-specification is a 0.1 crate whose API is declared unstable, and its client libraries carry no
+licence; its quantum certification would stay out of scope even when supported: a verifier of this format checks a
+chain, its signatures and its commitments, never "quantum certified".
 
 **1. Where the values are: inside the entry they date.** The values are the member `beacons` of a payment entry (§18): a
 list of 1 to 8 objects `{"source", "chain_index" (for `nist-beacon-2.0`: the integer 2), "pulse_index" (integer ≥ 1),
 "output_value" (128 upper-case hexadecimal characters, the pulse's `outputValue` as NIST serves it)}`, exactly these
-members, no two with the same `source` and `pulse_index`. They are inside `data`, so the entry's `self_hash` (§3)
+members, no two with the same `source` and `pulse_index` (for `drand-quicknet`: the members of rule 16, no two with the
+same `round`). They are inside `data`, so the entry's `self_hash` (§3)
 covers them together with every other member of the payment (§18): the bound is a bound on the bytes that put the
 values and these members together, and the receipt names the members it covers. The caller names the entry (`--entry
 <idx>`); the ledger (UTF-8, at most 64 MiB, else `input_too_large`) MUST pass steps 1–4 of §5 (`ledger_invalid`); no
-entry of that `idx` is `entry_not_found`. Several values of independent beacons reduce the trust to "not all their
-operators colluding" (rule 9); with one source supported in v0.10 they are values of one operator, and the lower bound
-is the latest of their timestamps.
+entry of that `idx` is `entry_not_found`. The lower bound the receipt states is the latest of the values' timestamps,
+and it rests on the beacon of that value alone. With values of both sources the entry also has the bound of the other
+one: after the earlier of the two sources' latest timestamps (both are in the receipt's `pulses`) unless the operators
+of both beacons collude.
 
 What the bound does not cover. An entry before the one that carries the values gets no bound from them. An entry after
 it holds, through `prev_hash`, a hash that depends on them, so its bytes too were put together after T; this verifier
@@ -1433,7 +1437,7 @@ in upper case; this grammar accepts either case, and the bytes are compared); `s
 2048 characters, an even number. Anything else is refused with the member named (`pulse_malformed`); a path that is not
 a readable regular file is `input_unreadable`, a larger file `input_too_large`. The `uri` of the list values is not
 signed by the beacon and is not used. The number of pulse pairs MUST equal the number of `beacons` (a usage error
-otherwise).
+otherwise; a `drand-quicknet` value has one file and no predecessor, rule 16).
 
 **3. The checks of each pulse pair,** in order; the first that fails gives the outcome:
 
@@ -1496,6 +1500,8 @@ public CA, so certificate transparency logs may hold an independent copy (not ch
   signature is deterministic, so it can compute the value of a future pulse long before T. The commitment of step 8
   proves that the local random value was fixed at the latest when the predecessor was published, at T − π, not that it
   was unknown earlier.
+
+This is for a NIST pulse; when the latest value is a `drand-quicknet` one, rule 16, "The bound", applies.
 
 **5. The window.** A "not before" and a "not after" bound over the same bytes give the interval in which they were put
 together. The upper bound is the RFC 3161 token of an evidence pack, checked by §11 with pinned TSA certificates as the
@@ -1620,7 +1626,8 @@ checkpoint with its pinned log and witness keys; disclosures. Steps, in this ord
    `disclosure_mismatch`); then the required disclosures of rule 15 (`required_disclosure_missing`).
 4. Pulses, pair by pair in the order of `beacons`: the named pulse then its predecessor read by rule 2
    (`input_unreadable`, `input_too_large`, `pulse_malformed`); then rule 3 steps 1–9 for that pair, step 4 reading the
-   pinned certificates (`certificate_malformed`). `cryptography` absent: `not_evaluated` / `backend_missing`.
+   pinned certificates (`certificate_malformed`). `cryptography` absent: `not_evaluated` / `backend_missing`. For a
+   `drand-quicknet` value the steps are rule 16's, in its place in the list; they need no `cryptography`.
 5. Window, rule 5, in the order written there (`pack_not_valid`, `time_anchor_not_verified`, `pack_not_valid`,
    `ledger_not_in_pack`, `window_inverted`, `window_too_wide`, `trusted_list_malformed`).
 6. Fixed in one history, rule 6, in the order written there (`checkpoint_malformed`, `checkpoint_not_in_pack`,
@@ -1642,8 +1649,8 @@ complete record.
 **9. Security considerations.**
 
 - *The operator.* A single source gives no lower bound against an operator that does not keep its promises (rule 4).
-  Values of several independent beacons would reduce the trust to "not all their operators colluding"; `beacons` is a
-  list for that purpose, and v0.10 implements one source.
+  Values of the two sources reduce the trust to "not both operators colluding" (rule 1). The receipt's one `bounds`
+  rests on the latest value's beacon alone.
 - *Many values.* One pulse admits many records; rule 6 fixes the entry only through a witnessed checkpoint inside the
   pack.
 - *Pins.* Every key, certificate and list is the verifier's caller's (rule 5, "Pins"). A record that is complete needs
@@ -1670,20 +1677,20 @@ treatment of timestamping that separates security against postdating and against
 Zikas, "Timed Signatures and Zero-Knowledge Proofs — Timestamping in the Blockchain Era", IACR ePrint 2019/644 (read on
 2026-11-16).
 
-**11. Command.** `cryptovalid-verify beacon <ledger> --entry <idx> --pulse <file> --previous <file> [--pulse <file>
---previous <file> ...] --certificate <file> [--certificate <file> ...] [--pack <dir> --tsa-cert <pem> ... --max-window
+**11. Command.** `cryptovalid-verify beacon <ledger> --entry <idx> --pulse <file> [--previous <file>] [--pulse <file>
+[--previous <file>] ...] [--certificate <file> ...] [--pack <dir> --tsa-cert <pem> ... --max-window
 <s> [--clock-tolerance <s>] [--tsa-crl <crl> ...] [--tsa-trusted-list <xml>] [--checkpoint <note> --log-vkey <vkey>
 --witness-vkey <vkey> ... [--min-witnesses <n>]]] [--disclosure <file> ...] [--require-disclosure <member> ...]
 [--currency-table <file>]`; for
 one entry without its ledger (rule 14), `--entry-file <entry> --proof <proof>` in place of `<ledger> --entry <idx>`, with
 `--pack` and `--checkpoint`. The i-th `--pulse` and the i-th
-`--previous` are the pair of the i-th element of `beacons`. Each `--disclosure` is a JSON file holding one disclosure of
-§18 (read as the pulses are, at most 64 KiB); the receipt lists the members disclosed and matched, never the values.
-Options that need `--pack` without it, `--log-vkey` and `--witness-vkey` without `--checkpoint` and the reverse, a
-number of `--previous` other than of `--pulse`, a value option given twice or given empty (§17) are usage errors (exit
-2). The receipt is one JSON object on stdout. Exit 0 `verified`, 1 `invalid` or `not_evaluated`, 2 a usage error or a
-`refused` input, 74 a receipt not written whole or a check that could not run (§10). `auto` (§12) does not change: a
-ledger carrying a payment entry is a ledger.
+`--previous` are the pair of the i-th element of `beacons` (for `drand-quicknet` values: rule 16). Each `--disclosure`
+is a JSON file holding one disclosure of §18 (read as the pulses are, at most 64 KiB); the receipt lists the members
+disclosed and matched, never the values. Options that need `--pack` without it, `--log-vkey` and `--witness-vkey`
+without `--checkpoint` and the reverse, a number of `--previous` other than the entry's NIST values, a value option
+given twice or given empty (§17) are usage errors (exit 2). The receipt is one JSON object on stdout. Exit 0 `verified`,
+1 `invalid` or `not_evaluated`, 2 a usage error or a `refused` input, 74 a receipt not written whole or a check that
+could not run (§10). `auto` (§12) does not change: a ledger carrying a payment entry is a ledger.
 
 **13. References, as checked on 2026-11-16.** Each with the version in force and where it was read; "not confirmed"
 marks what could not be checked against its issuer today.
@@ -1756,32 +1763,85 @@ a usage error). After the disclosures of step 3 of rule 8, each required member 
 `required_disclosure_missing` (invalid): the entry has no such member, or no disclosure of it was given. Without the
 option nothing is required, and the scope says which commitments stay closed (`commitments_not_opened`).
 
+**16. A round of drand's chain `quicknet` (since v0.19, 2026-12-11).** The source `drand-quicknet` is one chain with
+constants fixed here, never read from the evidence or given by the caller:
+
+| constant | value |
+|---|---|
+| chain hash | 52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971 |
+| public key (G2, compressed) | 83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a |
+| scheme | `bls-unchained-g1-rfc9380` |
+| genesis, period | 1692803367 (seconds since 1970-01-01T00:00:00Z), 3 seconds |
+| group hash, beacon identifier | f477d5c89f21a17c863a7f937c6a6d15859414d2be09cd448d4279af331c5d3e, `quicknet` |
+
+The chain hash is SHA-256(period (4 bytes big-endian) || genesis (8 bytes big-endian) || public key || group hash ||
+beacon identifier): it covers every other constant but the scheme. The tests recompute it. *The value in the entry* is
+an object of exactly `{"source": "drand-quicknet", "round": <integer 1 to 2^32−1>, "randomness": <64 lowercase
+hexadecimal characters>}` (the round 2^32−1 is of December 2431). *The file* the caller gives for it (`--pulse`, with no
+`--previous`: the chain is unchained, a round does not depend on the one before) is the document drand's HTTP API serves
+for the round, at most 64 KiB, read as rule 2 reads a pulse: an object of exactly `round`, `randomness`, `signature`
+(`/<chain hash>/public/<round>`) or exactly `round`, `signature` (`/v2/chains/<chain hash>/rounds/<round>`), with
+`round` an integer from 1 to 2^32−1, `randomness` 64 and `signature` 96 lowercase hexadecimal characters
+(`pulse_malformed`).
+
+Checks, in order, the first that fails giving the outcome:
+
+1. `round` equals the entry's `round` (`pulse_mismatch`).
+2. `signature` is quicknet's signature of the round (`signature_invalid`, the detail names the step): CoreVerify of
+   draft-irtf-cfrg-bls-signature-07 §2.7, signatures in G1, domain separation tag
+   `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_`, the message SHA-256(round, 8 bytes big-endian), the key above. The 48
+   bytes are the one compressed encoding of a point: the compression bit set, not the point at infinity, x below the
+   field's prime, on the curve, in the subgroup of order r.
+3. `randomness` of the file, when present, is SHA-256 of the signature's 48 bytes (`output_value_mismatch`).
+4. The entry's `randomness` is SHA-256 of the signature's 48 bytes (`beacon_value_mismatch`).
+
+**The bound.** The round's time is T = genesis + (round − 1) × 3 seconds; the document carries no time. `not_before` =
+T, against anyone who does not hold enough of the key's shares. "The beacon's operator" in the scope sentences means
+here any group of share holders that reaches the threshold. The signature is a function of the key and the round number,
+so such a group can compute the value of every future round at any time: drand makes no promise of fresh randomness, and
+`not_before_operator_promise` is `null`. T is kept by the nodes' clocks, which are outside this check. How many shares
+the threshold is, and who held them, is not in the evidence and is not checked.
+
+`--certificate` is needed for NIST values only. `--previous` is given once for each NIST value, in their order. A count
+that does not match the entry's `beacons` is a usage error. In the receipt a drand value is `{"source", "round",
+"time_stamp", "period_ms", "randomness", "chain_hash"}` in `pulses`. The check is done by `cryptovalid_drand.py` with
+the standard library only.
+
+*Read on 2026-12-11:* the constants, equal in the `/info` answers of api.drand.sh, api2.drand.sh, api3.drand.sh and
+drand.cloudflare.com and in the sources of drand/drand, drand/drand-client and drand/tlock-js; drand v2.1.9
+(2026-12-09), `crypto/schemes.go` (message, tag, randomness) and `common/chain/info.go` (chain hash); the drand
+specification (docs.drand.love/docs/specification/: round and time); RFC 9380 (Informational, August 2023);
+draft-irtf-cfrg-bls-signature-07 (6 July 2026, expires 7 January 2027, an Internet-Draft, not a standard). No terms of
+use for the rounds were found on drand.love, docs.drand.love or in the API's description, so the vectors of this
+repository hold no round taken from the API (`spec/vectors/beacon/README.md`).
+
 **12. Limits of this version, stated** (each with its reason): the trust profile file (rule 9); the token's renewal
 (rule 5); `accuracy` (rule 5: read by §11 only as part of the token, not used); the verification of the payee's outcome
-(§18: its codes not read on the primary text); drand (no grammar measured yet); the beacon certificate's revocation (no
-CRL of the beacon's TLS certificate is meaningful for its signatures); the test suite of this section run without
-`cryptography` skips the checks that need RSA and X.509 (they cannot run) and runs the rest. **Origin by a qualified
-signature or seal**: the checkpoint of rule 6 is signed with the log's Ed25519 key (§13, §16), not with an advanced
-electronic signature or seal based on a qualified certificate. For a printed mark on an analogue copy of an
-administrative document, Italian law (D.Lgs. 82/2005, CAD, art. 23 c. 2-bis, text in force on 17/11/2026 as
+(§18: its codes not read on the primary text); the chains of drand other than `quicknet` (rule 16); the beacon
+certificate's revocation (no CRL of the beacon's TLS certificate is meaningful for its signatures); the test suite of
+this section run without `cryptography` skips the checks that need RSA and X.509 (they cannot run) and runs the rest.
+**Origin by a qualified signature or seal**: the checkpoint of rule 6 is signed with the log's Ed25519 key (§13, §16),
+not with an advanced electronic signature or seal based on a qualified certificate. For a printed mark on an analogue
+copy of an administrative document, Italian law (D.Lgs. 82/2005, CAD, art. 23 c. 2-bis, text in force on 17/11/2026 as
 normattiva.it shows it, the act's last update published on 22/10/2026; read on 2026-11-17) refers to criteria set by
 AgID guidelines ("Linee guida") and asks whoever affixes the mark to make free verification means available on its
 institutional website; the AgID Circolare n. 62 of 30 April 2013, "Linee guida per il contrassegno generato
 elettronicamente" (the PDF AgID publishes, sha256 14024134256e5ac3…, read on 2026-11-17), asks a qualified electronic
-signature or a digital signature on the mark's content when the original is not signed (§6.1, §6.2). The Circolare
-still refers to "articolo 23-ter, comma 5" of the CAD, which normattiva.it shows as "COMMA ABROGATO DAL D.LGS. 26 AGOSTO
-2016, N. 179"; the printed mark is now in art. 23 c. 2-bis. Whether a later AgID guideline replaces the Circolare was
-not confirmed. A CAdES/JAdES signature or qualified seal over the checkpoint is a planned extension, not part of
-v0.10; this format's output is not such a mark. **A paper pointer** (the text of a printed code that points to the
-evidence) is out of scope in v0.10: its fields, alphabet and comparison rule are not defined here.
+signature or a digital signature on the mark's content when the original is not signed (§6.1, §6.2). The Circolare still
+refers to "articolo 23-ter, comma 5" of the CAD, which normattiva.it shows as "COMMA ABROGATO DAL D.LGS. 26 AGOSTO 2016,
+N. 179"; the printed mark is now in art. 23 c. 2-bis. Whether a later AgID guideline replaces the Circolare was not
+confirmed. A CAdES/JAdES signature or qualified seal over the checkpoint is a planned extension, not part of v0.10; this
+format's output is not such a mark. **A paper pointer** (the text of a printed code that points to the evidence) is out
+of scope in v0.10: its fields, alphabet and comparison rule are not defined here.
 
 Vectors: `spec/vectors/beacon/` — six consecutive pulses of NIST chain 2 and the beacon's certificate, fetched on
 2026-11-16 with their URLs and hashes (`README.md`), a payment ledger derived from them by code (`test_beacon_20261116.py`
 rebuilds it and compares), and `conformance.json` with the inputs under `conformance/`: cases with their expected status,
 reason and `record_complete`, a complete record (window, revocation checked, witnessed checkpoint in the pack, qualified
 TSA), at least one case for every code of rule 8, built by `make_conformance.py` from these files and from a test TSA, CA,
-CRL, trusted list and witness made for the purpose (their private keys are not kept); and window cases as data. Every
-refused or invalid input is derived by code, never written by hand.
+CRL, trusted list and witness made for the purpose (their private keys are not kept); and window cases as data. Since
+v0.19 also `drand/`, a round of quicknet, and its 16 cases in `conformance.json`. Every refused or invalid input is
+derived by code, never written by hand.
 
 ## 20. Rules written after the security review of 2026-11-19 (NORMATIVE since v0.12)
 

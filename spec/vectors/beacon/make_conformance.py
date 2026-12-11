@@ -32,6 +32,7 @@ from test_tsa_revocation_20261116 import Lab  # noqa: E402
 
 OUT = os.path.join(HERE, "conformance")
 CERT = "nist/certificate_5b6386e6ac8a993b.pem"
+DRAND = "drand/round_12040883.json"
 P3, P2, P1 = "nist/pulse_2030303.json", "nist/pulse_2030302.json", "nist/pulse_2030301.json"
 LOG = "example.org/payments"
 
@@ -79,6 +80,45 @@ def ledger_for(p):
     datas = TB.payment_datas(pp)
     datas[1]["beacons"] = [TB.beacon_of(p)]
     return TB.chain(datas, TB.payment_ts(pp))
+
+
+def drand_cases(case):
+    """SPEC §19 rule 16: the real round of drand/, and one fault for each step"""
+    with open(os.path.join(HERE, DRAND), "rb") as f:
+        real = json.load(f)
+    v = {"source": "drand-quicknet", "round": real["round"],
+         "randomness": hashlib.sha256(bytes.fromhex(real["signature"])).hexdigest()}
+
+    def led(name, values):
+        return put(f"ledgers/drand_{name}.jsonl", ledger_with(lambda d: d[1].__setitem__("beacons", values)))
+
+    def rnd(name, **change):
+        return put(f"pulses/drand_{name}.json", json.dumps(dict(real, **change)))
+    good = led("round", [v])
+    for name, status, reason, ledger, pulses, certs in (
+            ("round", "verified", None, good, ((DRAND,),), ()),
+            ("round_with_randomness", "verified", None, good, ((rnd("with_randomness", randomness=v["randomness"]),),), ()),
+            ("and_nist", "verified", None, led("and_nist", [v, TB.beacon_of(TB.pulse(2030303))]), ((DRAND,), (P3, P2)), (CERT,)),
+            ("value_unknown_member", "refused", "payment_malformed", led("value_unknown_member", [dict(v, chain_index=2)]), ((DRAND,),), ()),
+            ("value_round_0", "refused", "payment_malformed", led("value_round_0", [dict(v, round=0)]), ((DRAND,),), ()),
+            ("value_randomness_upper_case", "refused", "payment_malformed",
+             led("value_randomness_upper_case", [dict(v, randomness=v["randomness"].upper())]), ((DRAND,),), ()),
+            ("round_unknown_member", "refused", "pulse_malformed", good, ((rnd("unknown_member", previous_signature=""),),), ()),
+            ("signature_upper_case", "refused", "pulse_malformed", good, ((rnd("upper_case", signature=real["signature"].upper()),),), ()),
+            ("other_round", "invalid", "pulse_mismatch", good, ((rnd("other_round", round=real["round"] + 1),),), ()),
+            ("signature_bit_changed", "invalid", "signature_invalid", good,
+             ((rnd("bit_changed", signature=real["signature"][:-1] + "5"),),), ()),
+            ("signature_negated", "invalid", "signature_invalid", good,
+             ((rnd("negated", signature=f"{int(real['signature'], 16) ^ 1 << 381:096x}"),),), ()),
+            ("signature_infinity", "invalid", "signature_invalid", good, ((rnd("infinity", signature="c0" + "00" * 47),),), ()),
+            ("signature_small_order", "invalid", "signature_invalid", good, ((rnd("small_order", signature="80" + "00" * 47),),), ()),
+            ("signature_of_another_round", "invalid", "signature_invalid",
+             led("signature_of_another_round", [dict(v, round=v["round"] - 1)]),
+             ((rnd("signature_of_another_round", round=real["round"] - 1),),), ()),
+            ("file_randomness_other", "invalid", "output_value_mismatch", good, ((rnd("randomness_other", randomness="00" * 32),),), ()),
+            ("value_randomness_other", "invalid", "beacon_value_mismatch",
+             led("value_randomness_other", [dict(v, randomness="00" * 32)]), ((DRAND,),), ())):
+        case(f"drand_{name}", status, reason, ledger=ledger, pulses=pulses, certificates=certs)
 
 
 def main():
@@ -245,6 +285,8 @@ def main():
         two = ledger_with(lambda d: d[1].__setitem__("beacons", [TB.beacon_of(TB.pulse(2030302)), TB.beacon_of(TB.pulse(2030303))]))
         case("two_beacon_values", "verified", None, ledger=put("ledgers/two_beacons.jsonl", two), pulses=((P2, P1), (P3, P2)))
 
+        drand_cases(case)
+
         # step 5, the window
         case("pack_not_valid", "invalid", "pack_not_valid", pack=_tampered(full_pack), max_window_s=30 * 86400, **pins)
         case("time_anchor_other_tsa", "invalid", "time_anchor_not_verified", pack=full_pack, max_window_s=30 * 86400,
@@ -317,7 +359,7 @@ def main():
                                         ("2026-11-16T13:03:58.999999Z", 3600, 1, "window_inverted"),
                                         ("2026-11-13T09:00:00Z", 10 ** 9, 0, "window_inverted"),
                                         ("2026-11-16T14:04:00Z", 3600, 0, None))]
-        doc = {"format": "cryptovalid-beacon-conformance/4", "spec": "SPEC_EVIDENCE_FORMAT.md v0.10 §18-§19",
+        doc = {"format": "cryptovalid-beacon-conformance/5", "spec": "SPEC_EVIDENCE_FORMAT.md v0.19 §18-§19",
                "paths": "relative to spec/vectors/beacon/", "cases": cases, "window_cases": windows}
         with open(os.path.join(HERE, "conformance.json"), "w", encoding="utf-8", newline="") as f:
             f.write(json.dumps(doc, ensure_ascii=False, indent=1) + "\n")

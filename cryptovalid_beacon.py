@@ -8,7 +8,8 @@ covers the payment (a random identifier, amount, currency, and the parties' IBAN
 salted commitments, never in clear), show that the entry's bytes were put together after the latest pulse T, for anyone
 but the beacon's operator. The beacon value is technical evidence, not a legal timestamp. With the RFC 3161 token of an
 evidence pack that holds the ledger, the entry is dated inside a window [T, genTime]; with a witnessed checkpoint inside
-that pack, it is fixed at its position in one history as of genTime.
+that pack, it is fixed at its position in one history as of genTime. Since SPEC v0.19 a value may also be a round of
+drand's chain quicknet (§19 rule 16), alone or beside a NIST one.
 
 Status: EXPERIMENTAL (README, "Core and experimental modules").
 
@@ -22,10 +23,11 @@ the checkpoint (cryptovalid_witness.verify_witnessed). The receipt's `scope` nam
 closed list: never that the entry is the only one composed after the pulse.
 
 Not checked: the beacon certificate's chain and revocation (the pin is the trust); the hour/day/month/year list values;
-status flags other than 0; chains other than 2; drand and CURBy (not supported yet, SPEC §19). `cryptography` is needed
-for RSA, X.509 and Ed25519; without it the outcome is not_evaluated (backend_missing).
+status flags other than 0; chains other than 2; drand's other chains and CURBy (not supported, SPEC §19). `cryptography`
+is needed for RSA, X.509 and Ed25519; without it the outcome is not_evaluated (backend_missing). A drand round is checked
+by cryptovalid_drand.py with the standard library only: --pulse <file>, no --previous, no --certificate.
 
-Command: cryptovalid-verify beacon <ledger> --entry <idx> --pulse <file> --previous <file> [...] --certificate <file>
+Command: cryptovalid-verify beacon <ledger> --entry <idx> --pulse <file> [--previous <file>] [...] [--certificate <file>]
          [--pack <dir> --tsa-cert <pem> ... --max-window <s> [--clock-tolerance <s>] [--tsa-crl <crl> ...]
           [--tsa-trusted-list <xml>] [--checkpoint <note> --log-vkey <vkey> --witness-vkey <vkey> ... [--min-witnesses <n>]]]
          [--disclosure <json> ...]
@@ -54,10 +56,12 @@ from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from typing import Dict, List, Optional, Tuple, Union
 
+import cryptovalid_drand
 import verifier
 
 PAYMENT_PROFILE = "cryptovalid-payment/1"
-SOURCES = ("nist-beacon-2.0",)                     # SPEC §19: a closed list (drand planned, not implemented)
+DRAND = "drand-quicknet"                            # SPEC §19 rule 16
+SOURCES = ("nist-beacon-2.0", DRAND)               # SPEC §19: a closed list
 NIST_CHAIN = 2                                      # SPEC §19: only chain 2, version "2.0", is measured and accepted
 MAX_BEACONS = 8
 # SPEC §18, in the order of its table: required, then the optional commitments
@@ -74,6 +78,7 @@ PARTY_IDENTIFIERS = ("payer_iban_commitment", "payee_iban_commitment", "payer_ta
                      "debtor_tax_id_commitment", "payee_entity_id")
 SALT_BYTES = 16   # SPEC §18: every commitment's salt is exactly 128 bits
 BEACON_KEYS = frozenset({"source", "chain_index", "pulse_index", "output_value"})
+DRAND_KEYS = frozenset({"source", "round", "randomness"})
 DISCLOSURE_KEYS = frozenset({"member", "salt", "value"})
 # SPEC §19 rule 7: the closed list of the receipt's scope sentences
 SCOPE = {
@@ -126,6 +131,7 @@ _AMOUNT = re.compile(r"(0|[1-9][0-9]{0,17})(?:\.([0-9]+))?")
 # SPEC §18: a version 4 UUID (RFC 9562) in its lowercase canonical form, the form of an ISO 20022 UETR
 _PAYMENT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_DRAND_SIG = re.compile(r"[0-9a-f]{96}")
 _SALT_HEX = re.compile(r"[0-9a-f]{32}")
 _RECORD_SALT = re.compile(r"(?:[0-9a-f]{2}){16,64}")   # SPEC §18: 16 to 64 bytes, at least 128 bits
 _IBAN_CHARS = re.compile(r"[A-Z0-9]+")
@@ -247,19 +253,26 @@ def check_payment(data, currencies: Optional[Dict[str, int]] = None) -> Dict:
         bad("beacons", f"not a list of 1 to {MAX_BEACONS} beacon values")
     for i, b in enumerate(bs):
         w = f"beacons[{i}]"
-        if not isinstance(b, dict) or set(b) != BEACON_KEYS:
-            bad(w, "not an object of exactly " + ",".join(sorted(BEACON_KEYS)))
+        keys = DRAND_KEYS if isinstance(b, dict) and b.get("source") == DRAND else BEACON_KEYS
+        if not isinstance(b, dict) or set(b) != keys:
+            bad(w, "not an object of exactly " + ",".join(sorted(keys)))
         if not isinstance(b["source"], str):
             bad(f"{w}.source", "not a string")
         if b["source"] not in SOURCES:
             raise Refused("source_not_supported", f"{w}.source {b['source'][:80]!r}")
+        if b["source"] == DRAND:
+            if not (type(b["round"]) is int and 1 <= b["round"] <= U32):
+                bad(f"{w}.round", f"not an integer in [1, {U32}]")
+            if not (isinstance(b["randomness"], str) and _SHA256_HEX.fullmatch(b["randomness"])):
+                bad(f"{w}.randomness", "not 64 lowercase hexadecimal characters")
+            continue
         if not (type(b["chain_index"]) is int and b["chain_index"] == NIST_CHAIN):
             bad(f"{w}.chain_index", f"not {NIST_CHAIN} (the only chain of nist-beacon-2.0 accepted)")
         if not (type(b["pulse_index"]) is int and 1 <= b["pulse_index"] <= verifier._SAFE_INT):
             bad(f"{w}.pulse_index", "not an integer >= 1")
         if not (isinstance(b["output_value"], str) and _HEX128_UPPER.fullmatch(b["output_value"])):
             bad(f"{w}.output_value", "not 128 upper-case hexadecimal characters")
-    if len({(b["source"], b["pulse_index"]) for b in bs}) != len(bs):
+    if len({(b["source"], b.get("pulse_index", b.get("round"))) for b in bs}) != len(bs):
         bad("beacons", "two values of one source and pulse")
     return data
 
@@ -487,6 +500,33 @@ def parse_pulse(src, what: str = "pulse") -> Dict:
     return p
 
 
+def check_round(beacon: Dict, src, what: str = "round") -> Dict:
+    """SPEC §19 rule 16 for one `drand-quicknet` value and the round the API serves (a path or bytes): the round's
+    summary; Refused or Invalid with the reason of the first step that fails"""
+    d = _json(_read(src, what, MAX_PULSE), what)
+    _keys(d, ("round", "randomness", "signature") if isinstance(d, dict) and "randomness" in d else ("round", "signature"), what)
+    if not (type(d["round"]) is int and 1 <= d["round"] <= U32):
+        raise Refused("pulse_malformed", f"{what}.round: not an integer in [1, {U32}]")
+    for k, form in (("randomness", _SHA256_HEX), ("signature", _DRAND_SIG)):
+        if k in d and not (isinstance(d[k], str) and form.fullmatch(d[k])):
+            raise Refused("pulse_malformed", f"{what}.{k}: not {64 if form is _SHA256_HEX else 96} lowercase hexadecimal characters")
+    if d["round"] != beacon["round"]:                                              # step 1
+        raise Invalid("pulse_mismatch", f"round {d['round']}, expected {beacon['round']}")
+    sig = bytes.fromhex(d["signature"])
+    why = cryptovalid_drand.signature_problem(d["round"], sig)                     # step 2
+    if why:
+        raise Invalid("signature_invalid", f"round {d['round']}: {why}")
+    value = hashlib.sha256(sig).hexdigest()
+    if d.get("randomness", value) != value:                                        # step 3
+        raise Invalid("output_value_mismatch", f"round {d['round']}")
+    if beacon["randomness"] != value:                                              # step 4
+        raise Invalid("beacon_value_mismatch", "the entry's randomness is not the SHA-256 of the round's signature")
+    t = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(
+        seconds=cryptovalid_drand.GENESIS + (d["round"] - 1) * cryptovalid_drand.PERIOD)
+    return {"source": DRAND, "round": d["round"], "time_stamp": _iso(t), "period_ms": cryptovalid_drand.PERIOD * 1000,
+            "randomness": value, "chain_hash": cryptovalid_drand.CHAIN_HASH, "_t": t}
+
+
 def _lp(b: bytes) -> bytes:
     return len(b).to_bytes(4, "big") + b
 
@@ -606,9 +646,10 @@ def gen_time_instant(gen_time: str) -> Fraction:
     return _instant(base) + frac
 
 
-def window(t: datetime, period_ms: int, gen_time: str, max_window_s: int, clock_tolerance_s: int = 0) -> Dict:
+def window(t: datetime, period_ms: Optional[int], gen_time: str, max_window_s: int, clock_tolerance_s: int = 0) -> Dict:
     """SPEC §19 rule 5: [T, genTime]; Invalid('window_inverted') when genTime < T - tolerance (a genTime in
-    [T - tolerance, T) is one instant at T), Invalid('window_too_wide') when genTime - T > max_window_s"""
+    [T - tolerance, T) is one instant at T), Invalid('window_too_wide') when genTime - T > max_window_s; `period_ms`
+    None: a beacon without a freshness promise (rule 16)"""
     g, lo = gen_time_instant(gen_time), _instant(t)
     if g < lo - clock_tolerance_s:
         raise Invalid("window_inverted", f"token genTime {gen_time} is before the pulse's {_iso(t)}")
@@ -616,7 +657,7 @@ def window(t: datetime, period_ms: int, gen_time: str, max_window_s: int, clock_
         raise Invalid("window_too_wide", f"genTime {gen_time} is more than {max_window_s} s after the pulse's {_iso(t)}")
     return {"not_before": _iso(t), "not_after": gen_time if g >= lo else _iso(t), "gen_time": gen_time,
             "clock_tolerance_s": clock_tolerance_s,
-            "not_before_operator_promise": _iso(t - timedelta(milliseconds=period_ms))}
+            "not_before_operator_promise": None if period_ms is None else _iso(t - timedelta(milliseconds=period_ms))}
 
 
 # ───────────────────────────────────────────── the entry, the ledger, the pack
@@ -676,7 +717,7 @@ def _pack_window(pack_dir: str, tsa_certs, tsa_crls, max_window_s: int, clock_to
         if not names:
             raise Invalid("ledger_not_in_pack", "no file of the pack has these bytes")
     gt = (r.get("rfc3161") or {}).get("tsa_check", {}).get("gen_time")
-    w = window(beacon["_t"], beacon["period_ms"], gt, max_window_s, clock_tolerance_s)
+    w = window(beacon["_t"], None if beacon["source"] == DRAND else beacon["period_ms"], gt, max_window_s, clock_tolerance_s)
     chk = r["rfc3161"]["tsa_check"]
     w.update({"max_window_s": max_window_s, "pack_ledger": names[0], "tsa_signer_sha256": chk.get("signer_sha256"),
               "tsa_sha1_signature_legacy": chk.get("sha1_signature_legacy"),
@@ -828,6 +869,11 @@ def _scope(window_ok: bool, unique_ok: bool, qualified: bool = False, unopened: 
 
 def _bounds(b: Dict) -> Dict:
     t = b["_t"]
+    if b["source"] == DRAND:
+        return {"not_before": _iso(t), "holds_against": "anyone who does not hold a threshold of the shares of the chain's key",
+                "not_before_operator_promise": None,
+                "operator_promise": "none: a threshold of the share holders can compute any future round (SPEC §19 rule 16)",
+                "against_an_operator_breaking_its_promises": None}
     return {"not_before": _iso(t), "holds_against": "anyone but the beacon operator (NIST IR 8213 draft §3.3, promises 1-2)",
             "not_before_operator_promise": _iso(t - timedelta(milliseconds=b["period_ms"])),
             "operator_promise": "only if the operator kept its freshness promise (§3.3, promise 3); not checked",
@@ -838,7 +884,7 @@ def _as_list(x):
     return list(x) if isinstance(x, (list, tuple)) else [x]
 
 
-def verify_beacon_entry(ledger, entry_idx: int, pulse, previous, certificate,
+def verify_beacon_entry(ledger, entry_idx: int, pulse, previous=None, certificate=None,
                         pack_dir: Optional[str] = None, tsa_certs: Optional[List] = None,
                         disclosures: Optional[List] = None, max_window_s: Optional[int] = None,
                         tsa_crls: Optional[List] = None, checkpoint=None, log_vkeys: Optional[List[str]] = None,
@@ -847,7 +893,8 @@ def verify_beacon_entry(ledger, entry_idx: int, pulse, previous, certificate,
                         required_disclosures: Optional[List[str]] = None, currency_table=None) -> Dict:
     """SPEC §19: the receipt for entry `entry_idx` of `ledger` (path or bytes), in the order of SPEC §19 rule 8.
     `pulse`, `previous`: the pulse pair of each element of `beacons`, a path or bytes, or lists of them in the order of
-    `beacons`; `certificate`: the pinned beacon certificates (one, or a list). With `pack_dir` (and `tsa_certs`,
+    `beacons`; `certificate`: the pinned beacon certificates (one, or a list). A `drand-quicknet` value has its round in
+    `pulse` and nothing in `previous`; without a NIST value `certificate` is not needed. With `pack_dir` (and `tsa_certs`,
     `max_window_s`) the window with the pack's token; `tsa_crls`, `tsa_trusted_list`, `clock_tolerance_s` refine it.
     `checkpoint` (path or bytes, a file of the pack) with `log_vkeys` and `witness_vkeys` (and `min_witnesses`, default
     1): SPEC §19 rule 6. `disclosures`: paths or bytes of SPEC §18 disclosures.
@@ -909,9 +956,11 @@ def _verify(ledger, entry_idx, proof, pulse, previous, certificate, pack_dir, ts
     if min_witnesses is not None and (checkpoint is None or type(min_witnesses) is not int or min_witnesses < 1):
         raise ValueError("min_witnesses: an integer >= 1, with a checkpoint")
     currencies, table_info = load_currency_table(currency_table) if currency_table is not None else (None, None)
-    pulses, previouses = _as_list(pulse), _as_list(previous)
-    if len(pulses) != len(previouses) or not pulses:
-        raise ValueError("one previous pulse for every pulse")
+    pulses, previouses = _as_list(pulse), [] if previous is None else _as_list(previous)
+    if len(previouses) > len(pulses) or not pulses:
+        raise ValueError("one previous pulse for every pulse of NIST")
+    if (previouses and certificate is None) or (certificate and not previouses):
+        raise ValueError("previous and certificate go together: a NIST value needs both, a drand round neither")
     out = {"kind": "beacon", "status": None, "reason": None, "detail": "", "valid": False, "record_complete": False,
            "entry": None, "pulse": None, "pulses": [], "bounds": None, "window": None,
            "unique": {"status": "not_established"}, "disclosed": [], "currency_table": table_info, "scope": None}
@@ -938,7 +987,10 @@ def _verify(ledger, entry_idx, proof, pulse, previous, certificate, pack_dir, ts
                 raise Invalid("payment_id_not_unique",
                               f"payment_id also in entries {[i for i in same if i != entry_idx][:10]}")
         if len(pulses) != len(data["beacons"]):
-            raise ValueError(f"{len(data['beacons'])} beacon value(s) in the entry, {len(pulses)} pulse pair(s) given")
+            raise ValueError(f"{len(data['beacons'])} beacon value(s) in the entry, {len(pulses)} pulse(s) given")
+        nist = sum(b["source"] != DRAND for b in data["beacons"])
+        if len(previouses) != nist:
+            raise ValueError(f"{nist} NIST value(s) in the entry, {len(previouses)} previous pulse(s) given")
         ds = [parse_disclosure(d) for d in (disclosures or [])]                    # step 3
         if len({d["member"] for d in ds}) != len(ds):
             raise Refused("disclosure_malformed", "two disclosures for one member")
@@ -956,9 +1008,13 @@ def _verify(ledger, entry_idx, proof, pulse, previous, certificate, pack_dir, ts
         if missing:
             raise Invalid("required_disclosure_missing", "required and not disclosed: " + ", ".join(missing))
         summaries = []
-        for i, (bv, ps, qs) in enumerate(zip(data["beacons"], pulses, previouses)):   # step 4
+        left = iter(previouses)
+        for i, (bv, ps) in enumerate(zip(data["beacons"], pulses)):                # step 4
+            if bv["source"] == DRAND:
+                summaries.append(check_round(bv, ps, f"pulse[{i}]"))
+                continue
             p = parse_pulse(ps, f"pulse[{i}]")
-            q = parse_pulse(qs, f"previous[{i}]")
+            q = parse_pulse(next(left), f"previous[{i}]")
             try:
                 summaries.append(check_pulses(bv, p, q, certificate))
             except ImportError as ie:
@@ -1013,8 +1069,8 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
     from verifier import Parser, _Once, emit
     import cryptovalid_tsa as T
     ap = Parser(prog=f"{prog} {cmd_name}" if prog and cmd_name else prog, allow_abbrev=False,
-                description="A 'not before' bound from the NIST Randomness Beacon 2.0, inside a payment entry of a "
-                            "ledger, and its window with the RFC 3161 token of an evidence pack (SPEC §18-§19).")
+                description="A 'not before' bound from the NIST Randomness Beacon 2.0 or drand's chain quicknet, inside a "
+                            "payment entry of a ledger, and its window with the RFC 3161 token of an evidence pack (SPEC §18-§19).")
     ap.add_argument("ledger", nargs="?", default=None, type=_nonempty,
                     help="the ledger (.jsonl) holding the payment entry (with --entry)")
     ap.add_argument("--entry", action=_Once, type=_entry_arg, help="idx of the payment entry to date (with the ledger)")
@@ -1025,11 +1081,12 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
     ap.add_argument("--require-disclosure", action="append", default=None, metavar="MEMBER", type=_nonempty,
                     help="a commitment member that must be disclosed and match (repeatable, SPEC §19 rule 15)")
     ap.add_argument("--pulse", required=True, action="append", type=_nonempty,
-                    help="the pulse of a beacon value, as served by /beacon/2.0/chain/2/pulse/<i> (one per value, in order)")
-    ap.add_argument("--previous", required=True, action="append", type=_nonempty,
-                    help="the pulse before it (commitment), one per --pulse, in the same order")
-    ap.add_argument("--certificate", required=True, action="append", type=_nonempty,
-                    help="a beacon certificate you pin (PEM with one certificate, or DER; repeatable)")
+                    help="the pulse of a beacon value, as served by /beacon/2.0/chain/2/pulse/<i>, or the drand round, as "
+                         "served by /<chain hash>/public/<round> (one per value, in order)")
+    ap.add_argument("--previous", action="append", type=_nonempty,
+                    help="the pulse before it (commitment), one per pulse of NIST, in the same order; none for drand")
+    ap.add_argument("--certificate", action="append", type=_nonempty,
+                    help="a NIST beacon certificate you pin (PEM with one certificate, or DER; repeatable); none for drand")
     ap.add_argument("--pack", action=_Once, type=_nonempty, help="evidence pack holding the ledger: gives the window")
     ap.add_argument("--tsa-cert", action="append", default=None, metavar="PEM", type=T.tsa_cert_arg,
                     help="pin a TSA certificate (or a CA above it) for the pack's token (repeatable; needs --pack)")
