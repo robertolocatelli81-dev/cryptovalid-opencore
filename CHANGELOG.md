@@ -62,6 +62,12 @@ run by the same author, not by a third party.
   (measured also with `default_properties` set in the configuration). It is a check not run (`CheckNotRun`, exit 74),
   as it already was for a token named by subjectKeyIdentifier. Until now OpenSSL 1.1.1w built another chain: a token
   OpenSSL 3 refuses was `verified` (measured on 2026-12-11: the test of the signer certificate only among the pins).
+- **An openssl that checked nothing is not an answer** (SPEC §10). `cryptovalid_tsa.verify_with_openssl` and
+  `verify_cms_signature`, which no command of this repository calls, returned `True` for any bytes when openssl did nothing
+  and exited 0, as LibreSSL 4.4.1 does when `OPENSSL_CONF` names a configuration of OpenSSL 3. They now raise
+  `CheckNotRun`. `verify_token` did not accept in that case: it answered `invalid`, also for a good token, and so it did
+  with a configuration openssl cannot read, a library missing (exit 127) and the usage text of LibreSSL; these are now checks not
+  run (exit 74 in a command). Measured on 2026-12-11.
 - **Revocation with two pinned CAs of one name** (SPEC §11 step 8): the CRL of the CA that did not issue the TSA
   certificate was applied to it, so a certificate its own CA had revoked for key compromise was `not_revoked` when only
   the other CRL was given. A CRL now applies when it is signed by the pinned certificate whose key signed the TSA

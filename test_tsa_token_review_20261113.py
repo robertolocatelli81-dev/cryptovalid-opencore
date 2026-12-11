@@ -238,7 +238,9 @@ class HandBuiltTokens(unittest.TestCase):
         self.assertEqual(self.outcome(tok, None), ("invalid", "signer_certificate_absent"))
         self.assertEqual(self.outcome(tok, self.pin_rsa), ("invalid", "signer_certificate_absent"))   # another TSA pinned
 
-    def test_ts_verify_exit_0_without_ok_is_not_verified(self):
+    def test_ts_verify_exit_0_without_ok_is_no_verdict(self):
+        # until 0.31.0 `invalid`; since 0.32.0 an openssl that did not say FAILED did not check (SPEC §11)
+        from verifier import CheckNotRun
         other = ec.generate_private_key(ec.SECP256R1())
         tok = self.token(other, self._cert("Review TSA", other), self.tstinfo())   # same name, another key
         self.assertEqual(self.outcome(tok, self.pin), ("invalid", "not_issued_by_pinned_tsa"))
@@ -248,8 +250,8 @@ class HandBuiltTokens(unittest.TestCase):
                                   "sys.exit(subprocess.call([os.environ['CV_REAL_OPENSSL']] + sys.argv[1:], stdin=0, stdout=1, stderr=2))")
         try:
             from test_platforms_20261124 import fake_calls
-            self.assertEqual(self.outcome(tok, self.pin), ("invalid", "not_issued_by_pinned_tsa"),
-                             fake_calls(os.path.join(self.d, "bin")))
+            with self.assertRaises(CheckNotRun, msg=fake_calls(os.path.join(self.d, "bin"))):
+                self.outcome(tok, self.pin)
         finally:
             restore()
 

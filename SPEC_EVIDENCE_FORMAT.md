@@ -581,10 +581,13 @@ cause) and every other subject evaluated, `check not run here: <reason>` on stde
 `verifier.CheckNotRun` carrying that receipt in `receipt`. A run that cannot write its receipt exits 74 with
 `receipt not written: <reason>` and no complete JSON on stdout: on 74, a complete JSON receipt means a check did not run,
 none (or a cut one) means the write failed. openssl absent is `instrument_failure` too, with the exit `valid` gives (as
-before v0.5: an absent tool is not a failed run). An openssl that exits with a code and no signal has answered: a token
-it does not accept is `token_invalid`. The token check of §11 (v0.6) follows the same rule: a tool ended by a signal is a
+before v0.5: an absent tool is not a failed run). An openssl that exits with a code and no signal has answered only with its words (0.32.0): `ts -verify` with `Verification: OK` or
+`Verification: FAILED`, `verify` and `cms -verify` with the words of acceptance when the exit is 0. Without them, and when it cannot
+read its configuration, is not started by the system's loader (exit 126 or 127, not on Windows) or does not know an option, it checked
+nothing: a check not run. Until 0.31.0 these were a refusal of the token, and an exit 0 without words was an acceptance in the two older
+functions named below. A token it answers and does not accept is `token_invalid`. The token check of §11 (v0.6) follows the same rule: a tool ended by a signal is a
 check not run. The older functions `cryptovalid_tsa.verify_cms_signature` and `verify_with_openssl`, kept for callers
-outside this repository, keep their rule of 0.21.0: a tool ended by a signal there is a token not verified. `verify_with_openssl` reads a TimeStampResp, not a
+outside this repository, keep their rule of 0.21.0 for a signal: a tool ended by a signal there is a token not verified. `verify_with_openssl` reads a TimeStampResp, not a
 token, and validates the chain against the system CA store at the time of the call, not at genTime (its docstring
 states the rule since v0.7): its answer for the same reply changes when a certificate expires or the store changes.
 
@@ -785,7 +788,7 @@ Outcome `status`, a closed set:
 | `invalid` | a step fails; `reason` names it (`malformed`, `not_signed_data`, `response_not_granted`, `econtent_type_not_tstinfo`, `tstinfo_unknown_element`, `hash_algorithm_not_allowed`, `hash_algorithm_mismatch`, `imprint_mismatch`, `signature_invalid`, `signer_certificate_absent` (v0.11), `not_issued_by_pinned_tsa`; with `crls`, v0.10: `tsa_certificate_revoked`, `tsa_revocation_unknown`), `detail` says where | no |
 | `not_evaluated` | steps 1–5 pass and openssl is absent; or, with `crls` (v0.10), `cryptography` is absent (`crl_backend_missing`) | no |
 
-openssl present that cannot start, does not answer in time or is ended by a signal is a check not run here
+openssl present that cannot start, does not answer in time, is ended by a signal or gives no verdict is a check not run here
 (`CheckNotRun`, exit 74 in a command), as in §10. The outcome carries the parsed `tst_info` (policy, hash algorithm,
 hashed message, serial number, `gen_time` as ISO 8601 UTC, nonce) whenever steps 1–4 pass.
 

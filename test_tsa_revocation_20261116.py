@@ -221,7 +221,7 @@ class PinsOfOneName(unittest.TestCase):
         `invalid` with LibreSSL, and with OpenSSL 1.1.1w a verdict of its own chain building"""
         from unittest import mock
         from verifier import CheckNotRun
-        real = T._run_openssl
+        real = subprocess.run
         with tempfile.TemporaryDirectory() as td:
             a = Lab(td, "one")
             tok = a.token()
@@ -231,7 +231,7 @@ class PinsOfOneName(unittest.TestCase):
                     if "-propquery" in argv:
                         return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=err)
                     return real(argv, **k)
-                with mock.patch.object(T, "_run_openssl", old), self.assertRaises(CheckNotRun):
+                with mock.patch.object(subprocess, "run", old), self.assertRaises(CheckNotRun):
                     T.verify_token(tok, DIGEST, "sha256", [a.j("ca.crt")])
 
     def test_the_signer_certificate_only_among_the_pins(self):

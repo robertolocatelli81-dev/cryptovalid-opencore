@@ -26,6 +26,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
 import os
+import re
 import urllib.request
 
 import cryptovalid_net as _net
@@ -197,7 +198,6 @@ def _check(cond, reason, detail):
 
 def _gen_time(v: bytes) -> str:
     """GeneralizedTime of RFC 3161 §2.4.2: YYYYMMDDhhmmss[.f+]Z, no trailing zero in the fraction; returned ISO 8601 UTC."""
-    import re
     from datetime import datetime
     try:
         t = v.decode("ascii")
@@ -343,14 +343,15 @@ def _crash_text(rc: int) -> str:
 
 
 def _run_openssl(cmd, **kw):
-    """subprocess.run of openssl for a check. openssl that cannot be started HERE (fork refused under `ulimit -u` or low
+    """subprocess.run of openssl for a check; a run without a verdict (_no_verdict, 0.32.0) is CheckNotRun. openssl that cannot be started HERE (fork refused under `ulimit -u` or low
     memory, no descriptor left for its pipes, the binary gone since `which`) is CheckNotRun: until 0.20.2 it was a
     traceback (ingest verify, eidas_ledger_check) or the check reported as failed (verify_evidence pack: a valid pack
     `valid: false`, exit 1). openssl that does not answer within the timeout is the same case (the check did not finish
     HERE; a slow or loaded machine causes it: measured 13/10/2026, an openssl answering after 20 s made a valid pack
     `valid: false`, exit 1), as in ap2-evidence-pack 1.5.2. Declared (0.21.0; measured 14/10/2026, the same on 0.20.3):
-    openssl that STARTED and then ended by a signal (SIGKILL, SIGSEGV), or a wrapper that exits 127, answered — the token is
-    not verified (False), not CheckNotRun: an input that makes openssl crash does not become a check that did not run."""
+    openssl that STARTED and then ended by a signal (SIGKILL, SIGSEGV) answered — the token is not verified (False), not
+    CheckNotRun, in the functions that do not ask _crashed: an input that makes openssl crash does not become a check that
+    did not run."""
     import subprocess
     if cmd and cmd[0] == "openssl":
         # the openssl of PATH (verifier.which), the one the checks above asked for: on Windows CreateProcess looks in
@@ -362,11 +363,44 @@ def _run_openssl(cmd, **kw):
             raise _not_run("cannot run openssl here", OSError("openssl is not on PATH"))
         cmd = [exe] + list(cmd[1:])
     try:
-        return subprocess.run(cmd, **kw)
+        p = subprocess.run(cmd, **kw)
     except subprocess.TimeoutExpired as e:
         raise _not_run("cannot run openssl here", OSError(f"no answer within {e.timeout:g} s")) from e
     except OSError as e:
         raise _not_run("cannot run openssl here", e) from e
+    why = _no_verdict(cmd[1:], p.returncode, p.stdout, p.stderr)
+    if why is not None:
+        raise _not_run("cannot run openssl here", OSError(why))
+    return p
+
+
+# the first words on stderr (a token's own text can only come later), after a warning of LibreSSL or of the loader
+_USAGE = re.compile(rb"(?:(?:WARNING: can't open config file|ERROR: ld\.so): [^\n]*\n)*"
+                    rb"(?:(?:[a-z0-9]+: )?(?:(?:Option )?[Uu]nknown option|Unrecognized flag)\b|usage:)")
+
+
+def _no_verdict(args, rc: int, out, err) -> "str | None":
+    """SPEC §10 (0.32.0): why an openssl that ended with an exit code checked nothing, or None when it answered. Exit 0 is
+    no acceptance without the words: LibreSSL 4.4.1 with OPENSSL_CONF on the configuration of OpenSSL 3 does nothing and
+    exits 0 for every command (omega-nucleo-comune 0.3.0, rule "A check by openssl")."""
+    out, err = ((x.encode("utf-8", "replace") if isinstance(x, str) else x or b"").replace(b"\r\n", b"\n") for x in (out, err))
+    if _crashed(rc):
+        return None   # the caller's rule
+    if err.startswith(b"Error configuring OpenSSL"):
+        return "it did not read its configuration"
+    if os.name != "nt" and rc in (126, 127):
+        return f"it did not start (exit {rc})"
+    if rc != 0 and _USAGE.match(err):
+        return f"this openssl does not know an option of `{args[0]}` (OpenSSL 3.0 or later is needed)"
+    if args[0] == "ts" and "-verify" in args:
+        answered = re.search(rb"^Verification: (?:OK|FAILED)\b", out + b"\n" + err, re.M)
+    elif rc == 0 and args[0] == "verify":
+        answered = re.search(rb": OK$", out, re.M)
+    elif rc == 0 and args[0] == "cms" and "-verify" in args:
+        answered = b"erification successful" in err
+    else:
+        return None
+    return None if answered else f"`{args[0]}` ended (exit {rc}) without saying so"
 
 
 SIGNATURE_ONLY_NOTE = "signature valid with the certificate contained in the token, chain not established"
@@ -472,7 +506,6 @@ def _first_pem_der(pem: bytes):
 
 
 def _last_line(err: bytes, default: str) -> str:
-    import re
     lines = [ln for ln in (err or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
     return re.sub(r"^[0-9A-Fa-f]+:error:", "", lines[-1].strip())[:200] if lines else default   # no thread id
 
@@ -928,9 +961,6 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
                       "-CAfile", cp, "-no-CApath", "-no-CAstore", "-untrusted", up, sp], capture_output=True, timeout=30)
     if _crashed(p.returncode):
         raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
-    if p.returncode != 0 and b"nknown option" in (p.stderr or b"") + (p.stdout or b""):   # SPEC §11 step 7: before 3.0
-        raise _not_run("this openssl does not know an option of `verify` (OpenSSL 3.0 or later is needed)",
-                       OSError(_last_line(p.stderr or p.stdout, "unknown option")))
     if p.returncode != 0:
         return _last_line(p.stderr or p.stdout, "openssl verify refused the signer certificate")
     return None
@@ -974,7 +1004,6 @@ def _pem(der: bytes) -> bytes:
 
 def _pem_ders(pem: bytes) -> list:
     import base64
-    import re
     return [base64.b64decode(b) for b in re.findall(rb"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+?)-----END CERTIFICATE-----",
                                                     pem or b"")]
 
@@ -986,7 +1015,6 @@ def _pin_sets(pins_pem: bytes, signer_sha256: str, loads=lambda: True):
     Which one it takes is not the order given on every system (OpenSSL 3.5.9 on Windows, 2026-12-10), so one at a time is
     tried: a chain ends at one pinned certificate. No set holds a certificate the caller did not pin"""
     import hashlib
-    import re
     yield pins_pem
     ders = _pem_ders(pins_pem)
     # only when openssl reads the pins as these certificates and nothing else: a TRUSTED CERTIFICATE block can reject one
@@ -1070,7 +1098,6 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
     `crls` (SPEC v0.10 §11 step 8, needs `tsa_certs`): CRLs the caller pins; a `verified` token is then checked for the
     revocation of its signer certificate, and the outcome gains `revocation`. None: no revocation check, as before."""
     import hashlib
-    import re
     import shutil
     from datetime import datetime, timezone
     out = {"status": "invalid", "counts_as_timestamp": False, "reason": None, "detail": None, "tst_info": None,
@@ -1138,11 +1165,6 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
                                  capture_output=True, timeout=30)
                 if _crashed(p.returncode):
                     raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
-                # its usage error, the first words on stderr: a token's own text can only come later
-                if p.returncode != 0 and re.match(rb"(?:[a-z0-9]+: )?(?:(?:Option )?[Uu]nknown option|Unrecognized flag)\b",
-                                                  p.stderr or b""):
-                    raise _not_run("this openssl does not know an option of `ts -verify` (OpenSSL 3.0 or later is needed)",
-                                   OSError(_last_line(p.stderr, "unknown option")))
                 if p.returncode != 0 or b"Verification: OK" not in (p.stdout or b"").splitlines():
                     return _last_line(p.stderr, "openssl ts -verify refused it")
                 return None

@@ -401,16 +401,16 @@ class TestCheckNotRunMore(_Tmp):
         self.assertIn(b"cannot run openssl here", err)
         self._assert_whole_receipt_74(out, err)
 
-    def test_openssl_ended_by_a_signal_is_74_and_127_is_not_verified(self):
+    def test_openssl_ended_by_a_signal_or_127_is_74(self):
         # 0.21.0 declared (audit R2 of class 16, 13/10/2026) that openssl killed by a signal, or a wrapper that exits 127,
         # had answered: `verified: false` with the pack valid, exit 0. 0.22.0 (SPEC §10, as ap2-evidence-pack 1.6.0 §6.10;
         # draft-krausz-verification-state-03 §3.1 "a crashed dependency"): in `evidence_pack.py verify` a tool ended by a
         # signal is a check NOT run here — the complete receipt, time_anchor instrument_failure, exit 74 (74 is never a pass,
-        # so an input that makes openssl crash gains nothing); an exit 127 without a signal is an answer: the token does not
-        # verify, `time_anchor: contradicted`, and since 0.22.0 the pack is not valid (exit 1). The other commands that run
-        # openssl through cryptovalid_tsa keep the 0.21.0 rule (`verify_with_openssl`, `verify_cms_signature`: False).
+        # so an input that makes openssl crash gains nothing); an exit 127 without a signal was an answer until 0.31.0 (exit 1);
+        # since 0.32.0 it is the loader's word that openssl did not start: 74 (not on Windows, which has no such code). The other commands that run
+        # openssl through cryptovalid_tsa keep the 0.21.0 rule for a signal (`verify_with_openssl`, `verify_cms_signature`: False).
         import cryptovalid_tsa as T
-        for body, expect in (("#!/bin/sh\nkill -KILL $$\n", 74), ("#!/bin/sh\nkill -SEGV $$\n", 74), ("#!/bin/sh\nexit 127\n", 1)):
+        for body, expect in (("#!/bin/sh\nkill -KILL $$\n", 74), ("#!/bin/sh\nkill -SEGV $$\n", 74), ("#!/bin/sh\nexit 127\n", 1 if os.name == "nt" else 74)):
             with self.subTest(body=body):
                 shutil.rmtree(os.path.join(self.d, "bin"), ignore_errors=True)
                 shutil.rmtree(os.path.join(self.d, "pack"), ignore_errors=True)
@@ -420,7 +420,8 @@ class TestCheckNotRunMore(_Tmp):
                 from test_platforms_20261124 import fake_calls
                 self.assertEqual(rc, expect, out + err + fake_calls(os.path.join(self.d, "bin")).encode())
                 if expect == 74:   # POSIX: a signal; Windows: an NTSTATUS exit
-                    self.assertTrue(b"terminated by signal" in err or b"ended by exception 0xC0000005" in err, err)
+                    self.assertTrue(b"terminated by signal" in err or b"ended by exception 0xC0000005" in err
+                                    or "exit 127" in body and b"did not start (exit 127)" in err, err)
                     self._assert_whole_receipt_74(out, err)
                 else:
                     r = json.loads(out)
@@ -429,8 +430,13 @@ class TestCheckNotRunMore(_Tmp):
                 old = os.environ["PATH"]
                 os.environ["PATH"] = env["PATH"]
                 try:
-                    self.assertIs(T.verify_with_openssl(b"x", b"y"), False)
-                    self.assertIs(T.verify_cms_signature(b"x"), False)
+                    if "127" in body and os.name != "nt":
+                        for older in (lambda: T.verify_with_openssl(b"x", b"y"), lambda: T.verify_cms_signature(b"x")):
+                            self.assertRaisesRegex(Exception, "exit 127", older)
+                    else:
+                        if "127" not in body:
+                            self.assertIs(T.verify_with_openssl(b"x", b"y"), False)
+                        self.assertIs(T.verify_cms_signature(b"x"), False)
                 finally:
                     os.environ["PATH"] = old
 
