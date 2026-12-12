@@ -74,8 +74,16 @@ class TestActionRefs(unittest.TestCase):
                     A.action_ref_v2(b)
         with self.assertRaises(A.ApsError):
             A.action_ref_v2(o, {"amount": "11", "to": "x"})                # payload_ref must match the dispatched payload
-        utf8_order = v2(scope_required=["", "\U0001F600"])          # UTF-8 order = code-point order
-        self.assertTrue(A.action_ref_v2(utf8_order))
+        # -06 §4.2 (read 2026-12-12): a scope is "*" or ASCII segments; up to 0.31.0 these non-ASCII scopes were taken
+        with self.assertRaises(A.ApsError):
+            A.action_ref_v2(v2(scope_required=["\ue000", "\U0001F600"]))
+        for ok in (["*"], ["a"], ["a:*"], ["a:b:*", "commerce:read"], ["a b"], ["*", "a"]):
+            with self.subTest(ok=ok):
+                self.assertTrue(A.action_ref_v2(v2(scope_required=ok)))
+        for bad in ("a::b", "a:", ":a", "a*b", "*:a", "a:*:b", "caf\u00e9", "a:\u00e9", "**", ":*", "a:**"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(A.ApsError):
+                    A.action_ref_v2(v2(scope_required=[bad]))
         with self.assertRaises(A.ApsError):
             A.action_ref_v2(v2(scope_required=[]))                        # only a profile may permit an empty array
         self.assertTrue(A.action_ref_v2(v2(scope_required=[]), empty_scope_permitted=True))

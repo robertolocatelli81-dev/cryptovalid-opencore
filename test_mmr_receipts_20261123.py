@@ -480,7 +480,8 @@ class Edges(unittest.TestCase):
         for alg, other in ((-8, -7), (-7, -8), (-35, -8)):
             self.assertFalse(C.verify_receipt(logs[alg].inclusion(4, 39), logs[alg].db[4], logs[other].pem)["ok"])
         one = Log(-8, 1)
-        for index, ok in (((1 << 64) - 2, True), ((1 << 64) - 1, False)):
+        # -01 §6.1 step 2: index height plus path length at most 62; 2^63 - 2 is a peak 62 high, 2^63 - 1 a leaf, 2^64 - 2 a peak 63 high
+        for index, ok in (((1 << 63) - 2, True), ((1 << 63) - 1, True), ((1 << 64) - 2, False), ((1 << 64) - 1, False)):
             out = C.verify_receipt(one.inclusion(0, 1, proofs=[R.cbor_encode([index, []])]), one.db[0], one.pem)
             self.assertEqual(out["ok"], ok, (index, out))
         self.assertEqual(out["stage"], "MALFORMED_PROOF")

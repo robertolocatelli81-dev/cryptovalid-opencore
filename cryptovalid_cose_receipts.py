@@ -27,11 +27,14 @@ preparation, 2026-10-03):
                      map). Consistency proofs (-2, Figure 9) are not evaluated here: a receipt that carries them is
                      `CONSISTENCY_NOT_EVALUATED` (§5: "A Verifier MUST reject a receipt in which any proof present in
                      the vdp map recomputes a different root"; refusing them all never accepts one that does).
-                     Also vds 3 = MMR_SHA256 (draft-ietf-scitt-receipts-mmr-profile-00, 2026-11-21, the WG document
-                     current on datatracker on 2026-11-23; SPEC §28): receipts of inclusion through verify_receipt, the
-                     caller's `entry` being the 32-byte NODE VALUE (the leaf commitment is the application's, §11.2);
-                     receipts of consistency through verify_mmr_consistency, from a trusted size and accumulator. The
-                     protected header must be Core Deterministic CBOR (§7); labels not read are ignored and reported
+                     Also vds 3 = MMR_SHA256 (draft-ietf-scitt-receipts-mmr-profile-01, 2026-11-29, the WG document
+                     current on datatracker on 2026-12-12; SPEC §28): receipts of inclusion through verify_mmr_entry,
+                     from the entry-digest the caller computes from the entry's bytes (-01 §4.1, §6.1: never taken from
+                     the receipt), the leaf value being leaf_value (§4.3) of the proof's index and ts-leaf-data; or
+                     through verify_receipt with the 32-byte NODE VALUE the caller already holds (§6.1: the same for
+                     every node); receipts of consistency through verify_mmr_consistency, from a trusted size and
+                     accumulator. The protected header must be Core Deterministic CBOR (§8); labels not read are
+                     ignored and reported
                      (`ignored_labels`). vds 3 and tree-size-2 -65933 are not IANA values (SPEC §28 rule 1).
   profile "rfc9943"  the same, plus the header MUSTs of RFC 9943 §6 on BOTH the Signed Statement and the Receipt:
                      CWT Claims (15) with iss (1) and sub (2), iss of 1..8192 characters, kid (4) when neither x5t (34)
@@ -86,8 +89,8 @@ from cryptovalid_scitt import (L_ALG, L_CWT, L_KID, L_VDP, L_VDS, CWT_ISS, CWT_S
 
 ALG_EDDSA, ALG_ES256, ALG_ES384 = -8, -7, -35
 VDS_CCF_LEDGER_SHA256 = 2        # draft-ietf-scitt-receipts-ccf-profile-06 §5: TBD_1, "Requested assignment" 2 (not yet IANA)
-VDS_MMR_SHA256 = 3               # draft-ietf-scitt-receipts-mmr-profile-00 §3: TBD_1; 3 as requested by draft-bryce-...-04 (not IANA)
-L_TREE_SIZE_2 = -65933           # draft-ietf-scitt-receipts-mmr-profile-00 §12.1.3: TBD_2, "private use until assigned"
+VDS_MMR_SHA256 = 3               # draft-ietf-scitt-receipts-mmr-profile-01 §3: TBD_1; 3 as requested by draft-bryce-...-04 (not IANA)
+L_TREE_SIZE_2 = -65933           # draft-ietf-scitt-receipts-mmr-profile-01 §13.1.3: TBD_2, "private use until assigned"
 L_X5CHAIN, L_X5T = 33, 34
 PROFILES = ("rfc9942", "rfc9943")
 BACKEND_MISSING_WHY = "cryptography is not installed here (pip install 'cryptovalid-opencore[sign]'): the signature was not evaluated"
@@ -374,9 +377,10 @@ def verify_statement_with_receipt(statement: bytes, receipt: bytes, issuer_key, 
             "stage": first["stage"], "statement": st, "receipt": rc, "profile": profile}
 
 
-# ── vds 3 = MMR_SHA256, draft-ietf-scitt-receipts-mmr-profile-00 (2026-11-21) ────────────────────────────────────────
+# ── vds 3 = MMR_SHA256, draft-ietf-scitt-receipts-mmr-profile-01 (2026-11-29) ────────────────────────────────────────
 _U64 = 1 << 64
-_MMR_MAX_PATH = 64                   # §2: a tree is at most 63 high, so no path is longer
+_MMR_MAX_PATH = 64                   # a cap on reading; -01 §6.1 step 2 then bounds height + path at 62
+_MMR_MAX_PEAK_HEIGHT = 62            # -01 §2, §6.1 step 2: the greatest height of a peak
 
 
 class _Tag(tuple):
@@ -464,7 +468,7 @@ def _cbor_read(b: bytes, i: int, det: bool, depth: int = 0):
 
 def _mmr_parse(cose: bytes, understood: frozenset):
     """→ (protected bytes, protected map, unprotected map, payload | None, signature) of a tagged COSE_Sign1 whose
-    protected header is deterministically encoded as -00 §7 requires (the whole bstr one map); `crit` as RFC 9052 §3.1."""
+    protected header is deterministically encoded as -01 §8 requires (the whole bstr one map); `crit` as RFC 9052 §3.1."""
     v, end = _cbor_read(bytes(cose), 0, False)
     if end != len(cose):
         raise ValueError("bytes after the COSE_Sign1")
@@ -479,7 +483,7 @@ def _mmr_parse(cose: bytes, understood: frozenset):
         if not isinstance(ph, dict) or pend != len(pb):
             raise ValueError("not one map filling the byte string")
     except ValueError as e:
-        raise ScittError(f"protected header not deterministically encoded (-00 §7, RFC 8949 §4.2.1): {e}") from None
+        raise ScittError(f"protected header not deterministically encoded (-01 §8, RFC 8949 §4.2.1): {e}") from None
     crit = R.cose_crit_problem(ph, uh, understood)
     if crit:
         raise ValueError(crit)
@@ -497,7 +501,7 @@ def _mmr_vds(cose) -> Optional[int]:
 
 
 def _mmr_height(i: int) -> int:
-    """index_height, -00 §9.1"""
+    """index_height, -01 §10.1"""
     pos = i + 1
     while pos & (pos + 1):                            # not all ones
         pos = pos - (1 << (pos.bit_length() - 1)) + 1
@@ -505,14 +509,14 @@ def _mmr_height(i: int) -> int:
 
 
 def _mmr_pospair(pos: int, a: bytes, b: bytes) -> bytes:
-    """hash_pospair64, -00 §8.2.1 (pos < 2^64)"""
+    """hash_pospair64, -01 §9.2.1 (pos < 2^64)"""
     if not 0 < pos < _U64:
         raise ValueError(f"position {pos} outside 64 bits")
     return hashlib.sha256(pos.to_bytes(8, "big") + a + b).digest()
 
 
 def mmr_included_root(i: int, nodehash: bytes, proof: List[bytes]) -> bytes:
-    """included_root, -00 §5.2: the peak the path implies for the node value `nodehash` at index `i`."""
+    """included_root, -01 §6.2: the peak the path implies for the node value `nodehash` at index `i`."""
     root, g = nodehash, _mmr_height(i)
     for sibling in proof:
         if _mmr_height(i + 1) > g:
@@ -525,8 +529,20 @@ def mmr_included_root(i: int, nodehash: bytes, proof: List[bytes]) -> bytes:
     return root
 
 
+def mmr_leaf_value(i: int, ts_leaf_data: bytes, entry_digest: bytes) -> bytes:
+    """leaf_value, -01 §4.3 (MMR_SHA256): H(0x00 || pos || H(ts-leaf-data) || entry-digest), pos = i + 1 in 8 bytes."""
+    if not (type(i) is int and 0 <= i < _U64 - 1):
+        raise ValueError(f"leaf index {i!r} is not below 2^64 - 1")
+    if not isinstance(ts_leaf_data, (bytes, bytearray)):
+        raise ValueError("ts-leaf-data is not a byte string")
+    if not (isinstance(entry_digest, (bytes, bytearray)) and len(entry_digest) == 32):
+        raise ValueError("an MMR_SHA256 entry-digest is 32 bytes")
+    return hashlib.sha256(b"\x00" + (i + 1).to_bytes(8, "big") + hashlib.sha256(bytes(ts_leaf_data)).digest()
+                          + bytes(entry_digest)).digest()
+
+
 def _leaf_count(i: int) -> int:
-    """leaf_count, -00 §9.3: the leaves of MMR(i+1), whose set bits are the heights of the peaks"""
+    """leaf_count, -01 §10.3: the leaves of MMR(i+1), whose set bits are the heights of the peaks"""
     s = i + 1
     peaksize, peakmap = (1 << s.bit_length()) - 1, 0
     while peaksize > 0:
@@ -539,7 +555,7 @@ def _leaf_count(i: int) -> int:
 
 
 def _complete(size: int) -> bool:
-    """mmr_size_for_leaf_count(leaf_count(size - 1)) == size, -00 §9.4 (0, the empty tree, is complete)"""
+    """mmr_size_for_leaf_count(leaf_count(size - 1)) == size, -01 §10.4 (0, the empty tree, is complete)"""
     lc = _leaf_count(size - 1) if size else 0
     return 2 * lc - bin(lc).count("1") == size
 
@@ -552,7 +568,7 @@ class MmrShapeError(ValueError):
 
 
 def mmr_consistent_roots(sizefrom: int, sizeto: int, accumulatorfrom: List[bytes], proofs: List[List[bytes]]):
-    """consistent_roots, -00 §7.1.1, with each "-> ERROR" of the draft an MmrShapeError. → (roots, nright)."""
+    """consistent_roots, -01 §8.1.1, with each "-> ERROR" of the draft an MmrShapeError. → (roots, nright)."""
     if sizeto <= sizefrom:
         raise MmrShapeError("size_must_increase", f"tree-size-2 {sizeto} is not above tree-size-1 {sizefrom}")
     if not 0 < sizeto < _U64 or not _complete(sizeto):
@@ -631,7 +647,7 @@ def _mmr_common(receipt: bytes, log_key, profile: str, understood: Dict, vdp_key
     if not isinstance(proofs, list) or not proofs or not all(isinstance(p, bytes) for p in proofs):
         return _refuse("MALFORMED_PROOF", f"vdp {vdp_key} is not [+ bstr .cbor proof]"), None
     if rpl is not None:
-        return _refuse("PAYLOAD_NOT_DETACHED", "an MMR receipt's payload MUST be detached (-00 §5, §7)"), None
+        return _refuse("PAYLOAD_NOT_DETACHED", "an MMR receipt's payload MUST be detached (-01 §6, §7)"), None
     pub = load_public_key(log_key)
     why = _curve_problem(alg, pub)
     if why:
@@ -641,52 +657,83 @@ def _mmr_common(receipt: bytes, log_key, profile: str, understood: Dict, vdp_key
 
 def _hashes(x, what: str) -> List[bytes]:
     if not (isinstance(x, list) and len(x) <= _MMR_MAX_PATH and all(isinstance(h, bytes) and len(h) == 32 for h in x)):
-        raise ValueError(f"{what} must be [* bstr .size 32] (node values of MMR_SHA256, -00 §4), at most {_MMR_MAX_PATH}")
+        raise ValueError(f"{what} must be [* bstr .size 32] (node values of MMR_SHA256, -01 §5), at most {_MMR_MAX_PATH}")
     return x
 
 
-def _verify_mmr_inclusion(receipt: bytes, entry: bytes, log_key, profile: str) -> Dict:
-    """-00 §5.1. `entry` is the NODE VALUE (32 bytes), computed by the caller under the log's leaf commitment scheme
-    (§11.2: the profile leaves it to the application)."""
+def _verify_mmr_inclusion(receipt: bytes, entry: Optional[bytes], log_key, profile: str,
+                          entry_digest: Optional[bytes] = None) -> Dict:
+    """-01 §6.1. With `entry_digest` (32 bytes, computed by the caller from the entry's bytes, -01 §4.1) each proof's
+    leaf value is leaf_value(index, ts-leaf-data, entry_digest) (§4.3); otherwise `entry` is the NODE VALUE (32 bytes)
+    the caller holds, used as it is for every proof."""
     try:
         bad, got = _mmr_common(receipt, log_key, profile, _CRIT_MMR_INCLUSION, -1)
         if bad:
             return bad
         rp, ph, sig, alg, pub, proofs = got
-        node = bytes(entry)
-        if len(node) != 32:
-            return _refuse("ENTRY_NOT_A_NODE_VALUE", f"an MMR_SHA256 entry is a 32-byte node value, not {len(node)} bytes")
+        if entry_digest is None:
+            node = bytes(entry)
+            if len(node) != 32:
+                return _refuse("ENTRY_NOT_A_NODE_VALUE", f"an MMR_SHA256 entry is a 32-byte node value, not {len(node)} bytes")
+        elif not (isinstance(entry_digest, (bytes, bytearray)) and len(entry_digest) == 32):
+            return _refuse("ENTRY_DIGEST_INVALID", "an MMR_SHA256 entry-digest is 32 bytes (-01 §4.1)")
         peaks, walked = set(), []
         for k, pb in enumerate(proofs):
             try:
                 dec = R.cbor_decode(pb)
-                if not (isinstance(dec, list) and len(dec) == 2 and type(dec[0]) is int and 0 <= dec[0] < _U64 - 1):
-                    raise ValueError("not [uint index, [* hash]] with an index below 2^64 - 1")
+                if not (isinstance(dec, list) and len(dec) in (2, 3) and type(dec[0]) is int and 0 <= dec[0] < _U64 - 1):
+                    raise ValueError("not [uint index, [* hash], ? bstr ts-leaf-data] with an index below 2^64 - 1")
                 path = _hashes(dec[1], "inclusion-path")
-                peaks.add(mmr_included_root(dec[0], node, path))
+                ts = dec[2] if len(dec) == 3 else b""
+                if len(dec) == 3 and not (isinstance(ts, bytes) and ts):
+                    raise ValueError("ts-leaf-data must be a non-empty bstr, omitted when empty (-01 §5)")
+                if _mmr_height(dec[0]) + len(path) > _MMR_MAX_PEAK_HEIGHT:
+                    raise ValueError(f"index height {_mmr_height(dec[0])} plus path length {len(path)} exceeds "
+                                     f"{_MMR_MAX_PEAK_HEIGHT} (-01 §6.1 step 2)")
+                value = node if entry_digest is None else mmr_leaf_value(dec[0], ts, entry_digest)
+                peaks.add(mmr_included_root(dec[0], value, path))
             except ValueError as e:
                 return _refuse("MALFORMED_PROOF", f"proof {k}: {e}"[:200])
-            walked.append((dec[0], len(path)))
+            walked.append((dec[0], len(path), len(dec) == 3))
         if len(peaks) != 1:     # one detached payload is signed: a proof for another peak is unverified material
             return _refuse("PROOFS_DISAGREE", "the inclusion proofs do not produce the same peak")
         peak = peaks.pop()
         if not _verify_sig(alg, pub, _sig1(rp, peak), sig):
             return _refuse("INCLUSION_ROOT_SIGNATURE_INVALID", "the log signature does not verify over the peak "
-                                                               "included_root produces (-00 §5.1 step 3)")
-        index, plen = walked[0]
-        return {"ok": True, "stage": None, "why": "MMR: log signature valid over the peak rebuilt from the node value and the path",
-                "alg": alg, "vds": VDS_MMR_SHA256, "root": peak.hex(), "leaf_index": index, "node_height": _mmr_height(index),
-                "index_bound": all(p > 0 for _, p in walked),   # -00 §11.1: an empty path does not bind the index
-                "payload_attached": False, "ignored_labels": sorted((k for k in ph if k not in _MMR_READ), key=repr)}
+                                                               "included_root produces (-01 §6.1 step 4)")
+        index, plen, _ = walked[0]
+        out = {"ok": True, "stage": None, "alg": alg, "vds": VDS_MMR_SHA256, "root": peak.hex(), "leaf_index": index,
+               "node_height": _mmr_height(index), "payload_attached": False,
+               "ignored_labels": sorted((k for k in ph if k not in _MMR_READ), key=repr)}
+        if entry_digest is None:
+            # a node value computed by -01 §4 or §9.2 binds its position whatever the path; one of a log still on -00
+            # (the leaf commitment left to the application) is bound by a non-empty path only
+            out.update(why="MMR: log signature valid over the peak rebuilt from the node value and the path",
+                       index_bound=all(p > 0 for _, p, _ in walked),
+                       ts_leaf_data_ignored=any(t for _, _, t in walked))
+        else:
+            out.update(why="MMR: log signature valid over the peak rebuilt from leaf_value(index, ts-leaf-data, "
+                           "entry-digest) and the path", index_bound=True)
+        return out
     except ImportError as e:
         return _refuse("BACKEND_MISSING", BACKEND_MISSING_WHY + f" ({e})"[:120])
     except Exception as e:  # noqa: BLE001
         return _refuse("MALFORMED_RECEIPT", f"{type(e).__name__}: {e}"[:200])
 
 
+def verify_mmr_entry(receipt: bytes, entry_digest: bytes, log_key, profile: str = "rfc9942") -> Dict:
+    """A COSE Receipt of inclusion of draft-ietf-scitt-receipts-mmr-profile-01 §6.1 for the entry whose entry-digest
+    (§4.1: SHA-256 of the entry's bytes; for a SCITT Signed Statement ccf_statement_digest) the caller computed."""
+    if not (isinstance(entry_digest, (bytes, bytearray)) and len(entry_digest) == 32):
+        return _refuse("ENTRY_DIGEST_INVALID", "an MMR_SHA256 entry-digest is 32 bytes (-01 §4.1)")
+    if _mmr_vds(receipt) is None:
+        return _refuse("VDS_NOT_MMR", "the protected header does not name vds 3 (MMR_SHA256)")
+    return _verify_mmr_inclusion(receipt, None, log_key, profile, entry_digest=entry_digest)
+
+
 def verify_mmr_consistency(receipt: bytes, log_key, trusted_size: int, trusted_accumulator: List[bytes],
                            profile: str = "rfc9942") -> Dict:
-    """A COSE Receipt of consistency of draft-ietf-scitt-receipts-mmr-profile-00 §7.1, from the trusted state
+    """A COSE Receipt of consistency of draft-ietf-scitt-receipts-mmr-profile-01 §8.1, from the trusted state
     (`trusted_size`, `trusted_accumulator`: the peaks, highest first; size 0 and [] is the empty tree). The trusted vds
     is MMR_SHA256, the one this verifier supports, so step 2 is `vds == 3`. On success `tree_size_2` and `accumulator`
     are the new trusted state (§7.1: it advances only forwards; a caller that holds a later state passes that one)."""
@@ -702,10 +749,10 @@ def verify_mmr_consistency(receipt: bytes, log_key, trusted_size: int, trusted_a
             return bad
         rp, ph, sig, alg, pub, proofs = got
         if L_TREE_SIZE_2 not in ph:
-            return _refuse("SIGNED_SIZE_MISSING", "the protected header has no tree-size-2 (-65933): MUST be rejected (-00 §7)")
+            return _refuse("SIGNED_SIZE_MISSING", "the protected header has no tree-size-2 (-65933): MUST be rejected (-01 §8)")
         signed = ph[L_TREE_SIZE_2]
         if type(signed) is not int or signed < 0:
-            return _refuse("SIGNED_SIZE_NOT_UINT", f"tree-size-2 {signed!r} is not an unsigned integer (-00 §7.1 step 1)")
+            return _refuse("SIGNED_SIZE_NOT_UINT", f"tree-size-2 {signed!r} is not an unsigned integer (-01 §8.1 step 1)")
         steps = []
         for k, pb in enumerate(proofs):
             try:
@@ -719,12 +766,12 @@ def verify_mmr_consistency(receipt: bytes, log_key, trusted_size: int, trusted_a
                 return _refuse("MALFORMED_PROOF", f"proof {k}: {e}"[:200])
         if signed != steps[-1][1]:
             return _refuse("SIGNED_SIZE_MISMATCH", f"protected tree-size-2 {signed} is not the last proof's "
-                                                   f"{steps[-1][1]} (-00 §7.1 step 3)")
+                                                   f"{steps[-1][1]} (-01 §8.1 step 3)")
         size, acc = trusted_size, list(trusted_accumulator)
         for k, (s1, s2, paths, right) in enumerate(steps):
             if s1 != size:
                 return _refuse("CHAIN_NOT_CONTIGUOUS", f"proof {k}: tree-size-1 {s1}, the state is at {size} "
-                                                       "(-00 §7.1 steps 4, 6.1)")
+                                                       "(-01 §8.1 steps 4, 6.1)")
             try:
                 roots, nright = mmr_consistent_roots(size, s2, acc, paths)
             except MmrShapeError as e:
@@ -735,7 +782,7 @@ def verify_mmr_consistency(receipt: bytes, log_key, trusted_size: int, trusted_a
             size, acc = s2, roots + right
         if not _verify_sig(alg, pub, _sig1(rp, b"".join(acc)), sig):
             return _refuse("CONSISTENCY_SIGNATURE_INVALID", "the log signature does not verify over the accumulator "
-                                                            f"of tree size {size} (-00 §7.1 step 7)")
+                                                            f"of tree size {size} (-01 §8.1 step 7)")
         return {"ok": True, "stage": None, "why": "MMR: log signature valid over the accumulator the proofs produce",
                 "alg": alg, "vds": VDS_MMR_SHA256, "tree_size_2": size, "accumulator": [h.hex() for h in acc],
                 "payload_attached": False, "ignored_labels": sorted((k for k in ph if k not in _MMR_READ), key=repr)}

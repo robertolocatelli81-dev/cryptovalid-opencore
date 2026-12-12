@@ -6,6 +6,12 @@ implementation (2026-10-03, vector exchange of the IETF AUDIT BoF preparation).
 Status: EXPERIMENTAL. Outside the maintained core of cryptovalid-opencore (README, "Core and experimental
 modules"): kept, installed and tested, no new scope is added here.
 
+It reads receipts of revision -12 only. -15 (read on 2026-12-12) is another format for a verifier: §3.1 keeps ES256,
+RS256 and HS256 and requires every other alg to be rejected (ML-DSA-65 moves to a separate pqSignature), §3 closes
+the schema at every level, the envelope alg must equal the signed one, §3.7 adds the statuses "errored" and
+"unobserved" and a second resultCommitment form, §3.3 makes attestationNonce required. A -15 receipt may be refused
+here, and a receipt this reader accepts may be one -15 refuses; following -15 would be new scope.
+
   §2    every digest and signed payload is over JCS (RFC 8785); digests are "sha256:" + lowercase hex; the
         evidenceRef canonicalization labels "jcs-rfc8785", "JCS", "jcs-json-v1" MUST all be accepted.
   §3    envelope: version 1; alg ES256 (64-byte r||s, RFC 7518), RS256 (RSASSA-PKCS1-v1_5/SHA-256), HS256 (HMAC-SHA-256,

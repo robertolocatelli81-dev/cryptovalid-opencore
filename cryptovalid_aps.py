@@ -20,9 +20,13 @@ revision that defines it, and none is silently substituted for another:
                          timestamp}, hashed as supplied, millisecond "Z" timestamp with a second from 00 through 59;
                          never to be presented as an action_ref. Since 0.28.1 it hashes by default nothing that
                          argentum-core or the APS SDK refuses for this label (declared reading, see the function).
-  Scope values of action_ref_v2: -04 §5.1 refers them to §4.2 ("Scope grants use ASCII colon-separated segments") and
-  forbids rejecting a scope "against a pattern this document does not state", while it still requires NFC, which an
-  ASCII value always is. Read here (declared, 2026-11-22): no scope is refused for not being ASCII colon segments.
+  Scope values of action_ref_v2: §5.1 refers each to §4.2 and forbids rejecting a scope "against a pattern this
+  document does not state". -04 §4.2 stated none ("Scope grants use ASCII colon-separated segments"), and up to 0.31.0
+  no scope was refused here for its form (declared reading of 2026-11-22). -06 §4.2 (read 2026-12-12) states one: "*",
+  or non-empty segments of ASCII characters other than ":" and "*" joined by ":", optionally ending ":*"; "a::b",
+  "a:", ":a" and "a*b" are named as not grants. Read here (declared, 2026-12-12): every scope_required value follows
+  that grammar, since §5.1 calls it "a scope string under Section 4.2"; the eight members and both hashes are the same
+  in -04 and -06 §5.1, §5.2.
   verify_accountability_record
                          the Accountability Record v0.1 of the APS conformance corpus (its README and JSON schema):
                          the schema rules (closed object, required members, consts, enum, patterns, types), Ed25519
@@ -123,6 +127,10 @@ def action_ref_native_01(obj: Dict[str, Any], reject_duplicate_scopes: bool = Fa
     return hashlib.sha256(jcs({**obj, "scopeRequired": scopes})).hexdigest(), scopes
 
 
+_SEG = r"[\x00-\x29\x2b-\x39\x3b-\x7f]+"           # -06 §4.2: ASCII other than ":" and "*", non-empty
+SCOPE_06 = re.compile(r"\*|%s(?::%s)*(?::\*)?" % (_SEG, _SEG))
+
+
 def payload_ref_v2(payload: Any) -> str:
     return hashlib.sha256(b"APS-ACTION-PAYLOAD-V1\x00" + jcs(payload)).hexdigest()
 
@@ -149,6 +157,9 @@ def action_ref_v2(obj: Dict[str, Any], payload: Any = None, empty_scope_permitte
         raise ApsError("-04 §5.1: an empty scope_required is permitted only by an applicable profile")
     for x in sc:
         _no_lone_surrogate(x, "-04 §5.1 scope")
+        if not SCOPE_06.fullmatch(x):
+            raise ApsError("-06 §4.2: a scope is \"*\" or non-empty ASCII segments without \":\" or \"*\" joined by "
+                           "\":\", optionally ending \":*\"")
     canon = sorted(set(unicodedata.normalize("NFC", x) for x in sc), key=lambda x: x.encode("utf-8"))
     if sc != canon:                      # the verifier does not normalise an untrusted wire object: it refuses it
         raise ApsError("-04 §5.1: non-canonical scope array (NFC, UTF-8 order, duplicate-free)")

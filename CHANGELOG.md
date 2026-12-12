@@ -9,6 +9,26 @@ run by the same author, not by a third party.
 
 ## 0.32.0 (2026-12-11): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
 
+- **APS scopes follow draft-pidlisnyi-aps-06 §4.2 (experimental module; verdicts change).** `action_ref_v2` refuses a
+  `scope_required` value that is not `"*"` or non-empty ASCII segments without `:` and `*` joined by `:`, optionally
+  ending `:*` (-06 names "a::b", "a:", ":a" and "a*b" as not grants). -04, which 0.31.0 followed, stated no grammar,
+  and no scope was refused for its form; a non-ASCII scope such as `"caf\u00e9"`, taken until 0.31.0, is refused now.
+  The eight members and both hashes are the same in -04 and -06. Declared reading: §5.1 calls each value "a scope
+  string under Section 4.2", whose grammar is written for grants.
+- **Vaara receipts: revision -12 only, now said so.** -15 (2026-12-12) keeps ES256, RS256, HS256 and requires every
+  other alg to be rejected, closes the schema, adds statuses: another format for a verifier. The experimental module
+  takes no new scope, so it reads -12 as before; its docstring and the README name the revision.
+- **Sources reviewed on 2026-12-12** (SOURCES.json): mmr-profile -01, bryce -05 (its replacement), APS -06, Vaara -15
+  (read, not followed), krausz -04 and SD-JWT VC -28 (the sections cited are unchanged), fonti.py of
+  omega-nucleo-comune 0.3.0. SoftHSM2 moved (ad79831): not taken yet, it is built in the Windows CI.
+- **MMR receipts follow draft-ietf-scitt-receipts-mmr-profile-01 (2026-11-29; SPEC §28 revised).** New
+  `verify_mmr_entry(receipt, entry_digest, log_key)`: the leaf value is `mmr_leaf_value` of the proof's index, its
+  ts-leaf-data and the entry-digest the caller computed (-01 §4.3, §6.1: never taken from the receipt), checked
+  against the four values of Appendix A. An inclusion proof may carry a third element, ts-leaf-data, a non-empty bstr
+  (§5); one with an empty or non-bstr third element, or more elements, is refused. Verdicts change: a proof whose index
+  height plus path length exceeds 62 is refused (§6.1 step 2; it was refused only past 64 hashes), so a node 63 high
+  such as index 2^64 - 2 no longer verifies. `verify_receipt` with a node value keeps working, and reports
+  `ts_leaf_data_ignored`. Citations moved to the section numbers of -01. `test_mmr_profile01_20261212.py`.
 - **Composite layer (SPEC §34) in five languages.** `signer.py` and the Go verifier checked it in 0.31.0; the others
   counted it, and a ledger with a broken composite signature was PASS there. Since this release the JavaScript, Java
   and Rust verifiers check it, with the reasons of `signer.py`, on every entry when any entry carries it, and take the

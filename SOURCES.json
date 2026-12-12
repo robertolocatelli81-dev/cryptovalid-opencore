@@ -33,7 +33,7 @@
       "id": "d-ietf-scitt-receipts-mmr-profile",
       "kind": "ietf-draft",
       "ref": "draft-ietf-scitt-receipts-mmr-profile",
-      "pinned": "00 Active",
+      "pinned": "01 Active",
       "why": "MMR receipts (cryptovalid_cose_receipts.py, SPEC_EVIDENCE_FORMAT.md)"
     },
     {
@@ -47,8 +47,8 @@
       "id": "d-krausz-verification-state",
       "kind": "ietf-draft",
       "ref": "draft-krausz-verification-state",
-      "pinned": "03 Active",
-      "why": "verification state and K1-K4 (SPEC_EVIDENCE_FORMAT.md)"
+      "pinned": "04 Active",
+      "why": "verification state and K1-K4 (SPEC_EVIDENCE_FORMAT.md); -04 read 2026-12-12: the sections cited, written from -03, are unchanged"
     },
     {
       "id": "d-irtf-cfrg-bls-signature",
@@ -75,35 +75,35 @@
       "id": "d-bryce-cose-receipts-mmr-profile",
       "kind": "ietf-draft",
       "ref": "draft-bryce-cose-receipts-mmr-profile",
-      "pinned": "04 Replaced",
+      "pinned": "05 Replaced",
       "why": "MMR receipts, the individual draft (SPEC_EVIDENCE_FORMAT.md)"
     },
     {
       "id": "d-pidlisnyi-aps",
       "kind": "ietf-draft",
       "ref": "draft-pidlisnyi-aps",
-      "pinned": "01 Active",
-      "why": "APS (cryptovalid_aps.py)"
+      "pinned": "06 Active",
+      "why": "APS (cryptovalid_aps.py): action_ref_v2 and external_action_ref of -04 §5.1, §5.2 (unchanged in -06), scope grammar of -06 §4.2"
     },
     {
       "id": "d-ietf-oauth-sd-jwt-vc",
       "kind": "ietf-draft",
       "ref": "draft-ietf-oauth-sd-jwt-vc",
-      "pinned": "27 Active",
-      "why": "SD-JWT VC (cryptovalid_sri.py)"
+      "pinned": "28 Active",
+      "why": "SD-JWT VC (cryptovalid_sri.py); -28 read 2026-12-12: the section cited, written from -27, is unchanged"
     },
     {
       "id": "d-sirkkavaara-vaara-receipt",
       "kind": "ietf-draft",
       "ref": "draft-sirkkavaara-vaara-receipt",
-      "pinned": "12 Active",
-      "why": "Vaara receipts (cryptovalid_vaara_receipt.py)"
+      "pinned": "15 Active",
+      "why": "Vaara receipts (cryptovalid_vaara_receipt.py) of revision -12 only; -15 read 2026-12-12, not followed (its docstring)"
     },
     {
       "id": "omega-nucleo-fonti",
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
-      "pinned": "58268c0b80fc66f3bd18c433619b5de7e36a5261",
+      "pinned": "7f2abea28a98e2c5972e202340a13456ccaf144d",
       "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
     }
   ]
