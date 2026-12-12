@@ -217,7 +217,7 @@ jobs:
           if [ "$RUNNER_ARCH" = ARM64 ]; then msi=OpenSC-0.27.1_arm64.msi; sum=16e058da0b056540e8d4bc452eb5d64bff0e6a94371c692a3fd087c19f39a08a
           else msi=OpenSC-0.27.1_x64.msi; sum=88ea45e848063ff5f3594a457b7f023223472eae9c9c543f8035f7689bb7b319; fi
           f="$RUNNER_TEMP/$msi"
-          curl -sSfL -o "$f" "https://github.com/OpenSC/OpenSC/releases/download/0.27.1/$msi"
+          curl -sSfL --retry 5 --retry-delay 15 -o "$f" "https://github.com/OpenSC/OpenSC/releases/download/0.27.1/$msi"
           echo "$sum  $f" | sha256sum -c -
           log="$RUNNER_TEMP/opensc-msi.log"
           powershell -NoProfile -Command "\$p = Start-Process msiexec -ArgumentList '/i','$(cygpath -w "$f")','/qn','/norestart','/l*v','$(cygpath -w "$log")' -Wait -PassThru; exit \$p.ExitCode"
@@ -295,7 +295,7 @@ jobs:
           CV_REQUIRE_COMPOSITE: "1"
         run: |
           if command -v sha256sum > /dev/null; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
-          curl -sSfL -o "$RUNNER_TEMP/bcprov.jar" https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar
+          curl -sSfL --retry 5 --retry-delay 15 -o "$RUNNER_TEMP/bcprov.jar" https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar
           echo "12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa  $RUNNER_TEMP/bcprov.jar" | ${SHA256} -c -
           CV_BCPROV_JAR="$RUNNER_TEMP/bcprov.jar" python test_composite_cross_20261208.py
           cargo test --release --locked --manifest-path verifiers/rust-composite/Cargo.toml
@@ -390,7 +390,7 @@ jobs:
           CV_REQUIRE_BCPROV: "1"
           CV_REQUIRE_COMPOSITE: "1"
         run: |
-          curl -sSfL -o "$RUNNER_TEMP/bcprov.jar" https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar
+          curl -sSfL --retry 5 --retry-delay 15 -o "$RUNNER_TEMP/bcprov.jar" https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar
           echo "12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa  $RUNNER_TEMP/bcprov.jar" | sha256sum -c -
           CV_BCPROV_JAR="$RUNNER_TEMP/bcprov.jar" python3 test_composite_cross_20261208.py
           cargo test --release --locked --manifest-path verifiers/rust-composite/Cargo.toml
