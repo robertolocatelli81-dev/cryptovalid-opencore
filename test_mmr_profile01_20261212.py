@@ -127,6 +127,47 @@ class Entries(unittest.TestCase):
         self.assertTrue(out["ok"], out)
         self.assertIs(out["ts_leaf_data_ignored"], True)
 
+    def test_one_receipt_proves_several_nodes_under_its_peak(self):
+        """-01 §6: inclusion-proofs in increasing order of "the position of the node each proves"."""
+        log, by_peak = self.log, {}
+        for n in range(len(log.entries)):
+            i = log.leaf_index[n]
+            path = [log.db[j] for j in inclusion_proof_path(i, len(log.db) - 1)]
+            by_peak.setdefault(C.mmr_included_root(i, log.db[i], path), []).append(
+                (n, [i, path] + ([log.ts[i]] if i in log.ts else [])))
+        peak, two = next((p, v[:2]) for p, v in by_peak.items() if len(v) >= 2)
+        pb = R.cbor_encode({1: log.alg, 395: 3})
+
+        def rc(contents):
+            return b"\xd2" + R.cbor_encode([pb, {396: {-1: [R.cbor_encode(c) for c in contents]}}, None,
+                                            log.sign(pb, peak)])
+        both = rc([c for _, c in two])
+        for n, c in two:
+            out = C.verify_mmr_entry(both, H(log.entries[n]), log.pem)
+            self.assertTrue(out["ok"], (n, out))
+            self.assertEqual((out["leaf_index"], out["proofs_of_other_nodes"]), (c[0], 1))
+            self.assertTrue(C.verify_receipt(both, log.db[c[0]], log.pem)["ok"])
+        other = next(n for n in range(len(log.entries)) if n not in (two[0][0], two[1][0]))
+        self.assertEqual(C.verify_mmr_entry(both, H(log.entries[other]), log.pem)["stage"],
+                         "INCLUSION_ROOT_SIGNATURE_INVALID")
+        n, c = two[0]
+        self.assertEqual(C.verify_mmr_entry(rc([c, [c[0], c[1][:-1]] + c[2:]]), H(log.entries[n]), log.pem)["stage"],
+                         "PROOFS_DISAGREE")
+
+    def test_the_node_value_path_reads_the_third_element_too(self):
+        log, n = self.log, 3
+        i = log.leaf_index[n]
+        path = [log.db[j] for j in inclusion_proof_path(i, len(log.db) - 1)]
+        for third in (1, "x", [b"x"], True, b""):
+            out = C.verify_receipt(log.receipt(n, encode=[i, path, third]), log.db[i], log.pem)
+            self.assertEqual(out["stage"], "MALFORMED_PROOF", (third, out))
+        pb = R.cbor_encode({1: log.alg, 395: 3})
+        two = b"\xd2" + R.cbor_encode([pb, {396: {-1: [R.cbor_encode([i, path, log.ts[i]]), R.cbor_encode([i, path])]}},
+                                        None, log.sign(pb, C.mmr_included_root(i, log.db[i], path))])
+        out = C.verify_receipt(two, log.db[i], log.pem)
+        self.assertTrue(out["ok"], out)
+        self.assertIs(out["ts_leaf_data_ignored"], True)      # any proof that carries it, not every one
+
     def test_random_receipts_never_verify_another_entry(self):
         rnd, log = random.Random(1212), self.log
         for _ in range(200):

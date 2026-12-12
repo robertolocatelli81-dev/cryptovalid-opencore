@@ -43,3 +43,7 @@ updates:
       - "/verifiers/rust-composite"
     schedule:
       interval: weekly
+  - package-ecosystem: swift
+    directory: "/verifiers/swift"
+    schedule:
+      interval: weekly

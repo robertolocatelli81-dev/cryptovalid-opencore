@@ -21,12 +21,13 @@ revision that defines it, and none is silently substituted for another:
                          never to be presented as an action_ref. Since 0.28.1 it hashes by default nothing that
                          argentum-core or the APS SDK refuses for this label (declared reading, see the function).
   Scope values of action_ref_v2: §5.1 refers each to §4.2 and forbids rejecting a scope "against a pattern this
-  document does not state". -04 §4.2 stated none ("Scope grants use ASCII colon-separated segments"), and up to 0.31.0
-  no scope was refused here for its form (declared reading of 2026-11-22). -06 §4.2 (read 2026-12-12) states one: "*",
+  document does not state". -04 §4.2 wrote "Scope grants use ASCII colon-separated segments" and allowed a wildcard
+  only as "*" or a terminal ":*"; up to 0.31.0 no scope was refused here for its form (declared reading of 2026-11-22). -06 §4.2 (read 2026-12-12) states one: "*",
   or non-empty segments of ASCII characters other than ":" and "*" joined by ":", optionally ending ":*"; "a::b",
   "a:", ":a" and "a*b" are named as not grants. Read here (declared, 2026-12-12): every scope_required value follows
   that grammar, since §5.1 calls it "a scope string under Section 4.2"; the eight members and both hashes are the same
-  in -04 and -06 §5.1, §5.2.
+  in -04 and -06 §5.1, §5.2. The author's SDK (agent-passport-system 70def97, read 2026-12-12) checks the grammar on
+  grants only, not on scope_required: an action_ref it computes may be refused here.
   verify_accountability_record
                          the Accountability Record v0.1 of the APS conformance corpus (its README and JSON schema):
                          the schema rules (closed object, required members, consts, enum, patterns, types), Ed25519

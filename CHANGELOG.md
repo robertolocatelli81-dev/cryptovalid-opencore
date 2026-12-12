@@ -11,11 +11,14 @@ run by the same author, not by a third party.
 
 - **APS scopes follow draft-pidlisnyi-aps-06 §4.2 (experimental module; verdicts change).** `action_ref_v2` refuses a
   `scope_required` value that is not `"*"` or non-empty ASCII segments without `:` and `*` joined by `:`, optionally
-  ending `:*` (-06 names "a::b", "a:", ":a" and "a*b" as not grants). -04, which 0.31.0 followed, stated no grammar,
-  and no scope was refused for its form; a non-ASCII scope such as `"caf\u00e9"`, taken until 0.31.0, is refused now.
-  The eight members and both hashes are the same in -04 and -06. Declared reading: §5.1 calls each value "a scope
-  string under Section 4.2", whose grammar is written for grants.
-- **Vaara receipts: revision -12 only, now said so.** -15 (2026-12-12) keeps ES256, RS256, HS256 and requires every
+  ending `:*` (-06 names "a::b", "a:", ":a" and "a*b" as not grants). -04 §4.2 named ASCII colon-separated segments
+  and a wildcard only as `"*"` or a terminal `":*"`, without saying that a segment is non-empty; 0.31.0 refused no
+  scope for its form (declared reading of 2026-11-22), so `"caf\u00e9"`, `"a*b"` and `"a::b"`, taken until 0.31.0,
+  are refused now. The eight members and both hashes are the same in -04 and -06. Declared reading: §5.1 calls each
+  value "a scope string under Section 4.2", whose grammar is written for grants. The SDK of the draft's author
+  (agent-passport-system 70def97, read on 2026-12-12) applies that grammar to grants only: for `scope_required` it
+  checks NFC, order and uniqueness, so it computes an action_ref over a scope this module refuses.
+- **Vaara receipts: revision -12 only, now said so.** -15 (2026-10-31, read on 2026-12-12) keeps ES256, RS256, HS256 and requires every
   other alg to be rejected, closes the schema, adds statuses: another format for a verifier. The experimental module
   takes no new scope, so it reads -12 as before; its docstring and the README name the revision.
 - **Sources reviewed on 2026-12-12** (SOURCES.json): mmr-profile -01, bryce -05 (its replacement), APS -06, Vaara -15
@@ -28,7 +31,9 @@ run by the same author, not by a third party.
   (§5); one with an empty or non-bstr third element, or more elements, is refused. Verdicts change: a proof whose index
   height plus path length exceeds 62 is refused (§6.1 step 2; it was refused only past 64 hashes), so a node 63 high
   such as index 2^64 - 2 no longer verifies. `verify_receipt` with a node value keeps working, and reports
-  `ts_leaf_data_ignored`. Citations moved to the section numbers of -01. `test_mmr_profile01_20261212.py`.
+  `ts_leaf_data_ignored`. A receipt that proves several nodes under its peak (§6) verifies for each of them, with
+  `proofs_of_other_nodes`; until 0.31.0 it was `PROOFS_DISAGREE`. Citations moved to the section numbers of -01.
+  `test_mmr_profile01_20261212.py`.
 - **Composite layer (SPEC §34) in five languages.** `signer.py` and the Go verifier checked it in 0.31.0; the others
   counted it, and a ledger with a broken composite signature was PASS there. Since this release the JavaScript, Java
   and Rust verifiers check it, with the reasons of `signer.py`, on every entry when any entry carries it, and take the
@@ -130,11 +135,12 @@ run by the same author, not by a third party.
   besides macOS 26 and Windows;
   ruff (unused and undefined names) on every push. Unused imports are removed from 42 files.
 - **It updates itself (it proposes, it does not apply).** Dependabot every week for the Actions, pip (root, `.github`,
-  `tools`), npm (`verifiers/js`), Go (`verifiers/go`, the two oracles) and Cargo (`verifiers/rust`,
-  `verifiers/rust-composite`); the governance workflow also runs every Monday; `SOURCES.json` lists the sources this
+  `tools`), npm (`verifiers/js`), Go (`verifiers/go`, the two oracles), Cargo (`verifiers/rust`,
+  `verifiers/rust-composite`) and Swift (`verifiers/swift`); the governance workflow also runs every Monday; `SOURCES.json` lists the sources this
   work has pinned (the IETF drafts it reads, gitleaks, OpenSC, SoftHSM2) and `.github/workflows/sources-drift.yml`
-  checks them every Monday with `fonti.py` of omega-nucleo-comune. On 2026-12-12 seven had moved since the revision
-  this release reads; they are listed by the job, old -> new, and each update is a change of its own.
+  checks them every Monday with `fonti.py` of omega-nucleo-comune. On 2026-12-12 seven had moved since the revisions
+  pinned until then: six were read the same day and are pinned at their new revision ("Sources reviewed" above);
+  SoftHSM2 is the one the job lists, old -> new, until its update, which is a change of its own.
 
 ## 0.31.0 (2026-12-08): verdicts change — an entry may carry a composite signature of RFC 10073 (SPEC v0.18 §34)
 

@@ -77,10 +77,10 @@ class TestActionRefs(unittest.TestCase):
         # -06 §4.2 (read 2026-12-12): a scope is "*" or ASCII segments; up to 0.31.0 these non-ASCII scopes were taken
         with self.assertRaises(A.ApsError):
             A.action_ref_v2(v2(scope_required=["\ue000", "\U0001F600"]))
-        for ok in (["*"], ["a"], ["a:*"], ["a:b:*", "commerce:read"], ["a b"], ["*", "a"]):
+        for ok in (["*"], ["a"], ["a:*"], ["a:b:*", "commerce:read"], ["a b"], ["*", "a"], ["\x00", "\x7f"]):
             with self.subTest(ok=ok):
                 self.assertTrue(A.action_ref_v2(v2(scope_required=ok)))
-        for bad in ("a::b", "a:", ":a", "a*b", "*:a", "a:*:b", "caf\u00e9", "a:\u00e9", "**", ":*", "a:**"):
+        for bad in ("a::b", "a:", ":a", "a*b", "*:a", "a:*:b", "caf\u00e9", "a:\u00e9", "**", ":*", "a:**", "a:*:*", "\x80"):
             with self.subTest(bad=bad):
                 with self.assertRaises(A.ApsError):
                     A.action_ref_v2(v2(scope_required=[bad]))

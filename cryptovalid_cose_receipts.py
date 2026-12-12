@@ -677,7 +677,7 @@ def _verify_mmr_inclusion(receipt: bytes, entry: Optional[bytes], log_key, profi
                 return _refuse("ENTRY_NOT_A_NODE_VALUE", f"an MMR_SHA256 entry is a 32-byte node value, not {len(node)} bytes")
         elif not (isinstance(entry_digest, (bytes, bytearray)) and len(entry_digest) == 32):
             return _refuse("ENTRY_DIGEST_INVALID", "an MMR_SHA256 entry-digest is 32 bytes (-01 §4.1)")
-        peaks, walked = set(), []
+        peaks, walked = {}, []
         for k, pb in enumerate(proofs):
             try:
                 dec = R.cbor_decode(pb)
@@ -691,26 +691,31 @@ def _verify_mmr_inclusion(receipt: bytes, entry: Optional[bytes], log_key, profi
                     raise ValueError(f"index height {_mmr_height(dec[0])} plus path length {len(path)} exceeds "
                                      f"{_MMR_MAX_PEAK_HEIGHT} (-01 §6.1 step 2)")
                 value = node if entry_digest is None else mmr_leaf_value(dec[0], ts, entry_digest)
-                peaks.add(mmr_included_root(dec[0], value, path))
+                walked.append((dec[0], len(path), len(dec) == 3, mmr_included_root(dec[0], value, path)))
             except ValueError as e:
                 return _refuse("MALFORMED_PROOF", f"proof {k}: {e}"[:200])
-            walked.append((dec[0], len(path), len(dec) == 3))
-        if len(peaks) != 1:     # one detached payload is signed: a proof for another peak is unverified material
-            return _refuse("PROOFS_DISAGREE", "the inclusion proofs do not produce the same peak")
-        peak = peaks.pop()
-        if not _verify_sig(alg, pub, _sig1(rp, peak), sig):
+        for idx, _, _, pk in walked:
+            peaks.setdefault(idx, pk)
+            if peaks[idx] != pk:   # two proofs of one node give two peaks: one of them is unverified material
+                return _refuse("PROOFS_DISAGREE", f"two inclusion proofs of index {idx} produce different peaks")
+        # -01 §6: one receipt may carry the proofs of several nodes under its one signed peak, in increasing order of
+        # "the node each proves"; the value is taken at each index, and the node is the one whose peak is signed
+        peak = next((pk for pk in dict.fromkeys(peaks.values()) if _verify_sig(alg, pub, _sig1(rp, pk), sig)), None)
+        if peak is None:
             return _refuse("INCLUSION_ROOT_SIGNATURE_INVALID", "the log signature does not verify over the peak "
                                                                "included_root produces (-01 §6.1 step 4)")
-        index, plen, _ = walked[0]
+        others = sum(1 for w in walked if w[3] != peak)
+        walked = [w for w in walked if w[3] == peak]
+        index, plen, _, _ = walked[0]
         out = {"ok": True, "stage": None, "alg": alg, "vds": VDS_MMR_SHA256, "root": peak.hex(), "leaf_index": index,
                "node_height": _mmr_height(index), "payload_attached": False,
-               "ignored_labels": sorted((k for k in ph if k not in _MMR_READ), key=repr)}
+               "ignored_labels": sorted((k for k in ph if k not in _MMR_READ), key=repr), "proofs_of_other_nodes": others}
         if entry_digest is None:
             # a node value computed by -01 §4 or §9.2 binds its position whatever the path; one of a log still on -00
             # (the leaf commitment left to the application) is bound by a non-empty path only
             out.update(why="MMR: log signature valid over the peak rebuilt from the node value and the path",
-                       index_bound=all(p > 0 for _, p, _ in walked),
-                       ts_leaf_data_ignored=any(t for _, _, t in walked))
+                       index_bound=all(p > 0 for _, p, _, _ in walked),
+                       ts_leaf_data_ignored=any(t for _, _, t, _ in walked))
         else:
             out.update(why="MMR: log signature valid over the peak rebuilt from leaf_value(index, ts-leaf-data, "
                            "entry-digest) and the path", index_bound=True)

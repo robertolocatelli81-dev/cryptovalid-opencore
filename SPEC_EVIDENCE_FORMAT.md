@@ -2792,8 +2792,11 @@ be revised against it.
    §4.3, checked against the four values of Appendix A; `verify_receipt(receipt, node_value, log_key)` takes the
    32-byte node value the caller already holds and uses it for every proof (§6.1: verification is the same for every
    node), reporting `ts_leaf_data_ignored`. `included_root` gives the peak, and the log signature is checked over it.
-   Every proof must be well formed and give the same peak, since one payload is signed (`PROOFS_DISAGREE`; the
-   draft speaks of one proof). The result reports `node_height` and `index_bound`: true through `verify_mmr_entry`,
+   Every proof must be well formed. A receipt may carry the proofs of several nodes under its one signed peak (§6:
+   "in increasing order of the position of the node each proves"): the value is taken at each proof's index, the
+   receipt verifies when the signature verifies over the peak of one of them, and the others are counted in
+   `proofs_of_other_nodes`; two proofs of one index that give different peaks are `PROOFS_DISAGREE`. The order of
+   the proofs is not checked (§6: "not a condition for verifying"). The result reports `node_height` and `index_bound`: true through `verify_mmr_entry`,
    since a -01 leaf value holds its position (§4); through `verify_receipt`, false when a path is empty, since a node
    value of a log still on -00 (leaf commitment left to the application) is not bound by an empty path. A `vdp`
    holding only `-2` is a receipt of consistency (`OTHER_RECEIPT_KIND`).
