@@ -1,0 +1,110 @@
+{
+  "format": "omega-sources/1",
+  "sources": [
+    {
+      "id": "gitleaks",
+      "kind": "github-release",
+      "ref": "gitleaks/gitleaks",
+      "pinned": "v8.30.1",
+      "why": "secret scan of every push (.github/workflows, release binary and checksum pinned)"
+    },
+    {
+      "id": "opensc",
+      "kind": "github-release",
+      "ref": "OpenSC/OpenSC",
+      "pinned": "0.27.1",
+      "why": "OpenSC MSI of the Windows HSM tests (sha256 pinned in the CI)"
+    },
+    {
+      "id": "softhsm2",
+      "kind": "github-commit",
+      "ref": "softhsm/SoftHSMv2@main",
+      "pinned": "13e6e86b83748fef74046dbf0c91f664b7acc1c3",
+      "why": "SoftHSM2 built for the Windows HSM tests (commit pinned in the CI)"
+    },
+    {
+      "id": "d-farley-acta-signed-receipts",
+      "kind": "ietf-draft",
+      "ref": "draft-farley-acta-signed-receipts",
+      "pinned": "04 Active",
+      "why": "ACTA signed receipts read by cryptovalid_acta.py"
+    },
+    {
+      "id": "d-ietf-scitt-receipts-mmr-profile",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-scitt-receipts-mmr-profile",
+      "pinned": "00 Active",
+      "why": "MMR receipts (cryptovalid_cose_receipts.py, SPEC_EVIDENCE_FORMAT.md)"
+    },
+    {
+      "id": "d-ietf-scitt-receipts-ccf-profile",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-scitt-receipts-ccf-profile",
+      "pinned": "06 Active",
+      "why": "CCF receipts (cryptovalid_cose_receipts.py)"
+    },
+    {
+      "id": "d-krausz-verification-state",
+      "kind": "ietf-draft",
+      "ref": "draft-krausz-verification-state",
+      "pinned": "03 Active",
+      "why": "verification state and K1-K4 (SPEC_EVIDENCE_FORMAT.md)"
+    },
+    {
+      "id": "d-irtf-cfrg-bls-signature",
+      "kind": "ietf-draft",
+      "ref": "draft-irtf-cfrg-bls-signature",
+      "pinned": "07 Active",
+      "why": "BLS of drand beacons (cryptovalid_drand.py)"
+    },
+    {
+      "id": "d-dogru-cedulon-decision-profile",
+      "kind": "ietf-draft",
+      "ref": "draft-dogru-cedulon-decision-profile",
+      "pinned": "04 Active",
+      "why": "Cedulon decision profile (cryptovalid_cedulon.py)"
+    },
+    {
+      "id": "d-dogru-cedulon",
+      "kind": "ietf-draft",
+      "ref": "draft-dogru-cedulon",
+      "pinned": "09 Replaced",
+      "why": "Cedulon (cryptovalid_cedulon.py)"
+    },
+    {
+      "id": "d-bryce-cose-receipts-mmr-profile",
+      "kind": "ietf-draft",
+      "ref": "draft-bryce-cose-receipts-mmr-profile",
+      "pinned": "04 Replaced",
+      "why": "MMR receipts, the individual draft (SPEC_EVIDENCE_FORMAT.md)"
+    },
+    {
+      "id": "d-pidlisnyi-aps",
+      "kind": "ietf-draft",
+      "ref": "draft-pidlisnyi-aps",
+      "pinned": "01 Active",
+      "why": "APS (cryptovalid_aps.py)"
+    },
+    {
+      "id": "d-ietf-oauth-sd-jwt-vc",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-oauth-sd-jwt-vc",
+      "pinned": "27 Active",
+      "why": "SD-JWT VC (cryptovalid_sri.py)"
+    },
+    {
+      "id": "d-sirkkavaara-vaara-receipt",
+      "kind": "ietf-draft",
+      "ref": "draft-sirkkavaara-vaara-receipt",
+      "pinned": "12 Active",
+      "why": "Vaara receipts (cryptovalid_vaara_receipt.py)"
+    },
+    {
+      "id": "omega-nucleo-fonti",
+      "kind": "github-commit",
+      "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
+      "pinned": "58268c0b80fc66f3bd18c433619b5de7e36a5261",
+      "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
+    }
+  ]
+}

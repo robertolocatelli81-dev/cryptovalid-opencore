@@ -1,4 +1,6 @@
-# Weekly update proposals for the pinned GitHub Actions, the Python dependencies and the crates of verifiers/rust-composite (each one a pull request to review).
+# Self-updating (Roberto's rule of 2026-12-12): every week Dependabot proposes, as pull requests that the CI
+# tests, the new versions of the pinned GitHub Actions and of the dependencies of every folder with a manifest.
+# Nothing is merged by itself: a pin changes only after review (pins by hash are re-measured with their tests).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -17,10 +19,27 @@ updates:
         patterns:
           - "github/codeql-action*"
   - package-ecosystem: pip
-    directory: /
+    directories:
+      - "/"
+      - "/.github"
+      - "/tools"
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directories:
+      - "/verifiers/js"
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directories:
+      - "/verifiers/go"
+      - "/verifiers/note_oracle"
+      - "/verifiers/tile_oracle"
     schedule:
       interval: weekly
   - package-ecosystem: cargo
-    directory: /verifiers/rust-composite
+    directories:
+      - "/verifiers/rust"
+      - "/verifiers/rust-composite"
     schedule:
       interval: weekly

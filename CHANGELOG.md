@@ -109,6 +109,12 @@ run by the same author, not by a third party.
 - **CI:** Linux and Windows on ARM64, macOS 15 (ARM64) and macOS on Intel (15 and 26, cryptography built from source)
   besides macOS 26 and Windows;
   ruff (unused and undefined names) on every push. Unused imports are removed from 42 files.
+- **It updates itself (it proposes, it does not apply).** Dependabot every week for the Actions, pip (root, `.github`,
+  `tools`), npm (`verifiers/js`), Go (`verifiers/go`, the two oracles) and Cargo (`verifiers/rust`,
+  `verifiers/rust-composite`); the governance workflow also runs every Monday; `SOURCES.json` lists the sources this
+  work has pinned (the IETF drafts it reads, gitleaks, OpenSC, SoftHSM2) and `.github/workflows/sources-drift.yml`
+  checks them every Monday with `fonti.py` of omega-nucleo-comune. On 2026-12-12 seven had moved since the revision
+  this release reads; they are listed by the job, old -> new, and each update is a change of its own.
 
 ## 0.31.0 (2026-12-08): verdicts change — an entry may carry a composite signature of RFC 10073 (SPEC v0.18 §34)
 
