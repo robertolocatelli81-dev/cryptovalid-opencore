@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	filippo.io/sunlight v0.10.3-0.20261112180100-5eed85d78c10
 	filippo.io/torchwood v0.10.1-0.20261024135344-1c05157b1fd2
-	golang.org/x/mod v0.41.0
+	golang.org/x/mod v0.44.0
 )
 
 require (
