@@ -2756,7 +2756,7 @@ Written before `action.yml`. `uses: robertolocatelli81-dev/cryptovalid-opencore@
    wheel that was verified.
 Inputs reach the scripts only through environment variables. Not done by the action: pinning the PyPI dependency by
 hash, and any check of the evidence beyond what `cryptovalid-verify` does with the given arguments.
-## 28. COSE Receipts of an MMR, vds 3 (NORMATIVE since v0.15, 2026-11-23; revised against -01 in v0.32, 2026-12-12)
+## 28. COSE Receipts of an MMR, vds 3 (NORMATIVE since v0.15, 2026-11-23; revised against -01 on 2026-12-12, in the text of v0.19 released with cryptovalid 0.32.0)
 
 `cryptovalid_cose_receipts.py` (experimental module) verifies the COSE Receipts of RFC 9942 for vds 1 (RFC9162_SHA256)
 and vds 2 (CCF, draft-ietf-scitt-receipts-ccf-profile-06). This section adds the verifiable data structure of
