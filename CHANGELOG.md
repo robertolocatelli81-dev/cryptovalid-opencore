@@ -7,6 +7,13 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## Unreleased
+
+- **CI: SoftHSM2 for the Windows HSM tests is built at `ad79831` (was `13e6e86`).** sources-drift (run 49083748242)
+  listed the move: 53 commits, still version 2.7.0, among them fixes for a crash in C_SignInit/C_VerifyInit with the
+  wrong key type (#854), a leak and use-after-free of session objects on close (#875) and misaligned reads of
+  attributes (#860, #861, #865). The cache key carries the commit, so the module is rebuilt.
+
 ## 0.32.0 (2026-12-13): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
 
 - **APS scopes follow draft-pidlisnyi-aps-06 §4.2 (experimental module; verdicts change).** `action_ref_v2` refuses a
