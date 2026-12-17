@@ -9,6 +9,11 @@ run by the same author, not by a third party.
 
 ## Unreleased
 
+- **CCF receipts: draft-ietf-scitt-receipts-ccf-profile-07 (2026-12-16).** sources-drift (run 49437949322) listed
+  the move from -06. Compared on 2026-12-17: the leaf's `internal-evidence` is renamed `revealable-evidence`, the leaf
+  is the same CBOR array, figures 1-11 and the verification algorithms are those of -06, and the new section 8
+  (Operational Considerations) asks nothing of a Verifier. `cryptovalid_cose_receipts.py` cites -07; its code is
+  unchanged, and so are its verdicts.
 - **CI: SoftHSM2 for the Windows HSM tests is built at `ad79831` (was `13e6e86`).** sources-drift (run 49083748242)
   listed the move: 53 commits, still version 2.7.0, among them fixes for a crash in C_SignInit/C_VerifyInit with the
   wrong key type (#854), a leak and use-after-free of session objects on close (#875) and misaligned reads of

@@ -40,7 +40,7 @@
       "id": "d-ietf-scitt-receipts-ccf-profile",
       "kind": "ietf-draft",
       "ref": "draft-ietf-scitt-receipts-ccf-profile",
-      "pinned": "06 Active",
+      "pinned": "07 Active",
       "why": "CCF receipts (cryptovalid_cose_receipts.py)"
     },
     {
