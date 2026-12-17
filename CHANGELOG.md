@@ -26,7 +26,8 @@ run by the same author, not by a third party.
   source; on 2026-12-15 (run 49402381004) the download of automake from gnu.org timed out and failed the job.
   On 2026-12-17 (run 49987829616, macos-26-intel, Python 3.14) all three tries timed out on ftp.gnu.org: the automake
   tarball is now put in Homebrew's cache first from mirrors.kernel.org, mirror.csclub.uwaterloo.ca or ftp.gnu.org, kept only
-  when its SHA-256 is the one of Homebrew's formula (Homebrew checks it again); with none of them it downloads it as before.
+  when its SHA-256 is the one of Homebrew's formula (Homebrew checks it again); with none of them, or if the formula
+  cannot be read, it downloads it as before.
 
 ## 0.32.0 (2026-12-13): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
 

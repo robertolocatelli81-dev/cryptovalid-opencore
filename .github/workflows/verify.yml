@@ -183,18 +183,24 @@ jobs:
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"    # need newer, not the installed formulae that depend on those
         run: |
           # On Intel, automake (a build dependency of softhsm) is built from source and its tarball comes from
-          # ftpmirror.gnu.org; on 2026-12-15 and 2026-12-17 the runner reached ftp.gnu.org only to time out, three
-          # tries in a row. The tarball is put in Homebrew's cache first from another GNU mirror, kept only if its
-          # SHA-256 is the formula's; Homebrew checks it again, and downloads it itself when the cache is empty.
-          if [ "$(uname -m)" = x86_64 ]; then
-            read -r url sum < <(brew info --json=v2 automake | python3 -c 'import json,sys; u=json.load(sys.stdin)["formulae"][0]["urls"]["stable"]; print(u["url"], u["checksum"])')
-            dest=$(brew --cache -s automake); mkdir -p "$(dirname "$dest")"
+          # ftpmirror.gnu.org, then ftp.gnu.org; on 2026-12-15 (one try) and 2026-12-17 (three tries) the download
+          # ended in connection timeouts to ftp.gnu.org. The tarball is put in Homebrew's cache first from another GNU
+          # mirror, kept only if its SHA-256 is the formula's; Homebrew checks it again, and downloads it itself when
+          # the cache is empty. Nothing here fails the step: if the formula or the cache path cannot be read, brew goes
+          # on as before.
+          automake_first() {
+            local url sum dest m
+            read -r url sum < <(brew info --json=v2 automake | python3 -c 'import json,sys; u=json.load(sys.stdin)["formulae"][0]["urls"]["stable"]; print(u["url"], u["checksum"])') || return 1
+            dest=$(brew --cache -s automake) || return 1
+            [ "${#sum}" = 64 ] && [ -n "$dest" ] || return 1
+            mkdir -p "$(dirname "$dest")"
             for m in https://mirrors.kernel.org/gnu https://mirror.csclub.uwaterloo.ca/gnu https://ftp.gnu.org/gnu; do
-              curl -fsSL --retry 3 --connect-timeout 20 -m 300 -o "$dest.part" "$m/automake/${url##*/}" || continue
-              if [ "$(shasum -a 256 "$dest.part" | cut -d' ' -f1)" = "$sum" ]; then mv "$dest.part" "$dest"; echo "automake from $m"; break; fi
+              curl -fsSL --retry 2 --retry-max-time 120 --connect-timeout 20 -m 120 -o "$dest.part" "$m/automake/${url##*/}" || continue
+              if [ "$(shasum -a 256 "$dest.part" | cut -d' ' -f1)" = "$sum" ]; then mv "$dest.part" "$dest" && echo "automake from $m" && return 0; fi
             done
-            rm -f "$dest.part"
-          fi
+            rm -f "$dest.part"; return 1
+          }
+          if [ "$(uname -m)" = x86_64 ]; then automake_first || echo "automake not put in the cache: Homebrew downloads it itself"; fi
           # up to 3 tries: on Intel a source download (gnu.org automake) timed out on 2026-12-15 and failed the job
           for i in 1 2 3; do brew install softhsm opensc && break; [ "$i" = 3 ] && exit 1; sleep 60; done
           brew list --versions softhsm opensc
