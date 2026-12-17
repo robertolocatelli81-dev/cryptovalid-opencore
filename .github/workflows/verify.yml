@@ -182,7 +182,8 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"                   # on Intel Homebrew builds from source: these two and what they
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"    # need newer, not the installed formulae that depend on those
         run: |
-          brew install softhsm opensc
+          # up to 3 tries: on Intel a source download (gnu.org automake) timed out on 2026-12-15 and failed the job
+          for i in 1 2 3; do brew install softhsm opensc && break; [ "$i" = 3 ] && exit 1; sleep 60; done
           brew list --versions softhsm opensc
           echo "CV_REQUIRE_SOFTHSM=1" >> "$GITHUB_ENV"
       - name: Cache of SoftHSM2 built for Windows (key = SoftHSMv2 commit, runner image, build options)

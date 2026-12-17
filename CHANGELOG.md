@@ -13,6 +13,8 @@ run by the same author, not by a third party.
   listed the move: 53 commits, still version 2.7.0, among them fixes for a crash in C_SignInit/C_VerifyInit with the
   wrong key type (#854), a leak and use-after-free of session objects on close (#875) and misaligned reads of
   attributes (#860, #861, #865). The cache key carries the commit, so the module is rebuilt.
+- **CI: `brew install softhsm opensc` on macOS is tried up to 3 times.** On the Intel runner Homebrew builds from
+  source; on 2026-12-15 (run 49402381004) the download of automake from gnu.org timed out and failed the job.
 
 ## 0.32.0 (2026-12-13): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
 
