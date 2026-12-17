@@ -2759,7 +2759,7 @@ hash, and any check of the evidence beyond what `cryptovalid-verify` does with t
 ## 28. COSE Receipts of an MMR, vds 3 (NORMATIVE since v0.15, 2026-11-23; revised against -01 on 2026-12-12, in the text of v0.19 released with cryptovalid 0.32.0)
 
 `cryptovalid_cose_receipts.py` (experimental module) verifies the COSE Receipts of RFC 9942 for vds 1 (RFC9162_SHA256)
-and vds 2 (CCF, draft-ietf-scitt-receipts-ccf-profile-06). This section adds the verifiable data structure of
+and vds 2 (CCF, draft-ietf-scitt-receipts-ccf-profile-07; -06 reads the same on the wire). This section adds the verifiable data structure of
 draft-ietf-scitt-receipts-mmr-profile-01, "COSE Receipts for MMRs" (R. Bryce, J. Geater; SCITT working group document,
 posted 2026-11-29; datatracker read on 2026-12-12: revision 01 current, Active; -00 of 2026-11-21 replaced
 draft-bryce-cose-receipts-mmr-profile, whose last revision is -05). Up to v0.31 this section followed -00; -01 defines

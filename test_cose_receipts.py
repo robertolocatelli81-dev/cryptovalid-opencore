@@ -183,9 +183,13 @@ class TestRefusals(Base):
         other = {1: [b"\x00" * 32, "e", e], 2: [[True, b"\x01" * 32]]}
         self.assertEqual(self.stage(self.both(self.st, _ccf_receipt(self.lsk, C.ALG_ES384, e, extra_proof=other))),
                          "PROOFS_DISAGREE")
-        bad_shape = {1: [b"\x00" * 32, "", e], 2: [[True, b"\x01" * 32]]}                 # empty internal-evidence
+        bad_shape = {1: [b"\x00" * 32, "", e], 2: [[True, b"\x01" * 32]]}                 # empty revealable-evidence
         self.assertEqual(self.stage(self.both(self.st, _ccf_receipt(self.lsk, C.ALG_ES384, e, extra_proof=bad_shape))),
                          "MALFORMED_PROOF")
+        for size, stage in ((1024, "PROOFS_DISAGREE"), (1025, "MALFORMED_PROOF")):   # Figure 4: tstr .size (1..1024)
+            long = {1: [b"\x00" * 32, "a" * size, e], 2: [[True, b"\x01" * 32]]}       # 1024: a well-formed other proof
+            self.assertEqual(self.stage(self.both(self.st, _ccf_receipt(self.lsk, C.ALG_ES384, e, extra_proof=long))),
+                             stage, size)
 
     def test_rfc9943_header_musts(self):
         lrc = lambda st: _rfc9162_receipt(self.lsk, C.ALG_ES384, hashlib.sha256(st).digest())  # noqa: E731

@@ -9,6 +9,15 @@ run by the same author, not by a third party.
 
 ## Unreleased
 
+- **CCF receipts: draft-ietf-scitt-receipts-ccf-profile-07 (2026-12-16).** It replaced -06 on datatracker on
+  2026-12-16; `fonti.py check SOURCES.json` reads `07 Active` (sources-drift run 49985617782). Compared on 2026-12-17:
+  the leaf's `internal-evidence` is renamed `revealable-evidence`, the leaf is the same CBOR array, figures 1-11 and
+  the verification algorithms are those of -06 but for that name, §3.2 repeats §5's rule that the vdp map is validated
+  before the algorithm (a vdp map outside Figure 11 is refused here: `test_vdp_map_of_figure_11`), and the new
+  section 8 (Operational Considerations) asks nothing of a Verifier. `cryptovalid_cose_receipts.py` cites -07, also in
+  the text of the `CONSISTENCY_NOT_EVALUATED` refusal; its stages and verdicts are unchanged. Corrected with it: -06
+  is dated 2026-10-22, not 2026-11-11 as the 0.26.0 entry below and the docstring of `test_ccf_profile06_20261117.py`
+  said.
 - **CI: SoftHSM2 for the Windows HSM tests is built at `ad79831` (was `13e6e86`).** sources-drift (run 49083748242)
   listed the move: 53 commits, still version 2.7.0, among them fixes for a crash in C_SignInit/C_VerifyInit with the
   wrong key type (#854), a leak and use-after-free of session objects on close (#875) and misaligned reads of
@@ -1652,7 +1661,7 @@ neither; a second test that a ledger is inside the pack, for a name whose bytes 
   `docs/THREAT_MODEL.md`, and the `pq_note` of an Ed25519-only ledger in `signer.py`, the Go and the Java verifiers
   ("NIST IR 8547 final, October 2026: EdDSA deprecated after 2030, disallowed after 2035"; until now "NIST IR 8547
   draft"). A note of the result, not a verdict.
-- **CCF receipts (vds 2) read after draft-ietf-scitt-receipts-ccf-profile-06** (2026-11-11, current on datatracker on
+- **CCF receipts (vds 2) read after draft-ietf-scitt-receipts-ccf-profile-06** (2026-10-22, current on datatracker on
   2026-11-17; -05 was cited until now; the module's docstring, its normative text, written before the code). Verdicts
   that change: an inclusion proof with an empty path (a tree of size 1, root = leaf hash) verifies (refused under -05);
   every proof's data-hash must equal the entry ("Every proof in the receipt MUST", §3.2), so a proof of another leaf

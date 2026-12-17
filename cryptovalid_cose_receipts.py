@@ -14,13 +14,13 @@ preparation, 2026-10-03):
                      only, ES384 (-35) with a P-384 key only; vds (label 395) read from the PROTECTED header and equal
                      to 1; every RFC 9162 inclusion proof (vdp label 396, key -1) is well formed and rebuilds a root,
                      and one of them rebuilds the root the log signed (detached payload = that root).
-                     Also vds 2 = CCF_LEDGER_SHA256 (draft-ietf-scitt-receipts-ccf-profile-06, 2026-11-11, the
-                     revision current on datatracker on 2026-11-17; §2.2, §3, §3.1, §3.2, §5): the vdp map is
+                     Also vds 2 = CCF_LEDGER_SHA256 (draft-ietf-scitt-receipts-ccf-profile-07, 2026-12-16, the
+                     revision current on datatracker on 2026-12-17; §2.2, §3, §3.1, §3.2, §5): the vdp map is
                      exactly {-1: [+ proof]} or with -2 (Figure 11); each inclusion proof validated against Figures 6
                      and 4 before compute_root (CBOR without duplicate keys, keys 1 and 2, 32-byte hashes,
-                     internal-evidence 1..1024 bytes of UTF-8, path [* [bool, bstr .size 32]], empty for a tree of
+                     revealable-evidence 1..1024 bytes of UTF-8, path [* [bool, bstr .size 32]], empty for a tree of
                      size 1 whose root is the leaf hash); leaf HASH(internal-transaction-hash ||
-                     HASH(internal-evidence) || data-hash), the path walked with its left bits, payload detached
+                     HASH(revealable-evidence) || data-hash), the path walked with its left bits, payload detached
                      (MUST), every proof to the same root (MUST), and EVERY proof's data-hash equal to the caller's
                      entry, the statement digest of §2.2 (`ccf_statement_digest` computes it from the Signed
                      Statement: SHA-256 of its COSE_Sign1 with tag 18 kept and the unprotected header made an empty
@@ -62,6 +62,9 @@ action-state-group/scitt-cose e76bbfdf7a02; each turns a 0.25.x acceptance into 
              proof sufficed); a vdp map with another key, or with consistency proofs, is refused (-05 ignored them).
              The public vector valid-ccf-vds2 (scitt-ccf-ledger v7.0.6) still verifies, and its leaf_entry is the
              statement digest of -06 §2.2 computed from its statement.cose (measured on 2026-11-17).
+  CCF -07.   draft-ietf-scitt-receipts-ccf-profile-07 (2026-12-16) renames the leaf's internal-evidence to
+             revealable-evidence; the leaf is the same CBOR array, and the figures and algorithms are those of -06
+             (compared on 2026-12-17): nothing changes here but the citations.
   Payload.   RFC 9942 §4.4: "The payload in such definitions SHOULD be detached". A receipt whose payload is attached
              and equal to the rebuilt root is accepted, as the standard decides, and the result says so:
              `payload_attached: true` (false when detached). An attached payload that is not the root is refused.
@@ -88,7 +91,7 @@ from cryptovalid_scitt import (L_ALG, L_CWT, L_KID, L_VDP, L_VDS, CWT_ISS, CWT_S
                                VDS_RFC9162_SHA256, ScittError, _root_from_inclusion, _sig1, parse_cose_sign1)
 
 ALG_EDDSA, ALG_ES256, ALG_ES384 = -8, -7, -35
-VDS_CCF_LEDGER_SHA256 = 2        # draft-ietf-scitt-receipts-ccf-profile-06 §5: TBD_1, "Requested assignment" 2 (not yet IANA)
+VDS_CCF_LEDGER_SHA256 = 2        # draft-ietf-scitt-receipts-ccf-profile-07 §5: TBD_1, "Requested assignment" 2 (not yet IANA)
 VDS_MMR_SHA256 = 3               # draft-ietf-scitt-receipts-mmr-profile-01 §3: TBD_1; 3 as requested by draft-bryce-...-04 (not IANA)
 L_TREE_SIZE_2 = -65933           # draft-ietf-scitt-receipts-mmr-profile-01 §13.1.3: TBD_2, "private use until assigned"
 L_X5CHAIN, L_X5T = 33, 34
@@ -221,12 +224,12 @@ def verify_receipt(receipt: bytes, entry: bytes, log_key, profile: str = "rfc994
             if why:
                 return _refuse("HEADER_MUST", why)
         vdp = uh.get(L_VDP)
-        if vds == VDS_CCF_LEDGER_SHA256 and isinstance(vdp, dict):   # ccf-profile-06 §5, Figure 11
+        if vds == VDS_CCF_LEDGER_SHA256 and isinstance(vdp, dict):   # ccf-profile-07 §5, Figure 11
             if not vdp or set(vdp) - {VDP_INCLUSION, -2}:
                 return _refuse("MALFORMED_PROOF", f"vdp map keys {sorted(vdp, key=repr)!r}: only -1 and -2 (Figure 11)")
             if -2 in vdp:
                 return _refuse("CONSISTENCY_NOT_EVALUATED", "a CCF receipt with consistency proofs (vdp -2): they are "
-                               "not evaluated here, and every proof present MUST recompute the same root (-06 §5)")
+                               "not evaluated here, and every proof present MUST recompute the same root (-07 §5)")
         proofs = vdp.get(VDP_INCLUSION) if isinstance(vdp, dict) else None
         if not isinstance(proofs, list) or not proofs or not all(isinstance(p, bytes) for p in proofs):
             return _refuse("MALFORMED_PROOF", "no inclusion proof (vdp 396, key -1: [+ bstr .cbor proof])")
@@ -298,7 +301,7 @@ def _cbor_end(b: bytes, i: int, depth: int = 0) -> int:
 
 
 def ccf_statement_digest(statement: bytes) -> bytes:
-    """draft-ietf-scitt-receipts-ccf-profile-06 §2.2: the data-hash of a Signed Statement, SHA-256 of its COSE_Sign1
+    """draft-ietf-scitt-receipts-ccf-profile-07 §2.2: the data-hash of a Signed Statement, SHA-256 of its COSE_Sign1
     as registered: tag 18 kept, the unprotected header an empty map, the protected header, payload and signature as
     received. ValueError for bytes that are not one tagged COSE_Sign1 (RFC 9943 §6.1: tag 18)."""
     b = bytes(statement)
@@ -320,7 +323,7 @@ def ccf_statement_digest(statement: bytes) -> bytes:
 
 
 def _ccf_root(proof) -> bytes:
-    """compute_root of draft-ietf-scitt-receipts-ccf-profile-06 Figure 7, after the checks of its §3.2 (Figures 6 and
+    """compute_root of draft-ietf-scitt-receipts-ccf-profile-07 Figure 7, after the checks of its §3.2 (Figures 6 and
     4); ValueError on any shape outside them. An empty path is a tree of size 1: the root is the leaf hash."""
     if not (isinstance(proof, dict) and set(proof) == {1, 2}):
         raise ValueError("ccf-inclusion-proof must be {1: leaf, 2: path}")
@@ -350,7 +353,7 @@ def _verify_ccf(rp: bytes, rpl, sig: bytes, alg: int, pub, proofs: List[bytes], 
         except ValueError as e:
             return _refuse("MALFORMED_PROOF", f"proof {i}: {e}")
         decoded.append(dec)
-    for i, dec in enumerate(decoded):   # -06 §3.2: "Every proof in the receipt MUST have a data-hash equal to statement_digest"
+    for i, dec in enumerate(decoded):   # -07 §3.2: "Every proof in the receipt MUST have a data-hash equal to statement_digest"
         if dec[1][2] != entry:
             return _refuse("LEAF_NOT_THIS_STATEMENT", f"proof {i}: its data-hash is not the entry for this statement")
     if len(roots) != 1:

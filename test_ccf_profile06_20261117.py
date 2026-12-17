@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""cryptovalid_cose_receipts, vds 2 (CCF_LEDGER_SHA256) after draft-ietf-scitt-receipts-ccf-profile-06 (2026-11-11, the
+"""cryptovalid_cose_receipts, vds 2 (CCF_LEDGER_SHA256) after draft-ietf-scitt-receipts-ccf-profile-06 (2026-10-22, the
 revision current on datatracker on 2026-11-17), which replaced -05:
 
 - §3: `path` is [* ...]: empty for a tree of size 1, whose root is the leaf hash (-05: [+ ...], refused);
