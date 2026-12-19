@@ -22,6 +22,6 @@ default = ["composite"]
 composite = []
 
 [dependencies]
-ml-dsa = { version = "=0.1.2", default-features = false }
+ml-dsa = { version = "=0.1.3", default-features = false }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 sha2 = { version = "=0.11.3", default-features = false }
