@@ -14,9 +14,9 @@ preparation, 2026-10-03):
                      only, ES384 (-35) with a P-384 key only; vds (label 395) read from the PROTECTED header and equal
                      to 1; every RFC 9162 inclusion proof (vdp label 396, key -1) is well formed and rebuilds a root,
                      and one of them rebuilds the root the log signed (detached payload = that root).
-                     Also vds 2 = CCF_LEDGER_SHA256 (draft-ietf-scitt-receipts-ccf-profile-07, 2026-12-16, the
-                     revision current on datatracker on 2026-12-17; §2.2, §3, §3.1, §3.2, §5): the vdp map is
-                     exactly {-1: [+ proof]} or with -2 (Figure 11); each inclusion proof validated against Figures 6
+                     Also vds 2 = CCF_LEDGER_SHA256 (draft-ietf-scitt-receipts-ccf-profile-07, 2026-12-16; -08 of
+                     2026-12-17 asks a Verifier nothing new, see "CCF -08" below; §2.2, §3, §3.1, §3.2, §5): the vdp
+                     map is exactly {-1: [+ proof]} or with -2 (Figure 11); each inclusion proof validated against Figures 6
                      and 4 before compute_root (CBOR without duplicate keys, keys 1 and 2, 32-byte hashes,
                      revealable-evidence 1..1024 bytes of UTF-8, path [* [bool, bstr .size 32]], empty for a tree of
                      size 1 whose root is the leaf hash); leaf HASH(internal-transaction-hash ||
@@ -65,6 +65,13 @@ action-state-group/scitt-cose e76bbfdf7a02; each turns a 0.25.x acceptance into 
   CCF -07.   draft-ietf-scitt-receipts-ccf-profile-07 (2026-12-16) renames the leaf's internal-evidence to
              revealable-evidence; the leaf is the same CBOR array, and the figures and algorithms are those of -06
              (compared on 2026-12-17): nothing changes here but the citations.
+  CCF -08.   draft-ietf-scitt-receipts-ccf-profile-08 (2026-12-17; compared with -07 on 2026-12-19) adds that
+             revealable-evidence MUST be unpredictable before it is revealed (asked of the Issuer, not checked by a
+             Verifier) and a security note that, the leaf and interior hashes having no prefix byte, the length checks
+             of its §3.2 and §4.2 must come before hashing: those of §3.2 do here (_ccf_root raises before its first
+             hash); consistency proofs (§4.2) are not evaluated here, a receipt with one is CONSISTENCY_NOT_EVALUATED.
+             Its §9 also names the COSE registry group ([IANA.cose]). Figures, sections, algorithms and TBD_1 = 2 are
+             those of -07; the citations stay -07.
   Payload.   RFC 9942 §4.4: "The payload in such definitions SHOULD be detached". A receipt whose payload is attached
              and equal to the rebuilt root is accepted, as the standard decides, and the result says so:
              `payload_attached: true` (false when detached). An attached payload that is not the root is refused.

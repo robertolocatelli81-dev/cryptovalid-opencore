@@ -9,6 +9,17 @@ run by the same author, not by a third party.
 
 ## Unreleased
 
+- **CCF receipts: draft-ietf-scitt-receipts-ccf-profile-08 (2026-12-17).** `fonti.py check SOURCES.json` read
+  `07 Active -> 08 Active` on 2026-12-19. Compared with -07 the same day: -08 adds that revealable-evidence MUST be
+  unpredictable before it is revealed (a rule for the Issuer, not checkable by a Verifier) and a security note that,
+  leaf and interior hashes having no prefix byte, Verifiers must enforce the length checks of §3.2 and §4.2 before
+  hashing; its §9 now names the COSE registry group of the two registries it adds to ([IANA.cose]); figures, sections,
+  algorithms and the requested vds value 2 are those of -07, so the citations stay -07.
+  The §3.2 lengths were already checked before the first hash, but no test held them: turning any of the three
+  `== 32` of the inclusion-proof check into `>= 32` or `<= 32` left every test green (6 mutants, measured 2026-12-19).
+  `test_ccf_profile08_20261219.py` (4 tests: internal-hash, data-hash and a path hash of 31 and 33 bytes under a valid
+  log signature over the root they would rebuild, refused `MALFORMED_PROOF`; a control that passes) kills all 6.
+  Consistency proofs (§4.2) are still not evaluated: a receipt with one is `CONSISTENCY_NOT_EVALUATED`.
 - **CCF receipts: draft-ietf-scitt-receipts-ccf-profile-07 (2026-12-16).** It replaced -06 on datatracker on
   2026-12-16; `fonti.py check SOURCES.json` reads `07 Active` (sources-drift run 49985617782). Compared on 2026-12-17:
   the leaf's `internal-evidence` is renamed `revealable-evidence`, the leaf is the same CBOR array, figures 1-11 and
