@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/transparency-dev/formats v0.1.2-0.20260916152522-091ce41666c0
-	golang.org/x/mod v0.41.0
+	golang.org/x/mod v0.44.0
 )
 
 require (

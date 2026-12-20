@@ -386,7 +386,7 @@ Other people's work this repository uses, each under its own licence:
   `subtle` is BSD-3-Clause), and Bouncy Castle
   `bcprov-jdk18on` (Bouncy Castle Licence, MIT style).
 - **Independent implementations used as oracles in the tests** (not part of the package): pycose 1.1.0 (BSD-3-Clause)
-  with cbor2 5.4 (MIT) for COSE_Sign1; golang.org/x/mod v0.41.0 (BSD-3-Clause), github.com/transparency-dev/formats at
+  with cbor2 5.4 (MIT) for COSE_Sign1; golang.org/x/mod v0.44.0 (BSD-3-Clause), github.com/transparency-dev/formats at
   v0.1.2-0.20260916152522-091ce41666c0 (Apache-2.0), filippo.io/sunlight and filippo.io/torchwood (ISC, BSD-3-Clause)
   and filippo.io/mldsa (BSD-3-Clause) for notes, checkpoints and tiles (`verifiers/note_oracle`, `verifiers/tile_oracle`);
   @veritasacta/verify 0.10.18 (Apache-2.0) for the Acta receipts; py_arkworks_bls12381 0.5.0 (MIT or Apache-2.0), run
