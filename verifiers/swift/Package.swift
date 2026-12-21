@@ -13,7 +13,7 @@ let package = Package(
     ],
     dependencies: [
         // Only linked on non-Apple platforms; Apple uses system CryptoKit.
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
     ],
     targets: [
         .target(
