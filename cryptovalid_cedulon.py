@@ -56,6 +56,10 @@ from __future__ import annotations
 import base64
 import hashlib
 from typing import Any, Dict, List, Optional
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads
 except ImportError:   # python3 -m opencore.<module> from the parent directory
@@ -157,6 +161,9 @@ def _cose(octets: bytes, pinned_pem, content_type: str, stage_header: str, stage
     pub = ser.load_der_public_key(der)
     if not isinstance(pub, Ed25519PublicKey):
         raise CedulonError(stage_header, "the pinned key is not an Ed25519 key")
+    why = _edo.strict_problem(pub.public_bytes_raw(), arr[3])   # 0.33.0, SPEC §35: before the library's equation
+    if why is not None:
+        raise CedulonError(stage_sig, f"Ed25519 key or R refused ({why})")
     try:
         pub.verify(arr[3], R.cbor_encode(["Signature1", arr[0], b"", arr[2]]))
     except InvalidSignature:
@@ -247,6 +254,7 @@ def _extract(body, sig_b64, pinned_pem) -> List[Dict[str, Any]]:
     """§5.1 schema + §5.2 signature; returns the rows."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     st = "effect-binding"
     if not isinstance(body, dict) or set(body) != {"deciderId", "channelId", "windowStartMs", "windowEndMs", "effects"}:
         raise CedulonError(st, "extract body does not have exactly the §5.1 members")
@@ -270,6 +278,9 @@ def _extract(body, sig_b64, pinned_pem) -> List[Dict[str, Any]]:
     pub = ser.load_der_public_key(_spki_der(pinned_pem))
     try:
         sig = base64.b64decode(sig_b64, validate=True)
+        why = _edo.strict_problem(pub.public_bytes_raw(), sig) if isinstance(pub, Ed25519PublicKey) else None
+        if why is not None:   # 0.33.0, SPEC §35: before the library's equation
+            raise CedulonError(st, f"extract-key-mismatch: Ed25519 key or R refused ({why})")
         pub.verify(sig, jcs(body))
     except (InvalidSignature, ValueError, TypeError):
         raise CedulonError(st, "extract-key-mismatch: the extract signature does not verify under the pinned key")
@@ -308,6 +319,8 @@ def _webauthn_ok(sig: Dict[str, Any], cred: Dict[str, Any], rp_ids: Optional[Lis
     signed = ad + hashlib.sha256(cdj).digest()
     try:
         if key.get(1) == 1 and key.get(3) == -8 and key.get(-1) == 6:
+            if _edo.strict_problem(key[-2], sg) is not None:   # 0.33.0, SPEC §35: small/mixed order refused
+                return False
             Ed25519PublicKey.from_public_bytes(key[-2]).verify(sg, signed)
         elif key.get(1) == 2 and key.get(3) == -7 and key.get(-1) == 1:
             ec.EllipticCurvePublicNumbers(int.from_bytes(key[-2], "big"), int.from_bytes(key[-3], "big"),

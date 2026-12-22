@@ -82,6 +82,10 @@ import re
 import stat
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads, nonempty, read_bounded, read_key_text, redact, seed_of
 except ImportError:   # python3 -m opencore.<module> from the parent directory
@@ -451,42 +455,22 @@ def _pem_problem(data: bytes) -> Optional[str]:
     return None
 
 
-_ED_P = 2 ** 255 - 19
-_ED_D = (-121665 * pow(121666, _ED_P - 2, _ED_P)) % _ED_P
+_ED_KEY_WHY = {   # 0.33.0: the rule is omega-nucleo-comune's key_problem (cvo_nucleo/, SPEC §35); until 0.32.0 a list of its own
+    "key_not_decodable": "Ed25519 key is not a canonical encoding of a curve point (RFC 8032 5.1.3)",
+    "small_order_key": "Ed25519 key is a point of small order: anyone can forge a signature on any message (R=identity, "
+                       "S=0 for the identity key; a few tries for the other small-order points)",
+    "mixed_order_key": "Ed25519 key is of mixed order (not in the subgroup of order L): verifiers that use the cofactored "
+                       "or the cofactorless equation of RFC 8032 5.1.7 disagree on its signatures",
+}
 
 
 def _ed25519_problem(pk: bytes) -> Optional[str]:
-    """Why 32 bytes cannot be an Ed25519 verification key, or None. A canonical encoding of a point of SMALL order (the
-    identity, and the other torsion points) makes R=identity, S=0 a valid signature on EVERY message, and OpenSSL — hence
-    `cryptography` — accepts it (measured 25/09/2026). So the key must be a canonical encoding (y < p, and no sign bit on
-    x = 0) of a curve point whose [8]P is not the identity. Pure integer arithmetic (RFC 8032 §5.1.3 decoding)."""
+    """Why 32 bytes cannot be an Ed25519 verification key, or None: not a canonical encoding of a point, a point of
+    small order, or of mixed order (ed25519_order.key_problem). OpenSSL, hence `cryptography`, accepts all three."""
     if len(pk) != 32:
         return f"Ed25519 key is {len(pk)} bytes, not 32"
-    y = int.from_bytes(pk, "little") & ((1 << 255) - 1)
-    sign = pk[31] >> 7
-    if y >= _ED_P:
-        return "Ed25519 key is a non-canonical encoding (y >= p)"
-    u, v = (y * y - 1) % _ED_P, (_ED_D * y * y + 1) % _ED_P
-    x = (u * pow(v, 3, _ED_P) * pow(u * pow(v, 7, _ED_P), (_ED_P - 5) // 8, _ED_P)) % _ED_P
-    if (v * x * x - u) % _ED_P != 0:
-        x = (x * pow(2, (_ED_P - 1) // 4, _ED_P)) % _ED_P
-        if (v * x * x - u) % _ED_P != 0:
-            return "Ed25519 key does not decode to a curve point"
-    if x == 0 and sign:
-        return "Ed25519 key is a non-canonical encoding (sign bit set on x = 0)"
-    if (x & 1) != sign:
-        x = _ED_P - x
-    # [8]P with projective coordinates (X:Y:Z); identity is X = 0, Y = Z
-    X, Y, Z = x, y, 1
-    for _ in range(3):
-        A, B = (X * X) % _ED_P, (Y * Y) % _ED_P
-        C, H = (2 * Z * Z) % _ED_P, (A + B) % _ED_P
-        E, G = (H - (X + Y) * (X + Y)) % _ED_P, (A - B) % _ED_P
-        F = (C + G) % _ED_P
-        X, Y, Z = (E * F) % _ED_P, (G * H) % _ED_P, (F * G) % _ED_P
-    if X % _ED_P == 0 and (Y - Z) % _ED_P == 0:
-        return "Ed25519 key is a point of small order: anyone can forge a signature on any message (R=identity, S=0 for the identity key; a few tries for the other small-order points)"
-    return None
+    why = _edo.key_problem(bytes(pk))
+    return None if why is None else _ED_KEY_WHY[why]
 
 
 def _key_material_problem(key: Any) -> Optional[str]:
@@ -619,6 +603,9 @@ def _verify_signature(alg: str, key: Any, kid: str, sigv: Any, msg: bytes) -> Tu
             pk = bytes.fromhex(key) if isinstance(key, str) else bytes(key)
             if len(pk) != 32 or len(raw) != 64:
                 return "fail", "signature_invalid", "EdDSA needs a 32-byte key and a 64-byte signature"
+            why = _edo.strict_problem(pk, raw)   # 0.33.0, SPEC §35: before the library's equation
+            if why is not None:
+                return "fail", "signature_invalid", f"Ed25519 key or R refused ({why})"
             Ed25519PublicKey.from_public_bytes(pk).verify(raw, msg)
         elif alg == "ML-DSA-65":
             try:

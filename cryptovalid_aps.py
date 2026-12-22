@@ -45,6 +45,10 @@ import hashlib
 import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 
 from cryptovalid_acta import jcs
 
@@ -246,6 +250,9 @@ def verify_accountability_record(rec: Any, signer_pubkey_hex: str) -> Dict[str, 
     if why:
         return {"ok": False, "layer": "schema", "why": why}
     try:
+        order = _edo.strict_problem(bytes.fromhex(signer_pubkey_hex), bytes.fromhex(rec["sig"]))   # 0.33.0, SPEC §35
+        if order is not None:
+            return {"ok": False, "layer": "signature", "why": f"Ed25519 key or R refused ({order})"}
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(signer_pubkey_hex)).verify(
             bytes.fromhex(rec["sig"]), jcs({k: v for k, v in rec.items() if k != "sig"}))
     except (InvalidSignature, ValueError):

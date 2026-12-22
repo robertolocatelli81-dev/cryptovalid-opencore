@@ -9,6 +9,7 @@ the wheel could not carry type information at all (42 flat modules: PEP 561 does
 distributions)."""
 import ast
 import glob
+import json
 import os
 import re
 import subprocess
@@ -248,6 +249,8 @@ def copy_sources(dst):
             shutil.copyfile(os.path.join(HERE, n), os.path.join(dst, n))
     shutil.copytree(os.path.join(HERE, "cryptovalid"), os.path.join(dst, "cryptovalid"),
                     ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(os.path.join(HERE, "cvo_nucleo"), os.path.join(dst, "cvo_nucleo"),   # 0.33.0: the common core's copy
+                    ignore=shutil.ignore_patterns("__pycache__"))
 
 
 TYPED_FILES = {"cryptovalid/py.typed", "cryptovalid/__init__.pyi", "cryptovalid/__init__.py", "cryptovalid/receipts.py"}
@@ -287,6 +290,21 @@ class TestWheelCarriesTheTypes(unittest.TestCase):
         for flat in ("verifier.py", "evidence_pack.py", "signer.py", "cryptovalid_merkle.py", "verify_evidence.py"):
             self.assertIn(flat, self.names)
         self.assertFalse([n for n in self.names if n.startswith(("tools/", "test_", "proposte_governo/"))])
+
+    def test_wheel_carries_the_core_and_its_manifest(self):
+        """0.33.0: cvo_nucleo/ is in the wheel whole (code, LICENSE, NOTICE, manifest), and ed25519_order imports from it."""
+        with open(os.path.join(HERE, "cvo_nucleo", "NUCLEO_MANIFEST.json"), encoding="utf-8") as f:
+            files = json.load(f)["files"]
+        self.assertEqual(({"cvo_nucleo/" + n for n in files} | {"cvo_nucleo/NUCLEO_MANIFEST.json"}) - self.names, set())
+        site = os.path.join(self.tmp.name, "site_core")
+        with zipfile.ZipFile(self.wheel) as z:
+            z.extractall(site)
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import ed25519_order as E\n"
+                "assert E.strict_problem.__module__ == 'cvo_nucleo.ed25519_order', E.strict_problem.__module__\n"
+                "print(E.strict_problem(bytes([1]) + bytes(31), bytes([1]) + bytes(63)))\n")
+        r = subprocess.run([sys.executable, "-B", "-c", code, site], capture_output=True, text=True, encoding="utf-8",
+                           cwd=self.tmp.name)
+        self.assertEqual(r.stdout.strip(), "small_order_key", r.stderr)
 
     def test_installed_wheel_imports_and_reports_its_version(self):
         site = os.path.join(self.tmp.name, "site")

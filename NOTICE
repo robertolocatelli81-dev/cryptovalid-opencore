@@ -18,6 +18,10 @@ Business Source License 1.1 (source-available; see the repository root).
 -------------------------------------------------------------------------------
 THIRD-PARTY FILES
 -------------------------------------------------------------------------------
+cvo_nucleo/ (0.33.0) is an unmodified copy of omega-nucleo-comune 0.8.0, by the
+same author, under the Apache License 2.0 (full text and notice in
+cvo_nucleo/LICENSE and cvo_nucleo/NOTICE), copied by its nucleo_sync.py; the
+commit and the SHA-256 of every file are in cvo_nucleo/NUCLEO_MANIFEST.json.
 testdata/interop/ also holds test vectors of other projects, under their own
 licenses and not under the AGPL: files of FiloSottile/sunlight (ISC, full text
 in testdata/interop/LICENSE.sunlight) and of FiloSottile/torchwood (BSD-3-Clause,

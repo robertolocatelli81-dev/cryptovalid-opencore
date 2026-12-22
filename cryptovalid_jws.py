@@ -140,6 +140,9 @@ def verify(jws: str, trusted_pubkey_hex: Optional[str] = None) -> Dict:
         pk = trusted_pubkey_hex or kid
         if trusted_pubkey_hex and kid != trusted_pubkey_hex:
             return {"ok": False, "why": "kid differs from the trusted key"}
+        why = _edo.strict_problem(bytes.fromhex(pk), _b64u_dec(s))   # 0.33.0, SPEC §35: before the library's equation
+        if why is not None:
+            return {"ok": False, "signature_valid": False, "why": f"signature_invalid ({why})"}
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(pk)).verify(_b64u_dec(s), f"{h}.{p}".encode("ascii"))
         try:   # the payload is a ledger record: SPEC §3, a key twice in one object is refused (until 0.27.0 the last won)
             payload = json_loads(_b64u_dec(p), object_pairs_hook=_no_duplicate_keys)
@@ -151,6 +154,12 @@ def verify(jws: str, trusted_pubkey_hex: Optional[str] = None) -> Dict:
                         "signature valid, but the key was taken from the header: NOT trusted (pass trusted_pubkey_hex)")}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "signature_valid": False, "why": f"{type(e).__name__}"}
+
+
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74

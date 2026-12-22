@@ -144,6 +144,8 @@ def _verify_sig(alg: int, pub, to_be_signed: bytes, sig: bytes) -> bool:
         if alg == ALG_EDDSA:
             if not isinstance(pub, Ed25519PublicKey):
                 return False
+            if R._order_problem(pub.public_bytes_raw(), sig) is not None:   # 0.33.0, SPEC §35: small/mixed order refused
+                return False
             pub.verify(sig, to_be_signed)
             return True
         digest, size = {ALG_ES256: (hashes.SHA256, 32), ALG_ES384: (hashes.SHA384, 48)}[alg]

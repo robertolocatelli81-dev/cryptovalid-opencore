@@ -41,6 +41,10 @@ import os
 import sys
 import time
 from typing import Dict, List, Optional, Tuple
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads
 except ImportError:   # python3 -m opencore.<module> from the parent directory
@@ -166,6 +170,9 @@ def verify_signed_statement(cose: bytes, issuer_pubkey_hex: str, payload: Option
             pl = bytes(payload)
         elif payload is not None and bytes(payload) != pl:
             out["why"] = "the attached payload differs from the given Statement"; return out
+        why = _edo.strict_problem(pk, sig)   # 0.33.0, SPEC §35: before the library's equation
+        if why is not None:
+            raise ValueError(f"signature_invalid ({why})")
         EdPub.from_public_bytes(pk).verify(sig, _sig1(pbytes, pl))
         out.update(ok=True, why="Issuer signature valid; CWT iss/sub present", iss=cwt[CWT_ISS], sub=cwt[CWT_SUB],
                    content_type=ph.get(L_CTY), payload_sha256=hashlib.sha256(pl).hexdigest())
@@ -313,6 +320,9 @@ def verify_transparent_statement(cose: bytes, issuer_pubkey_hex: str, ts_pubkey_
                 res["why"] = "inclusion path does not rebuild a root"; continue
             if rpl is not None and rpl != recomputed:
                 res["why"] = "inclusion path does not rebuild the signed root"; continue
+            why = _edo.strict_problem(tpk, rsig)   # 0.33.0, SPEC §35: before the library's equation
+            if why is not None:
+                raise ValueError(f"signature_invalid ({why})")
             EdPub.from_public_bytes(tpk).verify(rsig, _sig1(rp, recomputed))
             res.update(ok=True, why="TS signature valid over the root rebuilt from the leaf and the path; the leaf binds this statement",
                        tree_size=n, leaf_index=idx, ts_iss=cwt[CWT_ISS], signed_root=recomputed.hex(), payload_detached=rpl is None)

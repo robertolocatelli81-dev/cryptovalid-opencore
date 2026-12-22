@@ -24,6 +24,10 @@ import binascii
 import hashlib
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads
 except ImportError:   # python3 -m opencore.<module> from the parent directory
@@ -112,8 +116,8 @@ def load_key(key: Union[str, bytes]) -> Tuple[str, Any]:
 
 def _verify_one(kind: str, key: Any, sig: bytes, message: bytes) -> bool:
     _, InvalidSignature, hashes, _, ec, _, decode_dss, encode_dss = _crypto()
-    if kind == "ed25519":
-        candidates = [sig] if len(sig) == 64 else []
+    if kind == "ed25519":   # 0.33.0, SPEC §35: a key or R of small or mixed order verifies nothing
+        candidates = [sig] if len(sig) == 64 and _edo.strict_problem(key.public_bytes_raw(), sig) is None else []
     else:   # ECDSA: strict DER (sigstore, GitHub) or raw r||s of 64 bytes (the DSSE test vector)
         candidates = []
         if sig[:1] == b"\x30":

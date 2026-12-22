@@ -19,7 +19,7 @@ public time-stamping services, see [NOTICE](NOTICE)), offline once installed and
 `openssl`:
 
 ```bash
-pip install 'cryptovalid-opencore[sign]==0.32.0'
+pip install 'cryptovalid-opencore[sign]==0.33.0'
 git clone --depth 1 https://github.com/robertolocatelli81-dev/cryptovalid-opencore && cd cryptovalid-opencore/spec/vectors/beacon/nist
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030303.json --previous pulse_2030302.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['bounds']['not_before'], r['entry']['payment'])"
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030302.json --previous pulse_2030301.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['reason'])"
@@ -146,7 +146,7 @@ moved to the core in the same way, because it now signs the composite layer of a
 |---|---|
 | `SPEC_EVIDENCE_FORMAT.md` §1-7, §9, §10, §13, §14 | ledger container, closed entry schema, canonical JSON and hashing, evidence payload conventions, verification algorithm, versioning, conformance, Merkle proofs, evidence-pack receipt, checkpoint signatures of static CT logs, tiles of C2SP tiled logs |
 | `verifier.py` | stdlib-only reference verifier (SHA-256 / SHA3-256 chains, strict JSON profile, signed tip check) |
-| `cryptovalid_tip.py`, `ed25519_order.py` | signed chain tip (`cryptovalid_tip/1`); refusal of small- and mixed-order Ed25519 keys and R |
+| `cryptovalid_tip.py`, `ed25519_order.py`, `cvo_nucleo/` | signed chain tip (`cryptovalid_tip/1`); refusal of small- and mixed-order Ed25519 keys and R, since 0.33.0 in every Ed25519 verification of this repository (SPEC §35), with the code of omega-nucleo-comune 0.8.0 copied unmodified into `cvo_nucleo/` |
 | `signer.py`, `cryptovalid_kms.py` | per-entry Ed25519 (+ optional ML-DSA-65) signatures; keys in a PKCS#11 HSM, AWS KMS, Vault Transit or a Nitrokey NetHSM |
 | `cryptovalid_composite.py` | composite ML-DSA signatures of RFC 10073: verification of ML-DSA-65 with Ed25519, ECDSA P-256 or P-384, and since 0.32.0 of ML-DSA-87 with ECDSA P-384 (SPEC §29); signing with `id-MLDSA65-ECDSA-P384-SHA512` for the composite layer of an entry (SPEC §34, since 0.31.0) |
 | `cryptovalid_tsa.py` | RFC 3161 timestamp client and token check |
@@ -348,7 +348,7 @@ listed in its `SHA256SUMS`; earlier releases are on GitHub and the index below o
 ### In a GitHub Actions workflow
 
 ```yaml
-- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.32.0
+- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.33.0
   with:
     args: auto evidence/
 ```

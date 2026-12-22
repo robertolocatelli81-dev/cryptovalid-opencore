@@ -994,7 +994,9 @@ class OneNestingBound(unittest.TestCase):
                     if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in ("loads", "load") \
                             and isinstance(c.func.value, ast.Name) and c.func.value.id == "json":
                         where = funcs.get(id(c))
-                        if not (n == "verifier.py" and where in ("_loads_strict", "json_loads_bounded")):
+                        if not (n == "verifier.py" and where in ("_loads_strict", "json_loads_bounded")
+                                or (n == "jsonio.py" and os.path.basename(root) == "cvo_nucleo"   # 0.33.0: the core's
+                                    and where in ("json_loads_bounded", "json_loads_strict"))):   # two bounded readers
                             bad.append((n, c.lineno, where))
         self.assertEqual(bad, [])
 

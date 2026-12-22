@@ -120,6 +120,7 @@ class TestSignatureVectors(unittest.TestCase):
         gen = os.path.join(d, "x", "y", "z"); os.makedirs(gen)
         shutil.copy(os.path.join(SDIR, "make_vectors.py"), gen)
         shutil.copy(os.path.join(HERE, "ed25519_order.py"), d)
+        shutil.copytree(os.path.join(HERE, "cvo_nucleo"), os.path.join(d, "cvo_nucleo"))   # 0.33.0: the code is there
         subprocess.run([sys.executable, os.path.join(gen, "make_vectors.py")], check=True, capture_output=True, env=ENV,
                        cwd=gen)
         for f in sorted(os.listdir(gen)):

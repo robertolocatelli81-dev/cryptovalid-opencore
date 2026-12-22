@@ -53,6 +53,10 @@ import stat
 import struct
 import sys
 from typing import Dict, List, Optional, Tuple
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 
 TYPE_ED25519 = 0x01
 TYPE_ECDSA = 0x02        # ECDSA (P-256/384/521, SHA-256 digest, ASN.1 signature) as transparency-dev/witness implements it:
@@ -491,6 +495,10 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
             if typ == TYPE_ED25519:
                 if len(body) != 64:
                     raise InvalidSignature()
+                why = _edo.strict_problem(pub, body)   # 0.33.0, SPEC §35: before the library's equation
+                if why is not None:
+                    out.update(stato="NON_VALIDA", verified=[], motivo=f"signature from known key {name} does not verify ({why})")
+                    return out
                 EdPub.from_public_bytes(pub).verify(body, text.encode("utf-8"))
                 out["verified"].append({"name": name, "type": typ})
             elif typ == TYPE_ECDSA:      # as transparency-dev/formats: SHA-256 digest, ASN.1 signature, key from DER SPKI
@@ -534,6 +542,10 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
                 if not (1 <= ts <= 2 ** 63 - 1):           # tlog-cosignature: "MUST NOT exceed 2^63 - 1"; tlog-witness: "MUST NOT be zero"
                     raise InvalidSignature()
                 msg = f"cosignature/v1\ntime {ts}\n".encode("utf-8") + text.encode("utf-8")
+                why = _edo.strict_problem(pub, body[8:])   # 0.33.0, SPEC §35: before the library's equation
+                if why is not None:
+                    out.update(stato="NON_VALIDA", verified=[], motivo=f"signature from known key {name} does not verify ({why})")
+                    return out
                 EdPub.from_public_bytes(pub).verify(body[8:], msg)
                 out["verified"].append({"name": name, "type": typ, "timestamp": ts})
         except (InvalidSignature, ValueError, NoteError):

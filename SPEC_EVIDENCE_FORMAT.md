@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.19 (2026-12-11; v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.20 (2026-12-22; v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -459,6 +459,12 @@ the six verifiers and in `signer.py verify`; every other input keeps its verdict
 v0.18 (2026-12-08) adds §34, the composite signature of an entry (`signature_composite`, `signer_composite`,
 `id-MLDSA65-ECDSA-P384-SHA512` of RFC 10073), signed by `signer.py` and verified by `signer.py verify` and Go.
 Additive: a ledger without the two fields keeps its verdict.
+v0.20 (2026-12-22, cryptovalid-opencore 0.33.0) adds §35: the rule of §5 step 5 on Ed25519 keys and R (small order,
+mixed order, not decodable) applies to every Ed25519 verification of this repository, not only to the ledger, the tip,
+the tree heads, the ingest and the pack manifest. Not additive: a JWS, a SCITT Signed Statement or Receipt, a COSE
+Receipt, a DSSE envelope, a checkpoint note, an APS record, an Acta receipt, a Cedulon record, extract or passkey
+assertion, and the Ed25519 half of a composite signature that verified under such a key or with such an R are refused;
+every other input keeps its verdict. The ledger format (§2–§5) and its vectors do not change.
 
 ## 7. Conformance (normative)
 
@@ -3054,3 +3060,54 @@ are both at 192 bits and valid only together. This section was written before th
 
 Additive: a ledger without the two fields keeps its verdict in every verifier. Until v0.17 the two fields were
 unknown top-level keys, FAIL with `unknown_field`.
+
+## 35. Every Ed25519 verification refuses keys and R of small or mixed order (NORMATIVE since v0.20, 2026-12-22)
+
+§5 step 5 (since v0.4) and the rules of v0.5 put the ledger's signatures, the signed tip, the JSON tree head, the COSE
+receipts of `cryptovalid_receipt.py`, the ingest's tree heads and the pack manifest under one rule on Ed25519. The other
+Ed25519 verifications of this repository did not apply it. Measured on 0.32.0 on 2026-12-22 (`cryptography` 50.0.1 on
+OpenSSL 4.0.2, and 51.0.1 on OpenSSL 4.1.1): with a trusted key of small order, the 32 bytes `01 00 … 00` (the neutral
+point), the 64 bytes `01 00 … 00` verified as a signature on ANY message; with a key of order 8, anyone who chooses R
+signs any message; a key of mixed order (a key of the subgroup plus a point of order 8) and an R of small order under a
+sound key verified too. OpenSSL implements the cofactorless equation of RFC 8032 §5.1.7 and checks neither the key nor
+R; RFC 8032 §5.1.7 lets a verifier use either equation, so the libraries differ on these inputs. This section was
+written before the code.
+
+1. **The rule.** Before the library's equation, in every Ed25519 verification: the public key MUST decode as RFC 8032
+   §5.1.3 says (`y < p`; `x = 0` with the sign bit set refused), MUST NOT be of small order (`[8]A` neutral) and MUST
+   lie in the subgroup of order L (`[L]A` neutral); R (the first 32 bytes of the signature) MUST decode and MUST NOT be
+   of small order. The reason is one of `key_not_decodable`, `small_order_key`, `mixed_order_key`, `r_not_decodable`,
+   `small_order_r`, the first that applies in that order (the names of §22 rule 2 row 15). The code is
+   `ed25519_order.key_problem`, `r_problem` and `strict_problem` of omega-nucleo-comune 0.8.0, copied unmodified by
+   its `nucleo_sync.py` into `cvo_nucleo/` (the version and the SHA-256 of every file in
+   `cvo_nucleo/NUCLEO_MANIFEST.json`, checked in CI against the signed tag v0.8.0); `ed25519_order.py` keeps the import
+   name and holds no code of its own. Not constant time: keys and signatures are public values.
+2. **Where, and what the refusal says.** A refusal is the verification's own failure, with the reason in its text:
+
+   | Verification | Refusal |
+   |---|---|
+   | `cryptovalid_jws.verify` | `ok: false`, `signature_valid: false`, `why` = `signature_invalid (<reason>)` |
+   | `cryptovalid_scitt.verify_signed_statement` | `ok: false`, `why` = `invalid: signature_invalid (<reason>)` |
+   | `cryptovalid_scitt.verify_transparent_statement` (the TS key of a Receipt) | the Receipt does not count, its `why` = `invalid: signature_invalid (<reason>)` |
+   | `cryptovalid_cose_receipts` (EdDSA statements and receipts) | the signature does not verify, as a broken one |
+   | `cryptovalid_dsse.verify_envelope` (an Ed25519 key) | the key verifies no signature of the envelope |
+   | `cryptovalid_checkpoint.verify_note` (type 0x01 and cosignature/v1 0x04) | `NON_VALIDA`, `motivo` = `signature from known key <name> does not verify (<reason>)` |
+   | `cryptovalid_aps.verify_accountability_record` | `ok: false`, `layer: signature`, `why` = `Ed25519 key or R refused (<reason>)` |
+   | `cryptovalid_acta.verify_receipt` | a key of small or mixed order or not decodable is key material refused before any receipt (`undecidable`, `key_material_invalid`; until 0.32.0 only small order and not decodable); an R of small order is `invalid`, `signature_invalid`, `Ed25519 key or R refused (<reason>)` |
+   | `cryptovalid_cedulon` (`_cose`, `_extract`, `_webauthn_ok`) | the record-signature stage, `extract-key-mismatch: Ed25519 key or R refused (<reason>)`, an assertion that does not verify |
+   | `cryptovalid_composite.verify` (`id-MLDSA65-Ed25519-SHA512`) | `TRADITIONAL_SIGNATURE_INVALID`, `the ed25519 key or R is refused (<reason>)` |
+
+   The JSON tree head, the COSE receipts of `cryptovalid_receipt.py`, the tip, `signer.py verify`, the ingest and the
+   pack manifest keep their reasons of §5 step 5, §22 and v0.5. The verifiers in other languages verify Ed25519 only on
+   the ledger and the tip, under §5 step 5 already. `verifiers/note_oracle` is not a verifier of this format: it is an
+   independent oracle built on golang.org/x/mod and transparency-dev/formats, and keeps their answer.
+3. **Closed list.** `test_ed25519_order_points_20261222.py` lists every function of this repository whose body calls a
+   `.verify(` method, with the probe that holds it or the reason it needs none (a signer's check of its own fresh
+   signature; an algorithm other than Ed25519). A new verification without a probe fails the list. Each probe passes a
+   true key's signature, refuses it with one bit changed, and refuses the four forgeries on random messages: the key
+   `01 00 … 00` with the signature `01 00 … 00`; a key of order 8 with an R chosen for the message; a key of mixed order
+   signed by who knows its scalar; a sound key with R the neutral point. `cryptography` accepts the four, which the test
+   asserts first.
+
+What it does not cover: an X.509 certificate path whose issuer key is Ed25519 (the RFC 3161 chains of §11 are checked by
+openssl, and `nucleo/openssl.py` `path_key_problem` of omega-nucleo-comune 0.8.0 reads an Ed25519 key's length only).

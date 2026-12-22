@@ -7,7 +7,46 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## Unreleased
+## 0.33.0 (2026-12-22): security, verdicts change — every Ed25519 verification refuses keys and R of small or mixed order (SPEC v0.20 §35)
+
+- **Security: an Ed25519 key of small order verified a fixed signature on any message (SPEC v0.20 §35).** A relying
+  party that trusts such a key accepts forgeries: with the key `01 00 … 00` (the neutral point) the signature
+  `01 00 … 00` verifies on every message; with a key of order 8 anyone signs any message by choosing R; a key of mixed
+  order and an R of small order under a sound key verify too. `cryptography` (OpenSSL) checks neither the key nor R.
+  The ledger, the tip, the tree heads, the ingest and the pack manifest have refused them since 0.21.0 / 0.22.0; the
+  other Ed25519 verifications did not. Measured on 2026-12-22 with `test_ed25519_order_points_20261222.py` (its probes
+  run on the tags by `sonda_punti.py`; `cryptography` 51.0.1 on OpenSSL 4.1.1), the four forgeries accepted, per module,
+  on the first tag that has it and on v0.32.0:
+
+  | Verification | Versions |
+  |---|---|
+  | `cryptovalid_jws.verify` | 0.10.0 – 0.32.0 |
+  | `cryptovalid_scitt.verify_signed_statement`, `verify_transparent_statement` (TS key) | 0.14.0 – 0.32.0 |
+  | `cryptovalid_checkpoint.verify_note` (log signature 0x01, cosignature/v1 0x04) | 0.14.0 – 0.32.0 |
+  | `cryptovalid_cose_receipts` (EdDSA), `cryptovalid_aps.verify_accountability_record`, `cryptovalid_cedulon` (`_cose`, `_extract`, `_webauthn_ok`) | 0.17.0 – 0.32.0 |
+  | `cryptovalid_dsse.verify_envelope` (Ed25519 key), `cryptovalid_composite.verify` (`id-MLDSA65-Ed25519-SHA512`) | 0.29.0 – 0.32.0 |
+  | `cryptovalid_acta.verify_receipt` | all four on 0.15.0 and 0.15.1; from 0.16.0 to 0.32.0 the key of mixed order and the R of small order |
+
+  Now each of them refuses, before the library's equation, a key that RFC 8032 §5.1.3 does not decode, of small order
+  or of mixed order, and an R that does not decode or is of small order, with the reason in its answer (SPEC §35
+  rule 2). In `cryptovalid_acta` a key of mixed order is key material refused like one of small order
+  (`undecidable`, `key_material_invalid`). Who is exposed: a relying party that pins or trusts a key of this kind; the
+  key is the caller's, so the attacker must have it trusted first (a key taken from the header or the statement with no
+  pin was never trusted). The Go, Java, JavaScript and Swift verifiers verify Ed25519 on the ledger and the tip only,
+  under §5 step 5 since 0.21.0.
+- **The rule is the common core's (omega-nucleo-comune 0.8.0).** `cvo_nucleo/` is that release copied unmodified by its
+  `nucleo_sync.py` (commit 10fe509, the SHA-256 of every file in `cvo_nucleo/NUCLEO_MANIFEST.json`); CI checks the copy
+  against the tag v0.8.0. `ed25519_order.py`, written here in 0.21.0 and taken by the core in its 0.7.0, now only
+  re-exports the core's names; the core answers as before, and with PyNaCl 1.6.2 or later installed it checks a key
+  in the subgroup through libsodium. `cvo_nucleo` is a package of the wheel (Apache-2.0, NOTICE).
+- **A closed list of verifications.** `test_ed25519_order_points_20261222.py` lists every function of this tree that
+  calls a `.verify(` method (28), with the probe that holds it (16 probes) or why it needs none; each probe passes a
+  true key, refuses one changed bit, and refuses the four forgeries on random messages. On v0.32.0 it fails 101 cases
+  (13 of the 16 probes accept the forgeries); removing the check from any one of the 17 places, one at a time, turns it red (17 of 17).
+- **What it does not cover.** An X.509 path whose issuer key is Ed25519 (RFC 3161 chains, checked by openssl): the
+  core's `path_key_problem` reads an Ed25519 key's length only.
+
+### Also in 0.33.0
 
 - **CCF receipts: draft-ietf-scitt-receipts-ccf-profile-08 (2026-12-17).** `fonti.py check SOURCES.json` read
   `07 Active -> 08 Active` on 2026-12-19. Compared with -07 the same day: -08 adds that revealable-evidence MUST be

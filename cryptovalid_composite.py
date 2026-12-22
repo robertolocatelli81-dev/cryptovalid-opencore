@@ -28,6 +28,10 @@ from __future__ import annotations
 
 import hashlib
 from typing import Dict, Optional
+try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
+    import ed25519_order as _edo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore import ed25519_order as _edo
 
 PREFIX = b"CompositeAlgorithmSignatures2025"       # RFC 10073 §2.2
 MLDSA65_PK, MLDSA65_SIG = 1952, 3309                # RFC 10073 §4, Table 1
@@ -108,6 +112,9 @@ def verify(alg: str, public_key: bytes, message: bytes, signature: bytes, ctx: b
         return _refuse("MLDSA_SIGNATURE_INVALID", f"the {ml} component does not verify over M' (§3.3 step 4)", name)
     try:
         if trad == "ed25519":
+            why = _edo.strict_problem(pk[ml_pk:], tsig)   # 0.33.0, SPEC §35: before the library's equation
+            if why is not None:
+                return _refuse("TRADITIONAL_SIGNATURE_INVALID", f"the ed25519 key or R is refused ({why})", name)
             tpk.verify(tsig, mp)
         else:
             tpk.verify(tsig, mp, ec.ECDSA(hashes.SHA256() if trad == "p256" else hashes.SHA384()))
