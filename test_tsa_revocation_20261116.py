@@ -454,14 +454,15 @@ class Revocation(unittest.TestCase):
                 self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_certificate_revoked"), cls.__name__)
 
     def test_the_crl_of_a_ca_that_signed_with_sha1_still_applies(self):
-        """cryptography's verify_directly_issued_by refuses SHA-1; step 7 takes such a certificate (sha1_signature_legacy)"""
+        """cryptography's verify_directly_issued_by refuses SHA-1; step 7 takes such a certificate (sha1_signature_legacy).
+        A DSA CA: since 0.33.0 its key is `weak_key` (rule 6 of the common core), the token refused before the CRL"""
         import warnings
         caught = warnings.catch_warnings()
         caught.__enter__()
         self.addCleanup(caught.__exit__, None, None, None)
         warnings.filterwarnings("ignore", "DSA is deprecated")      # cryptography 51
         _run("openssl", "dsaparam", "-out", os.path.join(self.td, "dsa.pem"), "2048")
-        for alg in (["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], ["rsa:2048"], ["dsa:" + os.path.join(self.td, "dsa.pem")]):
+        for alg in (["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], ["rsa:3072"], ["dsa:" + os.path.join(self.td, "dsa.pem")]):
             a, b = (Lab(tempfile.mkdtemp(dir=self.td), "one-name") for _ in range(2))
             _run("openssl", "req", "-x509", "-newkey", *alg, "-nodes", "-keyout", a.j("ca.key"), "-out", a.j("ca.crt"),
                  "-subj", "/CN=one-name-ca", "-days", "2")
@@ -477,6 +478,10 @@ class Revocation(unittest.TestCase):
                         continue
             tick()
             v = T.verify_token(tok, DIGEST, "sha256", pins, [a.crl()])
+            if alg[0].startswith("dsa"):   # 0.33.0 (SPEC v0.21 §11 step 7): DSA is not in the sizes of rule 6, weak_key
+                self.assertEqual((v["status"], v["reason"], v["detail"], v["sha1_signature_legacy"]),
+                                 ("invalid", "not_issued_by_pinned_tsa", T.WEAK_NOTE % T._check_day(), None), v)
+                continue
             self.assertEqual((v["status"], v["sha1_signature_legacy"], v["revocation"]["status"]),
                              ("verified", True, "not_revoked"), (alg[0], v))
             v = T.verify_token(tok, DIGEST, "sha256", pins, [b.crl()])
@@ -495,7 +500,7 @@ class Revocation(unittest.TestCase):
         name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "one-name-ca")])
         now, by, others = datetime.datetime.now(datetime.timezone.utc), ec.generate_private_key(ec.SECP256R1()), []
         for n, key in enumerate((x25519.X25519PrivateKey.generate(), ed25519.Ed25519PrivateKey.generate(),
-                                 rsa.generate_private_key(65537, 2048),
+                                 rsa.generate_private_key(65537, 3072),
                                  ec.generate_private_key(ec.SECP521R1()))):
             c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
                  .serial_number(1000 + n).not_valid_before(now - datetime.timedelta(days=1))
@@ -504,8 +509,8 @@ class Revocation(unittest.TestCase):
             others.append(os.path.join(self.td, f"other{n}.pem"))
             with open(others[-1], "wb") as f:
                 f.write(c.public_bytes(serialization.Encoding.PEM))
-        for alg, md in ((["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], "-sha1"), (["rsa:2048"], "-sha1"),
-                        (["ed25519"], None), (["rsa:2048"], "-sha256"), (["rsa:2048"], "-sha512-256")):
+        for alg, md in ((["ec", "-pkeyopt", "ec_paramgen_curve:P-256"], "-sha1"), (["rsa:3072"], "-sha1"),
+                        (["ed25519"], None), (["rsa:3072"], "-sha256"), (["rsa:3072"], "-sha512-256")):
             a = Lab(tempfile.mkdtemp(dir=self.td), "one-name")
             _run("openssl", "req", "-x509", "-newkey", *alg, "-nodes", "-keyout", a.j("ca.key"), "-out", a.j("ca.crt"),
                  "-subj", "/CN=one-name-ca", "-days", "2")
@@ -561,7 +566,8 @@ class Revocation(unittest.TestCase):
     def test_signer_not_readable_here(self):
         """the token's certificates field in BER (a certificate with a length in long form), which openssl reads and the
         DER reader of this module does not: the signer certificate is not found for step 8, so revocation is unknown,
-        never assumed absent. The CMS signature does not cover the certificates field, so the token still verifies."""
+        never assumed absent. The CMS signature does not cover the certificates field; until 0.32.0 the token verified,
+        since 0.33.0 rule 6 of the common core does not read it and step 7 refuses it."""
         lab = Lab(self.td)
         tok = T._token_of(lab.token())
 
@@ -579,12 +585,16 @@ class Revocation(unittest.TestCase):
             items.append(tlv(tag, val))
         ber = tlv(0x30, tlv(ci[0][0], ci[0][1]) + tlv(0xA0, tlv(0x30, b"".join(items))))
         self.assertEqual(T._token_certificates(ber), [])                   # not read here
-        self.assertEqual(self.check(lab, ber)["status"], "verified")        # openssl reads it: steps 1-7 pass
-        v = self.check(lab, ber, [lab.crl()])
-        self.assertEqual((v["status"], v["reason"], v["revocation"]["detail"]),
-                         ("invalid", "tsa_revocation_unknown", "signer certificate not found"))
-        v = T.verify_token(ber, DIGEST, "sha256", [lab.j("ca.crt"), lab.j("tsa.crt")], [lab.crl()])
-        self.assertEqual(v["revocation"]["status"], "not_revoked")         # control: the pinned TSA certificate is found
+        # 0.33.0 (SPEC v0.21 §11 step 7): nor by rule 6 of the common core (token_with_admitted_certificates reads the
+        # token as DER), so the token is refused at step 7, with the TSA certificate pinned too: never `not_revoked`.
+        # Until 0.32.0 `verified`, and with the CRL `tsa_revocation_unknown` (the TSA certificate pinned: `not_revoked`)
+        for pins in ([lab.j("ca.crt")], [lab.j("ca.crt"), lab.j("tsa.crt")]):
+            for crls in (None, [lab.crl()]):
+                v = T.verify_token(ber, DIGEST, "sha256", pins, crls)
+                self.assertEqual((v["status"], v["reason"], v["detail"]), ("invalid", "not_issued_by_pinned_tsa",
+                                 "a certificate given (of the token or pinned) is refused by rule 6 of the common core: "
+                                 "not_read"), (pins, crls))
+        self.assertEqual(self.check(lab, tok, [lab.crl()])["revocation"]["status"], "not_revoked")   # control: as DER
 
     def test_caller_errors(self):
         lab = Lab(self.td)

@@ -93,7 +93,7 @@ class HandBuiltTokens(unittest.TestCase):
         cls.d = tempfile.mkdtemp(prefix="cv-review-")
         cls.k = ec.generate_private_key(ec.SECP256R1())
         cls.c = cls._cert("Review TSA", cls.k)
-        cls.k_rsa = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        cls.k_rsa = rsa.generate_private_key(public_exponent=65537, key_size=3072)
         cls.c_rsa = cls._cert("Review RSA TSA", cls.k_rsa)
         cls.pin = cls._pem("pin.pem", cls.c)
         cls.pin_rsa = cls._pem("pin_rsa.pem", cls.c_rsa)

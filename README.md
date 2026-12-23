@@ -146,10 +146,10 @@ moved to the core in the same way, because it now signs the composite layer of a
 |---|---|
 | `SPEC_EVIDENCE_FORMAT.md` §1-7, §9, §10, §13, §14 | ledger container, closed entry schema, canonical JSON and hashing, evidence payload conventions, verification algorithm, versioning, conformance, Merkle proofs, evidence-pack receipt, checkpoint signatures of static CT logs, tiles of C2SP tiled logs |
 | `verifier.py` | stdlib-only reference verifier (SHA-256 / SHA3-256 chains, strict JSON profile, signed tip check) |
-| `cryptovalid_tip.py`, `ed25519_order.py`, `cvo_nucleo/` | signed chain tip (`cryptovalid_tip/1`); refusal of small- and mixed-order Ed25519 keys and R, since 0.33.0 in every Ed25519 verification of this repository (SPEC §35), with the code of omega-nucleo-comune 0.8.0 copied unmodified into `cvo_nucleo/` |
+| `cryptovalid_tip.py`, `ed25519_order.py`, `cvo_nucleo/` | signed chain tip (`cryptovalid_tip/1`); refusal of small- and mixed-order Ed25519 keys and R, since 0.33.0 in every Ed25519 verification of this repository under a key the caller gives (SPEC §35), with the code of omega-nucleo-comune 0.9.0 copied unmodified into `cvo_nucleo/` |
 | `signer.py`, `cryptovalid_kms.py` | per-entry Ed25519 (+ optional ML-DSA-65) signatures; keys in a PKCS#11 HSM, AWS KMS, Vault Transit or a Nitrokey NetHSM |
 | `cryptovalid_composite.py` | composite ML-DSA signatures of RFC 10073: verification of ML-DSA-65 with Ed25519, ECDSA P-256 or P-384, and since 0.32.0 of ML-DSA-87 with ECDSA P-384 (SPEC §29); signing with `id-MLDSA65-ECDSA-P384-SHA512` for the composite layer of an entry (SPEC §34, since 0.31.0) |
-| `cryptovalid_tsa.py` | RFC 3161 timestamp client and token check |
+| `cryptovalid_tsa.py` | RFC 3161 timestamp client and token check; since 0.33.0 no certificate whose key rule 6 of the common core refuses (an Ed25519 or Ed448 key off the subgroup, an RSA key that fails NIST SP 800-89 §5.3.3) is given to openssl, and no CRL is read under one; a token established only through a key outside the sizes of that rule on the day of the check (RSA under 1900 bits, under 3000 from 2029-01-01, secp256k1, DSA) is refused, INDETERMINATE / CRYPTO_CONSTRAINTS_FAILURE_NO_POE of ETSI EN 319 102-1 V1.4.1 §5.2.8.4.1 (SPEC v0.21 §11 steps 7 and 8) |
 | `cryptovalid_net.py` | the one rule every module follows when it opens a URL: schemes closed per caller (https; plain http only where the caller allows it), a loopback endpoint never asked through a proxy (since 2026-11-15) |
 | `cryptovalid_merkle.py` (SPEC §9, §14) | RFC 6962 inclusion and consistency proofs; the tiles of C2SP tiled logs (tlog-tiles, static-ct-api: hash tiles, partial tiles, data tiles, entry bundles) checked against a checkpoint (since 2026-11-15) |
 | `cryptovalid_checkpoint.py` (SPEC §13) | C2SP checkpoints and signed notes: Ed25519, ECDSA, Ed25519 and ML-DSA-44 cosignatures, and the RFC 6962 signatures of static CT logs (type 0x05, since 2026-11-15) |
@@ -371,7 +371,9 @@ Other people's work this repository uses, each under its own licence:
   ScopeBlind/agent-governance-testvectors (Apache-2.0, licence text beside them) and receipts made with protect-mcp 0.29.0 (MIT) in `examples/acta/`;
   84 SLH-DSA sigVer cases of NIST ACVP-Server (NIST notice kept) in `spec/vectors/slhdsa/`; the KAT-39 MMR vectors of
   forestrie/protocol (MIT) in `spec/vectors/forestrie-mmr/` and the CLL proof vectors of
-  action-state-group/agent-action-capsule (BSD-3-Clause) in `spec/vectors/aac-cll-mmr/`, each with its licence text;
+  action-state-group/agent-action-capsule (BSD-3-Clause) in `spec/vectors/aac-cll-mmr/` and its Ed25519 vectors in
+  `spec/vectors/aac-cll-ed25519/`; the Ed25519 edge cases of C2SP/CCTV (BSD-3-Clause) in `spec/vectors/cctv-ed25519/`,
+  each with its licence text;
   the text of RFC 10073 (IETF Trust and the document authors), in full and without modification, in
   `spec/vectors/rfc10073/`; two drand signatures from the tests of drand/tlock and drand/drand-client (MIT or
   Apache-2.0, licence texts beside them) in `spec/vectors/beacon/drand/`. See [NOTICE](NOTICE).

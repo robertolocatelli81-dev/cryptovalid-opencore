@@ -282,6 +282,8 @@ def _extract(body, sig_b64, pinned_pem) -> List[Dict[str, Any]]:
         if why is not None:   # 0.33.0, SPEC §35: before the library's equation
             raise CedulonError(st, f"extract-key-mismatch: Ed25519 key or R refused ({why})")
         pub.verify(sig, jcs(body))
+    except CedulonError:   # the refusal above, with its reason: CedulonError is a ValueError, the next clause would rewrite it
+        raise
     except (InvalidSignature, ValueError, TypeError):
         raise CedulonError(st, "extract-key-mismatch: the extract signature does not verify under the pinned key")
     return body["effects"]

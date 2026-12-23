@@ -35,10 +35,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: cvo_nucleo/ is omega-nucleo-comune at its signed tag v0.8.0, unmodified (0.33.0)
+      - name: cvo_nucleo/ is omega-nucleo-comune at its signed tag v0.9.0, unmodified (0.33.0)
         run: |
-          git clone -q --depth 1 --branch v0.8.0 https://github.com/robertolocatelli81-dev/omega-nucleo-comune.git "$RUNNER_TEMP/nucleo"
-          test "$(git -C "$RUNNER_TEMP/nucleo" rev-parse HEAD)" = 10fe5090f2a6568cbcf6222cb7adb9340da50282
+          git clone -q --depth 1 --branch v0.9.0 https://github.com/robertolocatelli81-dev/omega-nucleo-comune.git "$RUNNER_TEMP/nucleo"
+          test "$(git -C "$RUNNER_TEMP/nucleo" rev-parse HEAD)" = ff5f0e40477020dce7c1c50341fc2fec9f9cf08e
           python3 "$RUNNER_TEMP/nucleo/nucleo_sync.py" check .
 
       - name: Install optional deps (hash verifier itself is stdlib-only) + a REAL PKCS#11 HSM bench

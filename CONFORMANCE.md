@@ -3,9 +3,10 @@
 The CryptoValid evidence format has one normative contract: `spec/vectors/*`.
 
 Not part of that contract: the material of other publishers kept under `spec/vectors/` with its own licence (NOTICE;
-among it `scitt-cose/`, `forestrie-mmr/`, `aac-cll-mmr/`, `rfc10073/`, the NIST files of `slhdsa/` and `beacon/nist/`,
+among it `scitt-cose/`, `forestrie-mmr/`, `aac-cll-mmr/`, `aac-cll-ed25519/`, `cctv-ed25519/`, `rfc10073/`, the NIST files of `slhdsa/` and `beacon/nist/`,
 the drand files of `beacon/drand/`). Their expected outcomes are their publishers'; where this verifier answers
-otherwise (`reject/es256-high-s` of Forestrie, the 13 same-size cases of agent-action-capsule) SPEC §28 says so.
+otherwise (`reject/es256-high-s` of Forestrie, the 13 same-size cases of agent-action-capsule) SPEC §28 says so; where it
+refuses the key of mixed order of agent-action-capsule's Ed25519 vectors, SPEC §35 rule 4.
 
 ## ap2-evidence-pack (dependency since 0.18.0)
 

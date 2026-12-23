@@ -11,11 +11,15 @@ _extract, _webauthn_ok) and the Ed25519 half of cryptovalid_composite; with a ke
 choosing R; a key of mixed order and an R of small order verified too. cryptovalid_acta refused the first two only.
 
 The tests here, on every message they draw:
-- a CLOSED list of the functions of this tree that call a `.verify(` method, each with the probe that holds it or the
-  reason it needs none (a new verification without a probe here fails `test_every_verification_is_listed`);
+- a CLOSED list of the functions of this tree that call a `.verify(` method, or `cryptography`'s X.509 methods
+  `.verify_directly_issued_by(` and `.is_signature_valid(`, each with the probe that holds it or the reason it has none
+  (a new verification without a probe here fails `test_every_verification_is_listed`). The two X.509 functions of
+  cryptovalid_tsa are held by rule 6 of the common core, not by a probe here: a certificate whose key it refuses is
+  never given to openssl nor read as a CRL's issuer (SPEC v0.21 §11 steps 7 and 8, test_tsa_key_refused_20261223.py);
 - the positive control of every probe: the true key's signature passes, the same signature with one bit changed fails;
 - the four forgeries (key 01||0^31 with signature 01||0^63; a key of order 8 with an R chosen for the message; a key of
-  mixed order a*B + T8 signed by who knows a; a sound key with R the neutral point) refused at every probe.
+  mixed order a*B + T8 signed by who knows a; a sound key with R the neutral point) refused at every probe;
+- the words of each refusal, as the table of SPEC §35 rule 2 gives them (`test_refusal_names_the_reason`).
 The forgeries are built from RFC 8032 5.1 arithmetic (ed25519_order); `cryptography` (OpenSSL) accepts all four, which
 `test_openssl_accepts_the_forgeries` asserts so that a refusal here is the check's and not the library's."""
 import ast
@@ -306,6 +310,61 @@ def p_tip(k, m, tmp):
     return T.verify_tip_signature(tip, k.raw.hex())["ok"] is True
 
 
+class _Seen:
+    """While a probe runs, what `module.name` answers or raises (the last element of the list it gives)."""
+    def __init__(self, module, name):
+        self.module, self.name, self.out = module, name, []
+
+    def __enter__(self):
+        import importlib
+        mod = importlib.import_module(self.module)
+        f = getattr(mod, self.name)
+
+        def seen(*a, **k):
+            try:
+                r = f(*a, **k)
+            except Exception as e:
+                self.out.append(e)
+                raise
+            self.out.append(r)
+            return r
+        self.patch = mock.patch.object(mod, self.name, seen)
+        self.patch.start()
+        return self.out
+
+    def __exit__(self, *_):
+        self.patch.stop()
+
+
+WHY = {"identity": "small_order_key", "order8": "small_order_key", "mixed": "mixed_order_key", "r_identity": "small_order_r"}
+# SPEC §35 rule 2, the rows whose refusal carries the reason: probe -> (module, function, the answer for that reason).
+# cose_receipts, dsse and the passkey assertion answer as for a broken signature; acta has its own test below.
+REFUSALS = {
+    "jws": ("cryptovalid_jws", "verify",
+            lambda a, w: a == {"ok": False, "signature_valid": False, "why": f"signature_invalid ({w})"}),
+    "scitt_statement": ("cryptovalid_scitt", "verify_signed_statement",
+                        lambda a, w: a["ok"] is False and a["why"] == f"invalid: signature_invalid ({w})"),
+    "scitt_receipt": ("cryptovalid_scitt", "verify_transparent_statement",
+                      lambda a, w: a["ok"] is False
+                      and [(r["ok"], r["why"]) for r in a["receipts"]] == [(False, f"invalid: signature_invalid ({w})")]),
+    "checkpoint_log": ("cryptovalid_checkpoint", "verify_note",
+                       lambda a, w: (a["stato"], a["verified"], a["motivo"])
+                       == ("NON_VALIDA", [], f"signature from known key log does not verify ({w})")),
+    "checkpoint_cosignature": ("cryptovalid_checkpoint", "verify_note",
+                               lambda a, w: (a["stato"], a["verified"], a["motivo"])
+                               == ("NON_VALIDA", [], f"signature from known key w does not verify ({w})")),
+    "aps": ("cryptovalid_aps", "verify_accountability_record",
+            lambda a, w: a == {"ok": False, "layer": "signature", "why": f"Ed25519 key or R refused ({w})"}),
+    "cedulon_cose": ("cryptovalid_cedulon", "_cose",
+                     lambda a, w: isinstance(a, ValueError) and str(a) == f"s: Ed25519 key or R refused ({w})"),
+    "cedulon_extract": ("cryptovalid_cedulon", "_extract",
+                        lambda a, w: isinstance(a, ValueError)
+                        and str(a) == f"effect-binding: extract-key-mismatch: Ed25519 key or R refused ({w})"),
+    "composite": ("cryptovalid_composite", "verify",
+                  lambda a, w: (a["ok"], a["stage"], a["why"])
+                  == (False, "TRADITIONAL_SIGNATURE_INVALID", f"the ed25519 key or R is refused ({w})")),
+}
+
 PROBES = {
     "jws": p_jws, "scitt_statement": p_scitt_statement, "scitt_receipt": p_scitt_receipt,
     "cose_receipts": p_cose_receipts, "dsse": p_dsse, "checkpoint_log": p_checkpoint_log,
@@ -344,10 +403,18 @@ POINTS = {
     "cryptovalid_checkpoint._verify_rfc6962": "ECDSA P-256 (static CT)",
     "cryptovalid_lotl.verify_list_signature": "XMLDSig ECDSA or RSA only",
     "cryptovalid_qeas.verify_pack_archive": "a remote backend's verify, no signature equation here",
-    "cryptovalid_tsa._signed_the_signer": "X.509 SHA-1 legacy path: RSA, DSA or ECDSA (Ed25519 has no SHA-1)",
+    # X.509: rule 6 of the common core (SPEC v0.21 §11 steps 7 and 8), tested by test_tsa_key_refused_20261223.py
+    "cryptovalid_tsa._signed_the_signer": "X.509, rule 6: only under a pinned certificate whose key the core does not "
+                                          "refuse (_key_refused, in _signed_by_pin); the `.verify(` of the SHA-1 legacy "
+                                          "path is RSA, DSA or ECDSA only",
+    "cryptovalid_tsa._signed_by_pin": "X.509, rule 6: a CRL is read only under a pinned certificate whose key the core "
+                                      "does not refuse (_key_refused)",
     "cryptovalid_vaara_receipt.verify_signature": "HS256, ES256, RS256, ML-DSA-65 only",
     "signer._composite_problem": "id-MLDSA65-ECDSA-P384-SHA512 only (cc.SIGN_ALG)",
 }
+
+
+VERIFY_METHODS = ("verify", "verify_directly_issued_by", "is_signature_valid")   # the last two: cryptography's X.509
 
 
 def _verifying_functions():
@@ -363,7 +430,7 @@ def _verifying_functions():
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 inner = [c for c in ast.walk(n) if c is not n and isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef))]
                 calls = [c for c in ast.walk(n) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-                         and c.func.attr == "verify" and not any(c in set(ast.walk(i)) for i in inner)]
+                         and c.func.attr in VERIFY_METHODS and not any(c in set(ast.walk(i)) for i in inner)]
                 if calls:
                     found.add(f"{f[:-3].replace('/', '.')}.{n.name}")
     return found
@@ -426,6 +493,19 @@ class TestEveryPoint(unittest.TestCase):
                     with self.subTest(point=name, kind=kind, m=m):
                         self.assertFalse(f(k, m, self.tmp))
 
+    def test_refusal_names_the_reason(self):
+        """SPEC §35 rule 2: where the table gives the words of a refusal, the answer is those words with the reason."""
+        self.assertEqual(sorted(set(REFUSALS) - set(PROBES)), [])
+        for name, (module, function, says) in REFUSALS.items():
+            if name == "composite" and not HAVE_MLDSA:
+                continue
+            for kind in Forged.KINDS:
+                k, m = Forged(kind, self.rng.randrange(1, E.L)), self._msg()
+                with self.subTest(point=name, kind=kind, m=m):
+                    with _Seen(module, function) as seen:
+                        self.assertFalse(PROBES[name](k, m, self.tmp))
+                    self.assertTrue(seen and says(seen[-1], WHY[kind]), seen[-1:])
+
     def test_acta_names_the_key_before_the_signature(self):
         """cryptovalid_acta reads the relying party's key material first: a key it refuses makes the receipt undecidable
         (key_material_invalid, until 0.32.0 for keys of small order only, now also for keys of mixed order); an R of
@@ -439,6 +519,17 @@ class TestEveryPoint(unittest.TestCase):
             r = A.verify_receipt(rc, {kid: k.raw})
             want = ("invalid", "signature_invalid") if kind == "r_identity" else ("undecidable", "key_material_invalid")
             self.assertEqual((r["outcome"], r["code"]), want, kind)
+            if kind == "r_identity":
+                self.assertEqual(r["why"], "Ed25519 key or R refused (small_order_r)")
+            else:   # the key material's refusal says which of the two it is
+                self.assertIn("mixed order" if kind == "mixed" else "small order", r["why"], kind)
+        k = True_()   # a key that RFC 8032 5.1.3 does not decode (y = p + 1) is key material refused too, as until 0.32.0
+        kid = A.issuer_kid(k.raw)
+        with _inject(k):
+            rc = A.sign_receipt(A.decision_payload(self._msg(), "allow", kid, issued_at="2026-12-22T00:00:00.000Z"), "00" * 32)
+        r = A.verify_receipt(rc, {kid: (E.p + 1).to_bytes(32, "little")})
+        self.assertEqual((r["outcome"], r["code"]), ("undecidable", "key_material_invalid"))
+        self.assertIn("canonical", r["why"])
 
 
 if __name__ == "__main__":

@@ -200,9 +200,9 @@ class Sha1Legacy(unittest.TestCase):
         d = os.path.join(self.td, "pss")
         os.makedirs(d)
         j = lambda n: os.path.join(d, n)  # noqa: E731
-        K._run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", j("ca.key"), "-out", j("ca.crt"),
+        K._run("openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", j("ca.key"), "-out", j("ca.crt"),
                "-subj", "/CN=pss-ca", "-days", "2")
-        K._run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", j("l.key"), "-out", j("l.csr"),
+        K._run("openssl", "req", "-newkey", "rsa:3072", "-nodes", "-keyout", j("l.key"), "-out", j("l.csr"),
                "-subj", "/CN=pss-leaf")
         got = {}
         for md in ("sha1", "sha256"):
@@ -258,7 +258,7 @@ class BrokenDigests(unittest.TestCase):
         """a lab whose CA has an RSA key (ECDSA has no MD5 identifier); `signer`="ca": it signs the TSA certificate with md"""
         lab = K.Lab(self.td, name)
         j = lab.j
-        K._run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", j("ca.key"), "-out", j("ca.crt"),
+        K._run("openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", j("ca.key"), "-out", j("ca.crt"),
                "-subj", f"/CN={name}-ca", "-days", "2", "-config", j("req.cnf"), "-extensions", "v3_ca",
                f"-{md if signer == 'self' else 'sha256'}")
         K._run("openssl", "x509", "-req", "-in", j("tsa.csr"), "-CA", j("ca.crt"), "-CAkey", j("ca.key"), "-CAcreateserial",
@@ -344,7 +344,8 @@ class BrokenDigests(unittest.TestCase):
                          (*self.REFUSED, "a certificate of the token is not read here"), v)
 
     def test_a_certificate_this_reader_does_not_read(self):
-        """the TSA certificate in BER, a length in one byte more than DER allows: openssl reads it, so it is the link"""
+        """the TSA certificate in BER, a length in one byte more than DER allows: openssl reads it, so it is the link.
+        0.33.0 (SPEC v0.21 §11 step 7): rule 6 of the common core does not read that token, so step 7 refuses it first"""
         lab = self.lab("b", "md5")
         der = T._first_pem_der(pem(lab.j("tsa.crt")))
         self.assertEqual(der[:2], b"\x30\x82")
@@ -358,7 +359,8 @@ class BrokenDigests(unittest.TestCase):
         v = T.verify_token(made, K.DIGEST, "sha256", [lab.j("ca.crt")])
         self.assertEqual(T._token_certificates(made), [])
         self.assertEqual((v["status"], v["reason"]), self.REFUSED, v)
-        self.assertIn("MD5", v["detail"])
+        self.assertEqual(v["detail"], "a certificate given (of the token or pinned) is refused by rule 6 of the common core: "
+                                      "not_read")   # until 0.32.0 the MD5 link
 
 
 if __name__ == "__main__":

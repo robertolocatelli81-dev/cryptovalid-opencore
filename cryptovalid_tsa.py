@@ -31,6 +31,11 @@ import urllib.request
 
 import cryptovalid_net as _net
 
+try:   # 0.33.0 (SPEC v0.21 §11 step 7): rule 6 of omega-nucleo-comune 0.9.0, the unmodified copy in cvo_nucleo/
+    from cvo_nucleo import openssl as _nucleo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore.cvo_nucleo import openssl as _nucleo
+
 # ── minimal DER ──
 def _der_len(n):
     if n < 0x80:
@@ -555,8 +560,43 @@ def _token_certificates(token_der: bytes) -> list:
         return []
 
 
-def _revocation(token_der: bytes, signer_sha256: str, pins_pem: bytes, crls: list, gen_time: str):
-    """SPEC v0.10 §11 step 8: (reason or None, revocation dict). reason None = the token stays verified."""
+# SPEC v0.21 §11 step 7, rule 6 of omega-nucleo-comune 0.9.0, a closed list: the one reason that leads to the second run
+# on the files as given, which tells whether the token was established only through such a key (then refused with
+# WEAK_NOTE); every other reason (`not_read`, `eddsa_point`, `rsa_key`, one a later core adds, and the pins' "not a file
+# of certificates alone") is the answer
+SECOND_RUN = ("weak_key",)
+WEAK_NOTE = ("a certificate of the path holds a key not admitted on %s (weak_key, rule 6 of the common core; ETSI EN 319 "
+             "102-1 V1.4.1 5.2.8.4.1: INDETERMINATE / CRYPTO_CONSTRAINTS_FAILURE_NO_POE)")
+REFUSED_NOTE = "a certificate given (of the token or pinned) is refused by rule 6 of the common core: "
+
+
+def _check_day() -> str:
+    """the day of the check, UTC, "YYYY-MM-DD": rule 6 judges the keys on it (a token's genTime is the TSA's word)"""
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _key_refused(der: bytes, day: str = None):
+    """rule 6 for one certificate (DER) on `day`: None, or the reason its key is refused (`weak_key` included)"""
+    bad = _nucleo.path_key_problem([der], at=day or _check_day())
+    return bad[0] if bad else None
+
+
+def _admitted(token_der: bytes, pins_pem: bytes, day: str):
+    """rule 6 on what openssl is given: (the TimeStampToken with only the certificates whose key is admitted on `day`,
+    or None when the core does not read it; the pins likewise, b"" when none is kept; the reasons of what was left out;
+    those of the pins alone)"""
+    kept = _nucleo.token_with_admitted_certificates(_tlv(0x30, _tlv(0x30, b"\x02\x01\x00") + token_der), at=day)
+    token, left = None, ["not_read"]
+    if kept is not None:   # the core reads a TimeStampResp: status granted, then the token
+        token, left = _tlv(0x30, _der_items(_der_one(kept[0], "reply", 0x30), "reply")[1][1]), list(kept[1])
+    pins, more = _nucleo.admitted_certificates(pins_pem, at=day)
+    return token, pins, left + more, more
+
+
+def _revocation(token_der: bytes, signer_sha256: str, pins_pem: bytes, crls: list, gen_time: str, day: str = None):
+    """SPEC v0.10 §11 step 8: (reason or None, revocation dict). reason None = the token stays verified. `day`: the day
+    rule 6 judges the key of a CRL's issuer on (v0.21), the day of the check when None."""
     import hashlib
     from datetime import datetime, timezone
     from cryptography import x509
@@ -587,7 +627,8 @@ def _revocation(token_der: bytes, signer_sha256: str, pins_pem: bytes, crls: lis
 
     def _signed_by_pin(crl):      # by the pinned certificate whose key signed the signer certificate: two can share a name
         for p in pinned:
-            if p.subject == crl.issuer:
+            # SPEC v0.21 §11 step 8: never under a key rule 6 refuses (under the Ed25519 key 01||0^31 anyone signs a CRL)
+            if p.subject == crl.issuer and not _key_refused(p.public_bytes(serialization.Encoding.DER), day):
                 try:
                     _signed_the_signer(p)
                     if crl.is_signature_valid(p.public_key()):
@@ -1143,57 +1184,41 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
         return out
     d = _openssl_tmpdir()
     try:
-        tp, cp = os.path.join(d, "t.der"), os.path.join(d, "pinned.pem")
-        _tmp_write(tp, t["token_der"])
+        # SPEC v0.21 §11 step 7 (rule 6 of omega-nucleo-comune 0.9.0): openssl is given first only the certificates whose
+        # key is admitted, of the token and of the pins, so a path it builds holds none of the others; a certificate
+        # refused off the path changes nothing. When that check is refused and something was left out, the reasons decide:
+        # each in SECOND_RUN, the check runs again on the files as given, and passing there is WEAK_NOTE (ETSI EN 319 102-1
+        # V1.4.1 5.2.8.4.1, no proof of existence: the day of the check); another one is the answer
+        day = _check_day()
         at = int(datetime.strptime(t["gen_time"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
-        signer_der = None
-        # SPEC §11 step 7: subjectKeyIdentifier, which openssl ts cannot read; more than one ESSCertID (v0.11), where
-        # openssl ts asks every ESSCertID to be in the chain it built, which RFC 2634 §5.4 and RFC 5035 §3 do not ask
-        if _signer_named_by_key_id(t["token_der"]) or _ess_lists_more_than_one(t["token_der"]):
-            state6, signer_der, why = _token_signer(t["token_der"], pins)
-            if state6 != "valid" or hashlib.sha256(signer_der).hexdigest() != signer:
-                out.update(reason="not_issued_by_pinned_tsa", detail=f"signer certificate not read again: {why}"[:200])
-                return out
-            anchor = lambda some: _key_id_anchor(t["token_der"], signer_der, some, at, d)  # noqa: E731
+        kept_token, kept_pins, left, pins_left = _admitted(t["token_der"], pins, day)
+        token, some_pins, signer_der = t["token_der"], pins, None
+        if not left:
+            why, signer_der = _chain(t, token, some_pins, signer, at, d)
         else:
-            def anchor(some):
-                _tmp_write(cp, some)
-                # -propquery "": an option OpenSSL 1.1.1 does not know (and LibreSSL none of these). Its `ts -verify`
-                # builds another chain: a token OpenSSL 3 refuses was `verified` with 1.1.1w (measured on 2026-12-11)
-                p = _run_openssl(["openssl", "ts", "-verify", "-propquery", "", "-token_in", "-in", tp, "-digest",
-                                  t["hashed_message"].hex(), "-CAfile", cp, "-untrusted", cp, "-partial_chain", "-attime", str(at)],
-                                 capture_output=True, timeout=30)
-                if _crashed(p.returncode):
-                    raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
-                if p.returncode != 0 or b"Verification: OK" not in (p.stdout or b"").splitlines():
-                    return _last_line(p.stderr, "openssl ts -verify refused it")
-                return None
-        first, gp = None, os.path.join(d, "pins_given.pem")
-        _tmp_write(gp, pins)
-        # `openssl verify` exits 1 when it cannot load -CAfile; 0 and 2 are its answers
-        for some in _pin_sets(pins, signer, lambda: _run_openssl(["openssl", "verify", "-partial_chain", "-CAfile", gp, gp],
-                                                                 capture_output=True, timeout=30).returncode in (0, 2)):
-            why = anchor(some)
-            if why is None:
-                break
-            first = first or why
-        else:
-            out.update(reason="not_issued_by_pinned_tsa", detail=first[:200])
-            return out
-        if signer_der is None:
-            state6, signer_der, _why = _token_signer(t["token_der"], pins)
-        why = "signer certificate not read again" if signer_der is None else _broken_link(signer_der, pins, t["token_der"], d)
+            why = "rule 6 of the common core left out every pinned certificate"
+            # a pinned certificate the core does not read: the pins are not checked, as until 0.32.0 pins of which openssl
+            # could not load a block (they refused the file)
+            if kept_token is not None and kept_pins and "not_read" not in pins_left:
+                token, some_pins = kept_token, kept_pins
+                why, signer_der = _chain(t, token, some_pins, signer, at, d)
+            if why is not None:
+                bad = sorted(set(left) - set(SECOND_RUN))
+                if bad:
+                    why = REFUSED_NOTE + ", ".join(bad)
+                elif _chain(t, t["token_der"], pins, signer, at, d)[0] is None:
+                    why = WEAK_NOTE % day
         if why is not None:
-            out.update(reason="not_issued_by_pinned_tsa", detail=why)
+            out.update(reason="not_issued_by_pinned_tsa", detail=why[:200])
             return out
         out.update(status="verified", counts_as_timestamp=True, note="verified against the pinned TSA certificate(s)")
         out["sha1_signature_legacy"] = None if signer_der is None or hashlib.sha256(signer_der).hexdigest() != signer \
-            else sha1_signature_legacy(signer_der, pins, t["token_der"])
+            else sha1_signature_legacy(signer_der, some_pins, token)
         if crl_objs is ImportError:
             out.update(status="not_evaluated", counts_as_timestamp=False, reason="crl_backend_missing",
                        note="cryptography absent: the pinned CRLs were not read")
         elif crl_objs is not None:
-            why, out["revocation"] = _revocation(t["token_der"], signer, pins, crl_objs, t["gen_time"])
+            why, out["revocation"] = _revocation(token, signer, some_pins, crl_objs, t["gen_time"], day)
             if why is not None:
                 out.update(status="invalid", counts_as_timestamp=False, reason=why,
                            detail=out["revocation"].get("detail") or f"signer certificate revoked "
@@ -1202,6 +1227,59 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
         return out
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def _chain(t: dict, token: bytes, pins: bytes, signer: str, at: int, d: str):
+    """SPEC §11 step 7 on `token` (the token's DER, its certificates as given or as kept by rule 6) under `pins`, in a
+    new private folder in `d` (one per run: no file of a run is read by the next): (None, the signer certificate's DER
+    or None) when established, else (why, None)"""
+    import hashlib
+    try:
+        from verifier import create_private
+    except ImportError:   # imported as opencore.cryptovalid_tsa
+        from opencore.verifier import create_private
+    try:
+        d = create_private(d, "run-", directory=True)[1]
+    except OSError as e:
+        raise _not_run("cannot write a temporary file for openssl", e) from e
+    tp, cp = os.path.join(d, "t.der"), os.path.join(d, "pinned.pem")
+    _tmp_write(tp, token)
+    signer_der = None
+    # SPEC §11 step 7: subjectKeyIdentifier, which openssl ts cannot read; more than one ESSCertID (v0.11), where
+    # openssl ts asks every ESSCertID to be in the chain it built, which RFC 2634 §5.4 and RFC 5035 §3 do not ask
+    if _signer_named_by_key_id(token) or _ess_lists_more_than_one(token):
+        state6, signer_der, why = _token_signer(token, pins)
+        if state6 != "valid" or hashlib.sha256(signer_der).hexdigest() != signer:
+            return f"signer certificate not read again: {why}", None
+        anchor = lambda some: _key_id_anchor(token, signer_der, some, at, d)  # noqa: E731
+    else:
+        def anchor(some):
+            _tmp_write(cp, some)
+            # -propquery "": an option OpenSSL 1.1.1 does not know (and LibreSSL none of these). Its `ts -verify`
+            # builds another chain: a token OpenSSL 3 refuses was `verified` with 1.1.1w (measured on 2026-12-11)
+            p = _run_openssl(["openssl", "ts", "-verify", "-propquery", "", "-token_in", "-in", tp, "-digest",
+                              t["hashed_message"].hex(), "-CAfile", cp, "-untrusted", cp, "-partial_chain", "-attime", str(at)],
+                             capture_output=True, timeout=30)
+            if _crashed(p.returncode):
+                raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
+            if p.returncode != 0 or b"Verification: OK" not in (p.stdout or b"").splitlines():
+                return _last_line(p.stderr, "openssl ts -verify refused it")
+            return None
+    first, gp = None, os.path.join(d, "pins_given.pem")
+    _tmp_write(gp, pins)
+    # `openssl verify` exits 1 when it cannot load -CAfile; 0 and 2 are its answers
+    for some in _pin_sets(pins, signer, lambda: _run_openssl(["openssl", "verify", "-partial_chain", "-CAfile", gp, gp],
+                                                             capture_output=True, timeout=30).returncode in (0, 2)):
+        why = anchor(some)
+        if why is None:
+            break
+        first = first or why
+    else:
+        return first, None
+    if signer_der is None:
+        state6, signer_der, _why = _token_signer(token, pins)
+    why = "signer certificate not read again" if signer_der is None else _broken_link(signer_der, pins, token, d)
+    return (None, signer_der) if why is None else (why, None)
 
 
 def token_signer(token_der: bytes, pins_pem: bytes = None):

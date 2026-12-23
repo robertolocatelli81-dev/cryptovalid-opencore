@@ -7,16 +7,18 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.33.0 (2026-12-22): security, verdicts change — every Ed25519 verification refuses keys and R of small or mixed order (SPEC v0.20 §35)
+## 0.33.0 (2026-12-23): security, verdicts change — every Ed25519 verification under a key the caller gives refuses a key of small or mixed order and an R of small order (SPEC v0.20 §35); an RFC 3161 chain gives openssl no certificate whose key anyone signs under, and no CRL is read under one, and a token established only through a key outside the sizes of rule 6 on the day of the check is refused (SPEC v0.21 §11)
 
 - **Security: an Ed25519 key of small order verified a fixed signature on any message (SPEC v0.20 §35).** A relying
   party that trusts such a key accepts forgeries: with the key `01 00 … 00` (the neutral point) the signature
   `01 00 … 00` verifies on every message; with a key of order 8 anyone signs any message by choosing R; a key of mixed
   order and an R of small order under a sound key verify too. `cryptography` (OpenSSL) checks neither the key nor R.
   The ledger, the tip, the tree heads, the ingest and the pack manifest have refused them since 0.21.0 / 0.22.0; the
-  other Ed25519 verifications did not. Measured on 2026-12-22 with `test_ed25519_order_points_20261222.py` (its probes
-  run on the tags by `sonda_punti.py`; `cryptography` 51.0.1 on OpenSSL 4.1.1), the four forgeries accepted, per module,
-  on the first tag that has it and on v0.32.0:
+  other Ed25519 verifications did not. Measured on 2026-12-22 with the probes of
+  `test_ed25519_order_points_20261222.py` run on each of the 47 tags from v0.9.0 to v0.32.0 (`cryptography` 51.0.1 on
+  OpenSSL 4.1.1; the probes of `cryptovalid_acta` and of `_webauthn_ok` adapted to the older forms of the two
+  functions; on every row the true key passed and one changed bit failed), the four forgeries accepted, per module, on
+  every tag of the range:
 
   | Verification | Versions |
   |---|---|
@@ -28,23 +30,108 @@ run by the same author, not by a third party.
   | `cryptovalid_acta.verify_receipt` | all four on 0.15.0 and 0.15.1; from 0.16.0 to 0.32.0 the key of mixed order and the R of small order |
 
   Now each of them refuses, before the library's equation, a key that RFC 8032 §5.1.3 does not decode, of small order
-  or of mixed order, and an R that does not decode or is of small order, with the reason in its answer (SPEC §35
-  rule 2). In `cryptovalid_acta` a key of mixed order is key material refused like one of small order
+  or of mixed order, and an R that does not decode or is of small order. The answer names the reason where SPEC §35
+  rule 2 gives its words; `cryptovalid_cose_receipts`, `cryptovalid_dsse` and the passkey assertion of
+  `cryptovalid_cedulon` answer as for a signature that does not verify. In `cryptovalid_acta` a key of mixed order is key material refused like one of small order
   (`undecidable`, `key_material_invalid`). Who is exposed: a relying party that pins or trusts a key of this kind; the
   key is the caller's, so the attacker must have it trusted first (a key taken from the header or the statement with no
   pin was never trusted). The Go, Java, JavaScript and Swift verifiers verify Ed25519 on the ledger and the tip only,
   under §5 step 5 since 0.21.0.
-- **The rule is the common core's (omega-nucleo-comune 0.8.0).** `cvo_nucleo/` is that release copied unmodified by its
-  `nucleo_sync.py` (commit 10fe509, the SHA-256 of every file in `cvo_nucleo/NUCLEO_MANIFEST.json`); CI checks the copy
-  against the tag v0.8.0. `ed25519_order.py`, written here in 0.21.0 and taken by the core in its 0.7.0, now only
-  re-exports the core's names; the core answers as before, and with PyNaCl 1.6.2 or later installed it checks a key
-  in the subgroup through libsodium. `cvo_nucleo` is a package of the wheel (Apache-2.0, NOTICE).
+- **The rule is the common core's (omega-nucleo-comune 0.9.0).** `cvo_nucleo/` is that release copied unmodified by its
+  `nucleo_sync.py` (commit ff5f0e4, the SHA-256 of every file in `cvo_nucleo/NUCLEO_MANIFEST.json`); CI checks the copy
+  against the signed tag v0.9.0. Its `ed25519_order.py` is the file of 0.8.0, unchanged. `ed25519_order.py`, written here in 0.21.0 and taken by the core in its 0.7.0, now only
+  re-exports the core's names; on every key and signature given as bytes the core answers as the code of 0.32.0 did
+  (a key of another type, with a cache, raised TypeError and is now `key_not_decodable`), and with PyNaCl 1.6.2 or
+  later installed it checks a key in the subgroup through libsodium. `cvo_nucleo` is a package of the wheel (Apache-2.0, NOTICE).
 - **A closed list of verifications.** `test_ed25519_order_points_20261222.py` lists every function of this tree that
-  calls a `.verify(` method (28), with the probe that holds it (16 probes) or why it needs none; each probe passes a
-  true key, refuses one changed bit, and refuses the four forgeries on random messages. On v0.32.0 it fails 101 cases
-  (13 of the 16 probes accept the forgeries); removing the check from any one of the 17 places, one at a time, turns it red (17 of 17).
-- **What it does not cover.** An X.509 path whose issuer key is Ed25519 (RFC 3161 chains, checked by openssl): the
-  core's `path_key_problem` reads an Ed25519 key's length only.
+  calls a `.verify(` method or `cryptography`'s `.verify_directly_issued_by(` / `.is_signature_valid(` (29), with the
+  probe that holds it (16 probes) or why it has none; the two X.509 functions of `cryptovalid_tsa` are listed as held by
+  rule 6 of the core (next item). Each probe passes a true key, refuses one changed bit, and refuses the four forgeries on random messages;
+  where SPEC §35 rule 2 gives the words of a refusal, the test asserts them with each reason. On v0.32.0 it fails 137
+  cases with its two rounds and ML-DSA in `cryptography` (13 of the 16 probes accept forgeries). Of 65 mechanical
+  mutants of the added lines (the check removed, only the key, only R, the reason dropped, another stage), 62 turn a
+  test red; of the 3 that do not, two answer as the code does on every input tried (the length test before the check
+  in `cryptovalid_dsse`; the key half of the second check in `cryptovalid_acta`, which the key material's check
+  already holds) and one changes only the words of a message of `cryptovalid_acta`.
+- **Vectors of a third party: draft-mih-scitt-agent-action-capsule-07 (SPEC §35 rule 4).** `spec/vectors/aac-cll-ed25519/`
+  is `vectors/cross-language/cll-ed25519-vectors.json` of action-state-group/agent-action-capsule at commit 58be735
+  (2026-12-23, BSD-3-Clause, LICENSE and NOTICE beside it, licence read that day in its LICENSING.md §2), checked by
+  SHA-256 before use: 54 raw Ed25519 cases and 14 COSE_Sign1 statements of the draft's strict profile.
+  `test_capsule_ed25519_20261223.py` runs them through `cryptovalid_cose_receipts._verify_sig` and `verify_statement`
+  (both profiles, the key of the kid), `cryptovalid_acta._verify_signature` and the core: each answers as the file on
+  every case but the key of mixed order (`mixed-order A`, the statement `mixed-order kid`), which the file calls valid
+  and SPEC §35 refuses, a divergence now declared there. Positive control, measured on v0.32.0 (03f3ff3): 28 of its
+  checks fail there; `_verify_sig` and `cryptovalid_acta` answered as OpenSSL alone, wrong on 13 raw cases (R the
+  neutral point, and 12 keys of small order in canonical and non-canonical encodings), and `verify_statement` accepted
+  the 12 statements under a key of small order. The same function serves `verify_receipt` and the CCF and MMR receipts.
+- **Vectors of a third party: the Ed25519 edge cases of C2SP/CCTV (SPEC §35 rule 4).** `spec/vectors/cctv-ed25519/` is
+  `ed25519/ed25519vectors.json` of C2SP/CCTV at commit b88c4b2 (BSD-3-Clause, LICENSE beside it, read on 2026-12-23),
+  checked by SHA-256 before use: 914 signatures with the flags of what is unusual in A, R and S, and no verdict.
+  `test_cctv_ed25519_20261223.py` asserts RFC 8032 §5.1.3/§5.1.7 (a non-canonical A or R refused) and SPEC §35 rule 1
+  through the core, `cryptovalid_cose_receipts._verify_sig` and `cryptovalid_acta._verify_signature`: no case against
+  either. Positive control: OpenSSL alone breaks RFC 8032 on 36 cases (all `non_canonical_A`, e.g. the key
+  `ed ff … ff 7f`, y = p, with the signature of 64 zero octets on `ed25519vectors 6`) and rule 1 on 207; on v0.32.0
+  `_verify_sig` and `cryptovalid_acta` answered as OpenSSL alone. The test also gives the 16 probes of
+  `test_ed25519_order_points_20261222.py` the keys y = p, y = p + 1 and x = 0 with the sign bit, with a signature
+  OpenSSL accepts for each: refused at every probe here, 108 of the 144 cases accepted on v0.32.0. SOURCES.json
+  follows the file and the Ed25519 vectors of agent-action-capsule.
+- **Security: an RFC 3161 chain or a CRL under a key anyone signs under was taken (SPEC v0.21 §11 steps 7 and 8).**
+  Under the Ed25519 key `01 00 … 00` the signature `01 00 … 00` verifies on every message, under the Ed448 key (1, 0)
+  the signature R = (1, 0), S = 0 does, and under an RSA modulus that is a prime anyone computes the private exponent.
+  Measured on cce8606 (this release before the change; OpenSSL 3.0.22, `cryptography` 50.0.1) with
+  `test_tsa_key_refused_20261223.py`: `cryptovalid_tsa.verify_token` answered `verified` for a token whose TSA
+  certificate was "signed" so, with a pinned root of such an Ed25519 key, Ed448 key or RSA modulus (a prime of 3217
+  bits), and with an intermediate of Ed25519 key `01 00 … 00` that the true root issued and the token carried; a CRL so
+  "signed" under a pinned root of Ed25519 key `01 00 … 00` or of prime modulus was read as that root's
+  (`not_revoked`). Who is exposed: a relying party that pins such a certificate, or whose pinned CA issued one. Now the
+  certificates of the token and the pins are read by rule 6 of the core (`token_with_admitted_certificates`,
+  `admitted_certificates`, on the day of the check) and openssl is given first only those the core admits; a CRL is
+  read only under a pinned certificate whose key the core admits on that day (`path_key_problem`). When the check on
+  what was kept is refused, a closed list decides: `weak_key` runs the check again on the files as given (next item);
+  `eddsa_point`, `rsa_key`, `not_read`, pins with a PEM block that is not a certificate, and a reason a later core adds
+  are `not_issued_by_pinned_tsa`, the reasons named in `detail`.
+  A certificate refused off the path changes nothing: a token whose path is admitted stays `verified` with such a root
+  pinned beside its own or carried in its certificates (the review of this change measured the first draft, which
+  checked every certificate given before the check, refusing all three such cases). Verdicts that change: the above;
+  a token pinned under a file that also holds a PEM block that is not a certificate (measured: a root and a `PUBLIC KEY`
+  block, `verified` on cce8606, now `not_issued_by_pinned_tsa`, the core reads such a file as none, its rule 4). Pins with a certificate the core does not read are not
+  checked (`not_read`), as until 0.32.0 pins with a block openssl could not load; a token whose certificates field the
+  core does not read as DER is `not_read` too (measured: the certificates field in BER, which openssl reads, was
+  `verified` on cce8606, with the CA alone or the TSA certificate pinned, and is now `not_issued_by_pinned_tsa`;
+  `test_tsa_revocation_20261116.py` asserts the new outcome). Not covered: a TSA certificate of
+  Ed25519 key `01 00 … 00` is left out of the token by the same rule, but with OpenSSL 3.0.22 such a token is refused
+  at step 6 already, so no forgery through it was measured here; and RSA keys that pass SP 800-89 §5.3.3 tests 3 to 5
+  without being sound (a factor over 751, two factors near each other: the core's README). Rule 6 is applied to
+  the RFC 3161 chains alone: an RSA key of prime modulus, under which anyone computes the private exponent, is taken
+  as the RS256 key of `cryptovalid_vaara_receipt`, in the pinned certificate of `cryptovalid_beacon` and in the
+  signer's certificate of `cryptovalid_lotl` (measured on 2026-12-23).
+- **Security: a token established only through a key outside the sizes of rule 6 was `verified` (SPEC v0.21 §11 step
+  7, decided on 2026-12-21: such keys are refused in every work).** cvo gives openssl no `-auth_level`, and OpenSSL
+  3.0.22 then takes an RSA-1024 key in the path. Measured on v0.32.0 (03f3ff3; OpenSSL 3.0.22, `cryptography` 51.0.1)
+  with class `WeakKeys` of `test_tsa_key_refused_20261223.py`: `verified` for a token whose path holds an RSA-1024 TSA
+  certificate, intermediate or pinned root, a pinned root on secp256k1, of DSA-2048 or of RSA-2048 with e = 3, and an
+  RSA-1024 root that signed the TSA certificate with SHA-1. Now, when the check on the certificates kept is refused and
+  every reason left out is `weak_key`, the check on the files as given only tells whether the token was established
+  through such a key: if it was, the outcome is `invalid` / `not_issued_by_pinned_tsa` with `detail` `a certificate of
+  the path holds a key not admitted on <day> (weak_key, rule 6 of the common core; ETSI EN 319 102-1 V1.4.1 5.2.8.4.1:
+  INDETERMINATE / CRYPTO_CONSTRAINTS_FAILURE_NO_POE)` (the evidence pack reports it `not_evaluated / tsa_unresolved`,
+  as every refusal of step 7); if not, the refusal of the first check stands. The day is the day of the check (UTC):
+  cvo holds no proof of existence of a token before its own check, and genTime is the TSA's word. RSA of 1900 to 2999
+  bits is admitted before 2029-01-01: measured with the day of the check set by the test, an RSA-2048 root is
+  `verified` on 2028-12-31 and refused on 2029-01-01, the RSA-3072 twin `verified` on 2029-01-01 and 2040-01-01. A
+  weak key off the path changes nothing (an RSA-1024 root pinned beside the token's own, before or after it, or carried
+  in the token: `verified`). The SHA-1 legacy verification of SPEC §11 step 7 stays: the core's `LOOSE`
+  (`-auth_level 1`) is not given to openssl, since OpenSSL 3.0.22 then refuses a link signed with SHA-1 (measured on
+  2026-12-23); a certificate signed with SHA-1 whose key is admitted stays `verified` with `sha1_signature_legacy`
+  `true`. Verdicts that change for inputs accepted before: the above, and a DSA CA in
+  `test_tsa_revocation_20261116.py` (`verified` with its CRL `not_revoked`, now `not_issued_by_pinned_tsa`). The 12
+  pairs of a real token and a pin of `spec/vectors/rfc3161` that are `verified` stay `verified`, on the day of the check
+  and with it set to 2029-01-01 (their keys: RSA-3072 and RSA-4096, P-256 and P-384). The tests do not expire with
+  the rule: in a copy whose day of the check is 2029-01-01, three test files went red on their RSA-2048 fixtures
+  (`test_tsa_revocation_20261116.py` 2 errors, `test_tsa_sha1_legacy_20261117.py` 8 failures,
+  `test_tsa_token_review_20261113.py` 1); those keys are now RSA-3072, and on that day the 54 test files that use
+  `cryptovalid_tsa` or the evidence pack pass (`test_tsa_key_refused_20261223.py` with the day it compares to set to
+  that day as well).
 
 ### Also in 0.33.0
 

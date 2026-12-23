@@ -100,11 +100,39 @@
       "why": "Vaara receipts (cryptovalid_vaara_receipt.py) of revision -12 only; -15 read 2026-12-12, not followed (its docstring)"
     },
     {
+      "id": "omega-nucleo-comune",
+      "kind": "github-release",
+      "ref": "robertolocatelli81-dev/omega-nucleo-comune",
+      "pinned": "v0.9.0",
+      "why": "the copy in cvo_nucleo/ (verify.yml checks it is v0.9.0 unmodified)"
+    },
+    {
       "id": "omega-nucleo-fonti",
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
       "pinned": "7f2abea28a98e2c5972e202340a13456ccaf144d",
       "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
+    },
+    {
+      "id": "cctv-ed25519-vectors",
+      "kind": "github-commit",
+      "ref": "C2SP/CCTV@main:ed25519/ed25519vectors.json",
+      "pinned": "0fb2c3b5dc50437ce3272abcbec7567dde497047",
+      "why": "spec/vectors/cctv-ed25519/ (the last commit that changed the file; copied at b88c4b2, SHA256SUMS)"
+    },
+    {
+      "id": "aac-cll-ed25519-vectors",
+      "kind": "github-commit",
+      "ref": "action-state-group/agent-action-capsule@main:vectors/cross-language/cll-ed25519-vectors.json",
+      "pinned": "92b8f214bea356b71fc1dbcadc8a0a96531733c8",
+      "why": "spec/vectors/aac-cll-ed25519/ (the last commit that changed the file; copied at 58be735, SHA256SUMS)"
+    },
+    {
+      "id": "d-mih-scitt-agent-action-capsule",
+      "kind": "ietf-draft",
+      "ref": "draft-mih-scitt-agent-action-capsule",
+      "pinned": "07 Active",
+      "why": "strict Ed25519 profile of §2, the vectors of spec/vectors/aac-cll-ed25519 (SPEC §35 rule 4)"
     }
   ]
 }

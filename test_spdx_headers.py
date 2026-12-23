@@ -7,6 +7,8 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER = "SPDX-License-Identifier: AGPL-3.0-or-later"
+# 0.33.0: cvo_nucleo/ is omega-nucleo-comune copied unmodified (NOTICE), and its files name their own licence
+CORE_HEADER = "SPDX-License-Identifier: Apache-2.0"
 
 
 def _tracked_py() -> list:
@@ -33,7 +35,8 @@ class TestSpdxHeaders(unittest.TestCase):
         missing = []
         for f in files:
             with open(os.path.join(HERE, f), encoding="utf-8", errors="replace") as fh:
-                if not any(HEADER in fh.readline() for _ in range(5)):
+                want = CORE_HEADER if f.replace(os.sep, "/").startswith("cvo_nucleo/") else HEADER
+                if not any(want in fh.readline() for _ in range(5)):
                     missing.append(f)
         self.assertEqual(missing, [])
 

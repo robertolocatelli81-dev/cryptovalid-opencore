@@ -8,3 +8,10 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''(^|/)testdata/interop/[^/]+\.json$''']
 regexes = ['''^MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[A-Za-z0-9+/]{86}==$''']
+
+[[allowlists]]
+description = "Ed25519 public keys of the C2SP/CCTV edge-case vectors in spec/vectors/cctv-ed25519 (published test keys, 32 octets in hex, not a secret; 2026-12-23)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)spec/vectors/cctv-ed25519/ed25519vectors\.json$''']
+regexes = ['''^[0-9a-f]{32,64}$''']   # the generic rule can capture a key cut short (39 hex seen 2026-12-23)
