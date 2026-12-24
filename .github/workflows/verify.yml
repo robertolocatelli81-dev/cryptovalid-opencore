@@ -144,27 +144,22 @@ jobs:
   # outside those declared cases, and only because this job exists
   # (added 2026-09-11 with Python/JS/Rust; Go, Java and the note oracle joined in later releases).
   other-os:
-    # the same suites on macOS and Windows: every test_*.py with cryptography, then in a clean venv without it
+    # the same suites on Windows: every test_*.py with cryptography, then in a clean venv without it. The steps are
+    # written for macOS and Windows: the job other-os-macos below runs them on macOS
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180   # a hung job ends here, not after GitHub's 6 hours
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]   # macOS is the job other-os-macos below: the same steps, at most 4 at a time
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # every Python, as on Linux
-        include:   # Windows on ARM64, macOS 15 and macOS on Intel, the oldest and the newest Python; macos-latest is macOS 26 on ARM64
-          - {os: macos-15, python-version: "3.9"}
-          - {os: macos-15, python-version: "3.14"}
-          - {os: macos-15-intel, python-version: "3.10"}
-          - {os: macos-15-intel, python-version: "3.14"}
-          - {os: macos-26-intel, python-version: "3.10"}
-          - {os: macos-26-intel, python-version: "3.14"}
+        include:   # Windows on ARM64, the oldest and the newest Python
           - {os: windows-11-arm, python-version: "3.11"}   # the oldest with a build for Windows on ARM64
           - {os: windows-11-arm, python-version: "3.14"}
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &other-os-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -340,6 +335,30 @@ jobs:
           foreach ($t in Get-ChildItem test_*.py -Name) { Write-Output "== $t"; & $py $t; if ($LASTEXITCODE -ne 0) { Write-Output "::error::$t is red without cryptography"; $fail = 1 } }
           exit $fail
 
+  other-os-macos:
+    # the steps of other-os on macOS. On the Free plan GitHub runs at most 5 macOS jobs at a time
+    # (docs.github.com/en/actions/reference/limits, read 2026-12-24): 4 here plus swift-verifier, so one run of this
+    # workflow asks for 5 at most. Another run, or another repository of the account, adds its own macOS jobs
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180   # a hung job ends here, not after GitHub's 6 hours
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [macos-latest]   # macOS 26 on ARM64
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # every Python, as on Linux
+        include:   # macOS 15 and macOS on Intel, the oldest and the newest Python
+          - {os: macos-15, python-version: "3.9"}
+          - {os: macos-15, python-version: "3.14"}
+          - {os: macos-15-intel, python-version: "3.10"}
+          - {os: macos-15-intel, python-version: "3.14"}
+          - {os: macos-26-intel, python-version: "3.10"}
+          - {os: macos-26-intel, python-version: "3.14"}
+    defaults:
+      run:
+        shell: bash
+    steps: *other-os-steps
+
   floor:
     # the declared minimums, installed exactly: cryptography 48.0.0 (the sign extra) and ap2-evidence-pack 1.6.0 (the ap2
     # extra) -- each run proves the minimum exists on the index and works; test_dependency_versions.py keeps these in step
@@ -441,6 +460,7 @@ jobs:
 
   swift-verifier:
     runs-on: macos-latest
+    timeout-minutes: 180   # a hung job ends here, not after GitHub's 6 hours
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Swift verifier — unit tests + rejects the tampered ledger

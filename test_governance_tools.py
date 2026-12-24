@@ -155,15 +155,37 @@ class TestGovernanceFilesNameRealThings(unittest.TestCase):
         text = "see [x](NOT_THERE.md), run `python3 tools/absent.py a..b`, read `spec/nowhere/` and [ok](README.md) and `verifier.py`"
         self.assertEqual(missing_references(text, HERE), ["NOT_THERE.md", "spec/nowhere/", "tools/absent.py"])
 
+    def test_one_run_asks_for_at_most_5_macos_jobs(self):
+        """the Free plan runs 5 macOS jobs at a time (docs.github.com/en/actions/reference/limits, read 2026-12-24):
+        a macOS matrix has max-parallel, and the sum over every workflow is 5"""
+        asked, wf = 0, os.path.join(HERE, ".github", "workflows")
+        for name in sorted(os.listdir(wf)):
+            text = self.read(os.path.join(".github", "workflows", name))
+            for job, block in re.findall(r"(?ms)^  ([A-Za-z0-9_-]+):[^\n]*\n(.*?)(?=^  [A-Za-z0-9_-]+:[^\n]*\n|\Z)", text.split("\njobs:\n", 1)[1]):
+                if not re.search(r"runs-on: macos|os: \[[^\]\n]*macos|\{os: macos", block):
+                    continue
+                if "      matrix:\n" in block:
+                    m = re.search(r"(?m)^      max-parallel: (\d+)$", block)
+                    self.assertIsNotNone(m, "%s: %s has a macOS matrix without max-parallel" % (name, job))
+                    asked += int(m.group(1))
+                else:
+                    asked += 1
+        self.assertEqual(asked, 5)
+
     def test_contributing_commands_are_the_ones_ci_runs(self):
         contributing, ci = self.read("CONTRIBUTING.md"), self.read(os.path.join(".github", "workflows", "verify.yml"))
         for cmd in ("for t in test_*.py; do", "python3 conformance.py", "python3 verifiers/differential_oracle.py"):
             self.assertIn(cmd, contributing)
             self.assertIn(cmd, ci)
-        self.assertIn('python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]', ci)   # what CONTRIBUTING.md and SUPPORT.md state
-        self.assertIn("os: [macos-latest, windows-latest]", ci)
+        # what CONTRIBUTING.md and SUPPORT.md state: every Python in the three jobs, verify (Linux), other-os (Windows)
+        # and other-os-macos (macOS)
+        self.assertEqual(ci.count('python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]'), 3)
+        for job, system in (("other-os", "windows-latest"), ("other-os-macos", "macos-latest")):
+            block = re.search(r"(?ms)^  %s:\n(.*?)^  [a-z-]+:\n" % re.escape(job), ci).group(1)
+            self.assertIn("os: [%s]" % system, block)
+            self.assertIn('python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]', block)
         for doc in ("CONTRIBUTING.md", "SUPPORT.md"):
-            self.assertRegex(self.read(doc), r"3\.9 to 3\.14 on Linux, and 3\.13\s+on macOS and Windows")
+            self.assertRegex(self.read(doc), r"3\.9 to 3\.14 on Linux,\s+on\s+macOS\s+and\s+on\s+Windows")
         gov = self.read(os.path.join(".github", "workflows", "governance.yml"))
         for script in re.findall(r"python3 ((?:tools/)?[a-z_]+\.py)", contributing + gov):
             self.assertTrue(os.path.isfile(os.path.join(HERE, script)), script)

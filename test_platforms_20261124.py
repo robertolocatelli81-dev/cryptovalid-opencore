@@ -5,7 +5,8 @@
 """0.29.0: the same bytes get the same verdict on Linux, macOS and Windows.
 
 Each case names what differs on a system and the equivalent the code uses there; where a case can only run on one
-system it is measured by the CI job `other-os` (macos-latest, windows-latest) and skipped elsewhere with the reason."""
+system it is measured by the CI jobs `other-os` (Windows) and `other-os-macos` (macOS) and skipped elsewhere with the
+reason."""
 import os
 import shutil
 import subprocess
@@ -49,15 +50,15 @@ BASH = shutil.which("bash") or "bash"
 
 def full_sink(tc=None):
     """A path whose writes fail with ENOSPC: Linux's /dev/full; on macOS and Windows, which have no such device, an
-    empty file on a full volume named by CV_FULL_DIR (the other-os job makes one: hdiutil, diskpart). Skipped with
-    the reason where neither exists."""
+    empty file on a full volume named by CV_FULL_DIR (the steps of the other-os jobs make one: hdiutil, diskpart).
+    Skipped with the reason where neither exists."""
     if os.path.exists("/dev/full") and sys.platform.startswith("linux"):
         return "/dev/full"
     d = os.environ.get("CV_FULL_DIR")
     if d and os.path.isfile(os.path.join(d, "sink")):
         return os.path.join(d, "sink")
     raise unittest.SkipTest("no full device here: Linux has /dev/full; elsewhere set CV_FULL_DIR to a full volume with an empty "
-                "file `sink` (the other-os job makes one)")
+                "file `sink` (the steps of the other-os jobs make one)")
 
 
 def pipe_capacity(fd):

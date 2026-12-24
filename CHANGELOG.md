@@ -176,6 +176,22 @@ run by the same author, not by a third party.
   tarball is now put in Homebrew's cache first from mirrors.kernel.org, mirror.csclub.uwaterloo.ca or ftp.gnu.org, kept only
   when its SHA-256 is the one of Homebrew's formula (Homebrew checks it again); with none of them, or if the formula
   cannot be read, it downloads it as before.
+- **CI: macOS is its own job, `other-os-macos`, at most 4 jobs at a time; `swift-verifier` ends after 180 minutes.**
+  On the Free plan GitHub runs at most 5 macOS jobs at a time (docs.github.com/en/actions/reference/limits, read
+  2026-12-24). On 2026-12-24 (run 51593131438, on 8481814) the 12 macOS jobs of `other-os` and `swift-verifier` were
+  queued together, while another repository of the account had macOS jobs of its own. GitHub cancelled two of the 12
+  before they started, after 47 and 83 minutes ("The job was not acquired by Runner of type hosted even after
+  multiple attempts"), and `swift-verifier` started after 63 minutes; GitHub's notice on the waiting ARM jobs was "Due
+  to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times". `other-os` now runs
+  the 8 Windows jobs, without `max-parallel`, and `other-os-macos` the same 12 macOS jobs with the same steps (a YAML
+  anchor), 4 at a time: with `swift-verifier`, one run of the workflow asks for 5 macOS jobs at most. Another run, or
+  another repository of the account, adds its own macOS jobs, and a job can still wait for a runner. The 20
+  combinations of system and Python are the ones of 0.32.0. `swift-verifier` had no `timeout-minutes`, so a hung job
+  would have run up to GitHub's 6 hours; it now ends at 180 minutes, as the jobs of `other-os` and `other-os-macos`
+  do (`verify`, `floor` and `independent-verifiers`, on Linux, have no `timeout-minutes`).
+  `test_governance_tools.py` reads the two jobs and counts the macOS jobs the workflows ask for: a macOS matrix without
+  `max-parallel`, or a sum other than 5, fails. `CONTRIBUTING.md` and `SUPPORT.md` said "3.13 on macOS and Windows";
+  the CI of 0.32.0 already ran 3.9 to 3.14 there, and they say so now.
 
 ## 0.32.0 (2026-12-13): verdicts change — JavaScript, Java and Rust verify the composite signature layer; errors in one line
 
