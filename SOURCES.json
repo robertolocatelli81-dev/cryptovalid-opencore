@@ -19,7 +19,7 @@
       "id": "softhsm2",
       "kind": "github-commit",
       "ref": "softhsm/SoftHSMv2@main",
-      "pinned": "ad79831aee06c4c6bde13c3f14d9cc6c4913281f",
+      "pinned": "69f1351d9b57d2635403310eaf64bde2b9c272ea",
       "why": "SoftHSM2 built for the Windows HSM tests (commit pinned in the CI)"
     },
     {
