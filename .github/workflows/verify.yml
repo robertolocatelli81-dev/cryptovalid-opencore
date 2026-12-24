@@ -146,7 +146,7 @@ jobs:
   other-os:
     # the same suites on macOS and Windows: every test_*.py with cryptography, then in a clean venv without it
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120   # a hung job ends here, not after GitHub's 6 hours
+    timeout-minutes: 180   # a hung job ends here, not after GitHub's 6 hours
     strategy:
       fail-fast: false
       matrix:

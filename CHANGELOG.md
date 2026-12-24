@@ -155,12 +155,12 @@ run by the same author, not by a third party.
   the text of the `CONSISTENCY_NOT_EVALUATED` refusal; its stages and verdicts are unchanged. Corrected with it: -06
   is dated 2026-10-22, not 2026-11-11 as the 0.26.0 entry below and the docstring of `test_ccf_profile06_20261117.py`
   said.
-- **CI: SoftHSM2 for the Windows HSM tests is built at `69f1351` (was `13e6e86`).** sources-drift listed the move
-  twice (runs 49083748242 and 51440758112): 72 commits, still version 2.7.0, among them fixes for a crash in
-  C_SignInit/C_VerifyInit with the wrong key type (#854), a leak and use-after-free of session objects on close
-  (#875), misaligned reads of attributes (#860, #861, #865), a signature that C_Sign still gave after C_Logout (#900)
-  and an out-of-range access in the reading of an empty byte string attribute (#965). The cache key carries the
-  commit, so the module is rebuilt.
+- **CI: SoftHSM2 for the Windows HSM tests is built at `69f1351` (was `13e6e86`).** sources-drift listed the move in two
+  steps (run 49083748242: `13e6e86` to `ad79831`, 53 commits; run 51440758112: `ad79831` to `69f1351`, 19 commits): 72
+  commits, still version 2.7.0, among them fixes for a crash in C_SignInit/C_VerifyInit with the wrong key type (#854),
+  a leak and use-after-free of session objects on close (#875), misaligned reads of attributes (#860, #861, #865), a
+  signature that C_Sign still gave after C_Logout (issue #900, fixed by `c0eff9e`) and an out-of-range access in the
+  reading of an empty byte string attribute (#965). The cache key carries the commit, so the module is rebuilt.
 - **CI: `brew install softhsm opensc` on macOS is tried up to 3 times.** On the Intel runner Homebrew builds from
   source; on 2026-12-15 (run 49402381004) the download of automake from gnu.org timed out and failed the job.
   On 2026-12-17 (run 49987829616, macos-26-intel, Python 3.14) all three tries timed out on ftp.gnu.org: the automake

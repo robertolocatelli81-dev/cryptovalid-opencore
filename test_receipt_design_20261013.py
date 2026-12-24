@@ -425,6 +425,7 @@ class TestBytecodeCache(_Tmp):
         for n in os.listdir(HERE):
             if n.endswith(".py") and not n.startswith("test_"):
                 shutil.copy(os.path.join(HERE, n), d)
+        shutil.copytree(os.path.join(HERE, "cvo_nucleo"), os.path.join(d, "cvo_nucleo"))   # 0.33.0: signer imports it
         led = os.path.join(d, "ok.jsonl")
         shutil.copy(SAMPLE, led)
         for c in (["verify_evidence.py", "ledger", led], ["cryptovalid_merkle.py", "sth", led], ["signer.py", "verify", led]):
