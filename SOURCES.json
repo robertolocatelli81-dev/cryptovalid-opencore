@@ -17,10 +17,10 @@
     },
     {
       "id": "softhsm2",
-      "kind": "github-commit",
-      "ref": "softhsm/SoftHSMv2@main",
-      "pinned": "69f1351d9b57d2635403310eaf64bde2b9c272ea",
-      "why": "SoftHSM2 built for the Windows HSM tests (commit pinned in the CI)"
+      "kind": "github-release",
+      "ref": "softhsm/SoftHSMv2",
+      "pinned": "2.7.0",
+      "why": "SoftHSM2 built for the Windows HSM tests (the CI fetches the commit of this tag, 13e6e86b, by its hash)"
     },
     {
       "id": "d-farley-acta-signed-receipts",

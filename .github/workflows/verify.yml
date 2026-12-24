@@ -217,13 +217,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/softhsm
-          key: softhsm2-69f1351d9b57d2635403310eaf64bde2b9c272ea-windows-${{ runner.arch == 'ARM64' && '11-arm64' || '2025-x64' }}-openssl-eddsa-v2
-      - name: SoftHSM2 2.7.0 from source (Windows, commit 69f1351d, vcpkg OpenSSL; the project ships no Windows binary)
+          key: softhsm2-13e6e86b83748fef74046dbf0c91f664b7acc1c3-windows-${{ runner.arch == 'ARM64' && '11-arm64' || '2025-x64' }}-openssl-eddsa-v2
+      - name: SoftHSM2 2.7.0 from source (Windows, the commit of the tag 2.7.0, 13e6e86b, vcpkg OpenSSL; the project ships no Windows binary)
         if: runner.os == 'Windows' && steps.softhsm-cache.outputs.cache-hit != 'true'
         run: |
           if [ "$RUNNER_ARCH" = ARM64 ]; then arch=arm64; else arch=x64; fi
           src="$RUNNER_TEMP/softhsm-src"; out="$RUNNER_TEMP/softhsm"; vcpkg="$VCPKG_INSTALLATION_ROOT"
-          git init -q "$src" && git -C "$src" fetch -q --depth 1 https://github.com/softhsm/SoftHSMv2 69f1351d9b57d2635403310eaf64bde2b9c272ea
+          git init -q "$src" && git -C "$src" fetch -q --depth 1 https://github.com/softhsm/SoftHSMv2 13e6e86b83748fef74046dbf0c91f664b7acc1c3
           git -C "$src" checkout -q FETCH_HEAD
           "$vcpkg/vcpkg" install "openssl:$arch-windows"
           cmake -S "$src" -B "$src/build" -A "$arch" -DCMAKE_TOOLCHAIN_FILE="$vcpkg/scripts/buildsystems/vcpkg.cmake" \

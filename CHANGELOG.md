@@ -155,12 +155,21 @@ run by the same author, not by a third party.
   the text of the `CONSISTENCY_NOT_EVALUATED` refusal; its stages and verdicts are unchanged. Corrected with it: -06
   is dated 2026-10-22, not 2026-11-11 as the 0.26.0 entry below and the docstring of `test_ccf_profile06_20261117.py`
   said.
-- **CI: SoftHSM2 for the Windows HSM tests is built at `69f1351` (was `13e6e86`).** sources-drift listed the move in two
-  steps (run 49083748242: `13e6e86` to `ad79831`, 53 commits; run 51440758112: `ad79831` to `69f1351`, 19 commits): 72
-  commits, still version 2.7.0, among them fixes for a crash in C_SignInit/C_VerifyInit with the wrong key type (#854),
-  a leak and use-after-free of session objects on close (#875), misaligned reads of attributes (#860, #861, #865), a
-  signature that C_Sign still gave after C_Logout (issue #900, fixed by `c0eff9e`) and an out-of-range access in the
-  reading of an empty byte string attribute (#965). The cache key carries the commit, so the module is rebuilt.
+- **CI: `SOURCES.json` follows the releases of SoftHSM2, not its `main` branch; the Windows HSM tests are built at
+  release 2.7.0 (`13e6e86`), as in 0.32.0.** The entry followed `main`, and sources-drift reported three moves of it:
+  `13e6e86` to `ad79831` (run 49083748242, 2026-12-13, on the tag v0.32.0), `ad79831` to `69f1351` (run 51440758112,
+  2026-12-23) and `69f1351` to `1868da4` (run 51519747554, 2026-12-24). A pin on `main` is red at the first run of the
+  job after a commit there; `1868da4`, the head of `main` at 10:00 UTC on 2026-12-24, was 73 commits after 2.7.0
+  (`compare/2.7.0...1868da4`), 20 of them committed 2026-12-22 to 2026-12-24. 2.7.0, published 2026-01-20, is the
+  latest release. After 0.32.0 the CI built at
+  `ad79831` (dbb9446) and then at `69f1351`; no released version was built at either. The entry is now of kind
+  `github-release`, `softhsm/SoftHSMv2` pinned at `2.7.0`: the job is red when the latest release of SoftHSM2 on GitHub
+  is another one, and taking it is a change of its own. `verify.yml` fetches the commit by its hash; `refs/tags/2.7.0`
+  was `13e6e86b83748fef74046dbf0c91f664b7acc1c3` on 2026-12-24 (`git ls-remote`). The module the tests load does not
+  have what `main` changed after 2.7.0, among it the fixes for a crash in C_SignInit/C_VerifyInit with the wrong key
+  type (#854), a leak and use-after-free of session objects on close (#875), misaligned reads of attributes (#860, #861,
+  #865), operations with a private key that C_Logout did not end (#900, `c0eff9e`) and an out-of-range access in the
+  reading of an empty byte string attribute (#965). The cache key carries the commit.
 - **CI: `brew install softhsm opensc` on macOS is tried up to 3 times.** On the Intel runner Homebrew builds from
   source; on 2026-12-15 (run 49402381004) the download of automake from gnu.org timed out and failed the job.
   On 2026-12-17 (run 49987829616, macos-26-intel, Python 3.14) all three tries timed out on ftp.gnu.org: the automake
