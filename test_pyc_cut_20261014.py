@@ -30,6 +30,7 @@ class TestCutBytecodeCache(unittest.TestCase):
         for f in os.listdir(HERE):
             if f.endswith(".py"):
                 shutil.copy(os.path.join(HERE, f), self.d)
+        shutil.copytree(os.path.join(HERE, "cvo_nucleo"), os.path.join(self.d, "cvo_nucleo"))   # 0.33.0: cryptovalid_tsa imports it
         shutil.copy(os.path.join(HERE, "examples", "sample_ledger.jsonl"), self.d)
 
     def run_cmd(self, *args):
