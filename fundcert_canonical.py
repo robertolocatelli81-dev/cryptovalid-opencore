@@ -79,6 +79,19 @@ class Valuation:
     source: str = ""
 
 
+def _skip(name, identifier, quantity) -> Dict:
+    """Voce di `Holdings.skipped`: `has_quantity` = la fonte dava una quantità, anche illeggibile."""
+    return {"name": (name or "")[:60], "identifier": identifier or "", "has_quantity": str(quantity or "").strip() not in ("", "-")}
+
+
+def _countable(quantity) -> bool:
+    try:
+        _canon_quantity(quantity)
+    except ValueError:
+        return False
+    return True
+
+
 def audit_skips(h: "Holdings") -> Dict:
     """Trasparenza dei drop: separa footer/non-holding (benigno) da posizioni MATERIALI perse (quantità
     presente ma senza identifier: cash/futures droppati = basket incompleto). `material>0` è un ALERT."""
@@ -96,6 +109,8 @@ def _canon_quantity(raw) -> str:
         d = Decimal(str(raw).strip().replace(",", ""))
     except (InvalidOperation, AttributeError):
         raise ValueError(f"quantity not numeric: {raw!r}")
+    if not d.is_finite():
+        raise ValueError(f"quantity not a finite number: {raw!r}")
     if d == d.to_integral_value():
         # BUG-FIX (trovato su SPY reale 18/08): str(to_integral_value()) preserva l'esponente su interi in
         # notazione scientifica ('1.275099E7' → '1.275099E+7'), rompendo il determinismo. format(...,'f')
@@ -654,23 +669,25 @@ def parse_ssga_xlsx(path: str) -> Holdings:
 def parse_holdings_csv(text: str, id_col: str = "ISIN", qty_col: str = "Shares",
                        id_scheme: str = "ISIN", name_col: str = "Name") -> Holdings:
     """Parser CSV generico (iShares/emittente). Colonne configurabili — la SPEC dice quali sono i campi
-    economici; il resto è cosmetico. `id_col`/`qty_col` mappano lo schema della fonte alla forma canonica."""
+    economici; il resto è cosmetico. `id_col`/`qty_col` mappano lo schema della fonte alla forma canonica.
+    Una riga senza identificatore o senza quantità leggibile finisce in `skipped`; una colonna assente è ValueError."""
     import csv
     import io
     rdr = csv.DictReader(io.StringIO(text))
-    positions = []
+    missing = [c for c in (id_col, qty_col) if c not in (rdr.fieldnames or [])]
+    if missing:
+        raise ValueError(f"CSV column not found: {', '.join(missing)}")
+    positions, skipped = [], []
     for row in rdr:
         ident = (row.get(id_col) or "").strip()
         qty = row.get(qty_col)
-        if not ident or qty in (None, "", "-"):
-            continue
-        try:
-            _canon_quantity(qty)
-        except ValueError:
+        if not ident or not _countable(qty):
+            if any(row.values()):
+                skipped.append(_skip(row.get(name_col), ident, qty))
             continue
         positions.append(Position(identifier=ident, id_scheme=id_scheme, quantity=str(qty),
                                   name=(row.get(name_col) or "").strip()))
-    return Holdings(fund_id="", as_of="", source="csv", positions=positions)
+    return Holdings(fund_id="", as_of="", source="csv", positions=positions, skipped=skipped)
 
 
 def parse_nport_xml(text: str, id_scheme: str = "CUSIP") -> Holdings:
@@ -688,7 +705,7 @@ def parse_nport_xml(text: str, id_scheme: str = "CUSIP") -> Holdings:
             fund_id = el.text.strip()
         if lt in ("repPdDate", "reportDate") and el.text and not as_of:
             as_of = el.text.strip()
-    positions = []
+    positions, skipped = [], []
     for sec in root.iter():
         if local(sec.tag) != "invstOrSec":
             continue
@@ -715,25 +732,26 @@ def parse_nport_xml(text: str, id_scheme: str = "CUSIP") -> Holdings:
                 for idn in ch:
                     if local(idn.tag) == "isin" and idn.get("value") and not ident:
                         ident, scheme = idn.get("value").strip(), "ISIN"
-        if ident and qty is not None:
-            try:
-                _canon_quantity(qty)
-            except ValueError:
-                continue
+        if not ident or not _countable(qty):
+            skipped.append(_skip(name, ident, qty))
+        else:
             positions.append(Position(identifier=ident, id_scheme=scheme or id_scheme,
                                       quantity=str(qty), name=name, currency=cur, value=val, asset_class=acat))
-    return Holdings(fund_id=fund_id, as_of=as_of, source="nport", positions=positions)
+    return Holdings(fund_id=fund_id, as_of=as_of, source="nport", positions=positions, skipped=skipped)
 
 
 def parse_nport_valuation(text: str) -> Valuation:
     """Estrae il pack di valorizzazione da un N-PORT: totAssets, totLiabs, netAssets (header) + Σ(valUSD) dei
-    titoli. Da dare a `attest_valuation()` per verificare l'identità contabile e la copertura sui dati reali."""
+    titoli. Da dare a `attest_valuation()` per verificare l'identità contabile e la copertura sui dati reali.
+    Un totale assente è ValueError: letto come 0, l'identità 0 - 0 == 0 tornava su un documento senza totali."""
     def _first(tag):
         m = re.search(rf"<{tag}>([^<]*)</{tag}>", text)
-        return m.group(1).strip() if m else "0"
+        if m is None:
+            raise ValueError(f"N-PORT: no <{tag}> element")
+        return m.group(1).strip()
     sid = re.search(r"<seriesId>([^<]*)</seriesId>", text)
     per = re.search(r"<repPdDate>([^<]*)</repPdDate>", text)
-    sec_sum = sum(Decimal(v) for v in re.findall(r"<valUSD>([^<]*)</valUSD>", text)) if "<valUSD>" in text else Decimal(0)
+    sec_sum = sum(Decimal(v) for v in re.findall(r"<valUSD>([^<]*)</valUSD>", text)) if "<valUSD>" in text else ""
     return Valuation(fund_id=sid.group(1).strip() if sid else "", as_of=per.group(1).strip() if per else "",
                      total_assets=_first("totAssets"), total_liabilities=_first("totLiabs"),
                      net_assets=_first("netAssets"), securities_value=str(sec_sum), source="nport")
@@ -792,4 +810,8 @@ def parse_ncsr_soi(html_text: str, fund_name: str) -> Holdings:
         row = _ncsr_parse_row(cells)
         if row:
             positions.append(Position(identifier="", id_scheme="NAME", quantity=row[1], name=row[0]))
+        elif cells:   # intestazioni e settori non hanno un numero dopo il nome
+            named = next((i for i, c in enumerate(cells) if re.search("[A-Za-z]", c)), len(cells))
+            number = next((c for c in cells[named + 1:] if re.fullmatch(r"[$(]*\d[\d,.]*[)%]*", c)), None)
+            skipped.append(_skip(" ".join(cells), "", number))
     return Holdings(fund_id=fund_name, as_of="", source="ncsr", positions=positions, skipped=skipped)

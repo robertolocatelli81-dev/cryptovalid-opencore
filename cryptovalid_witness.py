@@ -317,8 +317,8 @@ def _cosign_locked(state_path, cp, proof, witness_name, witness_seed, timestamp,
     def _cosigned_at(size):
         """The checkpoints this witness COSIGNED at `size`, from the LAST _HISTORY_SCAN bytes of <state>.cosigned.jsonl
         (one line per cosign): a rollback is compared with the recent cosigned history, not the whole file, so an
-        unauthenticated refusal costs a bounded read under the lock — stated. {root_b64: note}."""
-        found = {}
+        unauthenticated refusal costs a bounded read under the lock — stated. ({root_b64: note}, lines not readable)."""
+        found, unread = {}, 0
         try:
             with os.fdopen(open_regular(state_path + ".cosigned.jsonl", float("inf")), "rb") as f:   # SPEC §5 step 0
                 f.seek(0, os.SEEK_END); end = f.tell()
@@ -331,18 +331,21 @@ def _cosign_locked(state_path, cp, proof, witness_name, witness_seed, timestamp,
             if cut_mid_line:
                 lines = lines[1:]           # the first piece is the tail of a cut line (a full line is kept)
             for line in lines:
+                if not line.strip():
+                    continue
                 try:
                     rec = json_loads(line.decode("utf-8"))
                 except ValueError:
-                    continue
+                    rec = None
                 if not isinstance(rec, dict):
+                    unread += 1
                     continue
                 if (rec.get("origin") == origin and rec.get("size") == size and isinstance(rec.get("root_b64"), str)
                         and isinstance(rec.get("note"), str) and rec["note"]):
                     found.setdefault(rec["root_b64"], rec["note"])
         except FileNotFoundError:
             pass
-        return found
+        return found, unread
 
     def _refused(tipo):
         """A refusal that is NOT proof (`rollback`, `unproven-extension`): the pair goes back to the caller, the
@@ -358,13 +361,16 @@ def _cosign_locked(state_path, cp, proof, witness_name, witness_seed, timestamp,
         if cp["size"] < stored_size:
             candidates = {e["root_b64"]: None for e in ring["last"] if e.get("size") == cp["size"] and e["root_b64"] != root_b64}   # refused here before (root only)
             candidates.update(st.get("pending", {}).get(origin, {}).get(str(cp["size"]), {}))   # roots refused earlier at that size
-            candidates.update(_cosigned_at(cp["size"]))
+            cosigned, unread = _cosigned_at(cp["size"])
+            candidates.update(cosigned)
             for other_root, other_note in sorted(candidates.items(), key=lambda kv: kv[1] is None):   # a full note first
                 if other_root != root_b64:
                     _proof(other_note, other_root)
                     ev = (_ev("split-view", True, other_note, cp["size"]) if other_note is not None
                           else _ev("split-view-unkept", False, None, cp["size"]) | {"precedente_root_b64": other_root})
                     break                  # one pair is proof; a log signing many roots does not buy many fsyncs
+            if unread and not ev["prova"]:     # SPEC §17 rule 8: "no proof" was said over a history not read whole
+                ev = ev | {"history_lines_unreadable": unread}
         _flush()
         return ev
 

@@ -147,7 +147,10 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
     verified_domains = set()          # DOMINI distinti che hanno attestato (repliche stesso dominio = 1)
     seen_domains = set()
     for att in attestations:
-        dom = att.get("domain", "")
+        dom = att.get("domain", "") if isinstance(att, dict) else None
+        if not isinstance(dom, str):      # SPEC §17 rule 8: an entry of the report, never a traceback
+            per_domain.append({"domain": None, "ok": False, "note": "not an object with a string domain"})
+            continue
         seen_domains.add(dom)
         vfn = vmap.get(dom)
         if vfn is None:

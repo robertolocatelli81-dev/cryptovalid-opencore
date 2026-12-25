@@ -263,3 +263,21 @@ fn composite_layer_is_counted_not_checked() {
     assert_eq!((r.verdict.as_str(), r.signatures_not_checked), ("PASS", 3));
     assert_eq!(cvverify::verify_ledger_composite(&bare, None, Some("pinned")).verdict, "FAIL");
 }
+
+#[test]
+fn a_line_that_cannot_be_read_is_said() {
+    // SPEC v0.23 §17 rule 8: until then the receipt was FAIL with every list empty
+    let good = entry_with("{}");
+    let plain = verify_ledger(&good, None).to_json();
+    assert!(!plain.contains("parse_errors") && !plain.contains("idx_failures"), "{}", plain);
+    for bad in ["5", "[1]", "null", "not json"] {
+        let r = verify_ledger(&format!("{}{}\n", good, bad), None);
+        assert_eq!(r.verdict, "FAIL");
+        assert!(r.to_json().contains(",\"parse_errors\":1,"), "{}", r.to_json());
+    }
+    for idx in ["\"0\"", "1", "null"] {
+        let r = verify_ledger(&good.replace("\"idx\":0", &format!("\"idx\":{}", idx)), None);
+        assert_eq!(r.idx_failures, vec![0]);
+        assert!(r.to_json().contains(",\"idx_failures\":[0],"), "{}", r.to_json());
+    }
+}

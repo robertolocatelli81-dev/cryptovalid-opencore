@@ -596,8 +596,10 @@ def verify_archive(directory: str, prefix: str = "ledger",
         except verifier.InputNotRegular:
             failures.append({"segment": name, "reason": "unsealed_segment_not_regular"})
             continue
-        except OSError:
-            continue   # gone or unreadable since the listing: as before, it is not read
+        except OSError as e:   # SPEC v0.23 §17 rule 8: gone since the listing is not there; there and unreadable is a failure
+            if os.path.lexists(s):
+                failures.append({"segment": name, "reason": "unsealed_segment_chain_fail", "detail": f"unreadable: {type(e).__name__}"})
+            continue
         if s != segs[-1]:
             failures.append({"segment": name, "reason": "unsealed_segment_not_last"})
         try:
@@ -751,7 +753,7 @@ def verify_archive(directory: str, prefix: str = "ledger",
             undecided = [w for _n, (v, w) in verdicts if v == "indeterminate"]
             if undecided:   # 0.21.0: TS 119 615 PRO-4.3.4-03A
                 warnings.append(f"tsa_qualification_indeterminate: {len(undecided)} token(s) from a QTST service whose "
-                                f"trusted-list history is an error ({undecided[0]})"[:300])
+                                f"trusted-list entry or history is an error ({undecided[0]})"[:300])
             no_statement = [w for _n, (v, w) in verdicts if v == "not_qualified" and w]
             if no_statement:   # SPEC v0.10 §11, Regulation (EU) 2025/1929: the signer is listed, the token is not declared
                 warnings.append(f"tsa_qualified_statement_missing: {len(no_statement)} token(s) signed by a QTST certificate "

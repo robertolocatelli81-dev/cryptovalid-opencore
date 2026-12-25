@@ -865,6 +865,15 @@ def inclusion_proof(ledger, idx: int, tree_size: int) -> Dict:
             "hashes": [h.hex() for h in M.inclusion_proof(idx, leaves)]}
 
 
+def _payment_id_unread(data: Dict) -> bool:
+    """an entry that is, or cannot be told not to be, a payment and whose payment_id cannot be compared"""
+    profile = data.get("profile")
+    if profile == PAYMENT_PROFILE:
+        pid = data.get("payment_id")
+        return not (isinstance(pid, str) and _PAYMENT_ID.fullmatch(pid))
+    return "profile" in data and not isinstance(profile, str)
+
+
 def _scope(window_ok: bool, unique_ok: bool, qualified: bool = False, unopened: bool = True,
            id_checked: bool = True, currency_checked: bool = False) -> Dict:
     proves = ["composed_after_pulse"] + (["stamped_before_gen_time"] if window_ok else []) \
@@ -988,12 +997,16 @@ def _verify(ledger, entry_idx, proof, pulse, previous, certificate, pack_dir, ts
                 raise Invalid("proof_mismatch", f"proof for leaf {pr['leaf_index']}, entry {e['idx']}")
             entry_idx = e["idx"]
         data = check_payment(e.get("data"), currencies)                             # step 2
+        id_checked = entries is not None
         if entries is not None:
             same = [x["idx"] for x in entries if isinstance(x.get("data"), dict)
                     and x["data"].get("profile") == PAYMENT_PROFILE and x["data"].get("payment_id") == data["payment_id"]]
             if len(same) > 1:
                 raise Invalid("payment_id_not_unique",
                               f"payment_id also in entries {[i for i in same if i != entry_idx][:10]}")
+            unread = [x["idx"] for x in entries if _payment_id_unread(x["data"])]    # SPEC §17 rule 8
+            if unread:
+                id_checked, out["payment_id_not_compared"] = False, unread
         if len(pulses) != len(data["beacons"]):
             raise ValueError(f"{len(data['beacons'])} beacon value(s) in the entry, {len(pulses)} pulse(s) given")
         nist = sum(b["source"] != DRAND for b in data["beacons"])
@@ -1033,7 +1046,7 @@ def _verify(ledger, entry_idx, proof, pulse, previous, certificate, pack_dir, ts
         out["pulse"] = {k: v for k, v in b.items() if not k.startswith("_")}
         out["bounds"] = _bounds(b)
         unopened = any(k in data and k not in out["disclosed"] for k in COMMITMENTS)
-        out["scope"] = _scope(False, False, False, unopened, proof is None, currencies is not None)
+        out["scope"] = _scope(False, False, False, unopened, id_checked, currencies is not None)
         if pack_dir is not None:                                                    # step 5
             out["window"], digests, gt = _pack_window(pack_dir, tsa_certs, tsa_crls, max_window_s, clock_tolerance_s or 0,
                                                       lb, b, tsa_trusted_list)
@@ -1047,7 +1060,7 @@ def _verify(ledger, entry_idx, proof, pulse, previous, certificate, pack_dir, ts
         unique = out["unique"]["status"] == "witnessed"
         w = out["window"] or {}
         out["scope"] = _scope(out["window"] is not None, unique, w.get("tsa_qualification") == "qualified", unopened,
-                              proof is None, currency_checked=currencies is not None)
+                              id_checked, currency_checked=currencies is not None)
         out.update(status="verified", valid=True,
                    record_complete=bool(w) and unique and w.get("tsa_revocation") != "not_checked")
     except Refused as x:

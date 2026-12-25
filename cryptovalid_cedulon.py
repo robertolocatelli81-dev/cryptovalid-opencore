@@ -92,6 +92,7 @@ MAX_SAFE = 2 ** 53 - 1
 # allowance therefore defers every such item. Per-row extracts do not tile, so no following extract resolves or hardens
 # a deferral. clock_skew_ms=0 applies no allowance.
 DEFAULT_CLOCK_SKEW_MS = 300000
+CONTROL_CLASS = "verax.control"   # the effectClass of a signed halt or resume (verax-ai/verax c626c68)
 NOT_VERIFIED = ["inputs-binding", "index", "approval-signature", "control"]
 # The four stages above run when their inputs are given (verify_ledger: inputs_text, index_text, operator_credentials).
 # Sources, stated: inputs-binding — decision-profile-03 §4.1 (inputsHash = SHA-256 of the context, canonical encoding of
@@ -519,6 +520,8 @@ def verify_ledger(decisions_text: str, effects_text: str, checkpoints_text: str,
             for i, c in enumerate(records):
                 ctl = bound(c).get("control")
                 action = ctl.get("action") if isinstance(ctl, dict) else None
+                if c["decision"] == "allow" and (ctl is not None or c["effectClass"] == CONTROL_CLASS) and action not in ("halt", "resume"):
+                    raise CedulonError("control", f"record {i}: a control that is neither halt nor resume (SPEC §20 rule 4)")
                 if action == "halt" and c["decision"] == "allow":
                     halted = True
                 elif action == "resume" and c["decision"] == "allow":

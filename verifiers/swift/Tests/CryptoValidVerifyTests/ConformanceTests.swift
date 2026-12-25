@@ -129,6 +129,13 @@ final class ConformanceTests: XCTestCase {
         XCTAssertEqual(CryptoValidVerifier.verify(ledgerText: dup).verdict, "FAIL")
     }
 
+    func testALineThatCannotBeReadIsSaid() {   // SPEC v0.23 §17 rule 8
+        let r = CryptoValidVerifier.verify(ledgerText: "5\nnot json\n{\"idx\":\"0\"}\n")
+        XCTAssertEqual(r.verdict, "FAIL")
+        XCTAssertEqual(r.parse_errors, 2)
+        XCTAssertEqual(r.idx_failures, [0])
+    }
+
     func testCanonicalMatchesPython() {
         // {"key":"café"} → ASCII-escaped, exactly like json.dumps(ensure_ascii=True)
         let v = JSONValue.object(["key": .string("café")])

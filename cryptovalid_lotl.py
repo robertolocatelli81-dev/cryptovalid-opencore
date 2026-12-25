@@ -63,9 +63,10 @@ _GRANTED_URI = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted"
 # descending order of StatusStartingTime (TS 119 612 5.5.10), or two of which share one StatusStartingTime, is an ERROR
 # for that service: not counted, and its certificates named with the reason (until 0.20.3 it was counted, the first
 # entry of the tie taken; measured 14/10/2026 on 26 lists of 12/10: 39 services with such a tie, none of them QTST).
-RULE = "etsi-ts-119612/status-in-force:QTST+granted/3"   # /3 (SPEC §22 rule 6): built only from lists whose signature verified
+RULE = "etsi-ts-119612/status-in-force:QTST+granted/4"   # /3 (SPEC §22 rule 6): only lists whose signature verified; /4: SERVICE_UNREADABLE
 HISTORY_NOT_ORDERED = "history_not_ordered"           # PRO-4.3.4-03A a)
 HISTORY_DUPLICATE_START = "history_duplicate_start"   # PRO-4.3.4-03A b)
+SERVICE_UNREADABLE = "service_unreadable"             # SPEC §17 rule 8: its type, status or a starting time cannot be read
 
 def _get(url, timeout=45):
     # SPEC v0.14 §22 rule 6: https only. Until 0.27.0 http was allowed because one of the 31 national lists the EU
@@ -77,18 +78,21 @@ _TSLX_NS = "http://uri.etsi.org/02231/v2/additionaltypes#"   # ETSI TS 119 612 a
 _TSL_MIME = "application/vnd.etsi.tsl+xml"
 _LOTL_TYPE = "http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUlistofthelists"
 
-def lotl_pointers(lotl_xml: bytes):
+def lotl_pointers(lotl_xml: bytes, log=lambda *_: None):
     """National Trusted List URLs from the LOTL: every PointersToOtherTSL/OtherTSLPointer whose MimeType is
     application/vnd.etsi.tsl+xml (the XML list, not its PDF twin), the LOTL's own pointer (TSLType EUlistofthelists)
     left out. The LOTL is parsed as a TrustServiceStatusList like any list (`_parse_tl`). Until 0.20.2 a regex took the
     locations ending in ".xml", which dropped two lists the LOTL names (CZ `.xtsl`, DK `TSLDK_v6xml`: 426 granted QTST
-    fingerprints on 12/10/2026)."""
+    fingerprints on 12/10/2026). A pointer without a TSLLocation or a MimeType is told to `log`: which list it names
+    cannot be read."""
     root = _parse_tl(lotl_xml)
     out, seen = [], set()
     for ptr in root.iter(_q("OtherTSLPointer")):
         loc = _text(ptr, "TSLLocation")
         mimes = [(m.text or "").strip() for m in ptr.iter("{" + _TSLX_NS + "}MimeType")]
         types = [(t.text or "").strip() for t in ptr.iter(_q("TSLType"))]
+        if not loc or not any(mimes):
+            log(f"LOTL pointer skip: no {'MimeType' if loc else 'TSLLocation'} ({loc or 'unnamed'})")
         if not loc or mimes != [_TSL_MIME] or _LOTL_TYPE in types or loc == LOTL_URL:
             continue
         if loc not in seen:
@@ -590,16 +594,19 @@ def _text(el, local):
     return (c.text or "").strip() if c is not None else None
 
 def _certs(el):
-    """SHA-256 fingerprints of the X509Certificate values in the ServiceDigitalIdentity of THIS block only."""
+    """SHA-256 fingerprints of the X509Certificate values in the ServiceDigitalIdentity of THIS block only. One that is
+    empty or not base64 is a ValueError (SPEC §17 rule 8): the list cannot say whose service it is."""
     out = set()
     sdi = el.find(_q("ServiceDigitalIdentity"))
     if sdi is None:
         return out
     for did in sdi.findall(_q("DigitalId")):
         for c in did.findall(_q("X509Certificate")):
-            fp = _cert_fpr(re.sub(r"\s+", "", c.text or ""))
-            if fp:
-                out.add(fp)
+            b64 = re.sub(r"\s+", "", c.text or "")
+            fp = _cert_fpr(b64) if b64 else None
+            if fp is None:
+                raise ValueError("trusted list: an X509Certificate of a service is not base64")
+            out.add(fp)
     return out
 
 _DATETIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -620,12 +627,15 @@ def _when(s):
 def services(tl_xml: bytes):
     """Every TSPService of one trusted list as {"certs", "timeline"}: `certs` are the fingerprints in its
     ServiceInformation/ServiceDigitalIdentity (the service's identity); `timeline` lists (start, type, status, certs) for
-    ServiceInformation and for each ServiceHistory/ServiceHistoryInstance, each read from ITS OWN block, newest first."""
+    ServiceInformation and for each ServiceHistory/ServiceHistoryInstance, each read from ITS OWN block, newest first.
+    A TSPService without ServiceInformation has one unreadable entry and every certificate found in it."""
     root = _parse_tl(tl_xml)
     out = []
     for svc in root.iter(_q("TSPService")):
         si = svc.find(_q("ServiceInformation"))
         if si is None:
+            fps = {_cert_fpr(re.sub(r"\s+", "", c.text or "")) for c in svc.iter(_q("X509Certificate"))} - {None}
+            out.append({"certs": fps, "timeline": [(None, None, None, fps)]})
             continue
         tl = [(_when(_text(si, "StatusStartingTime")), _text(si, "ServiceTypeIdentifier"), _text(si, "ServiceStatus"), _certs(si))]
         hist = svc.find(_q("ServiceHistory"))
@@ -656,8 +666,10 @@ def _history_error(timeline):
 def qtst_status_at(tl_xml: bytes, at):
     """{"granted": fingerprints, "errors": {fingerprint: reason}} at the instant `at` (aware datetime). `granted` is
     qtst_fingerprints_at; `errors` names the certificates of QTST services (type of their ServiceInformation, as TS 119 615
-    PRO-4.3.4-03 selects them) whose history TS 119 615 PRO-4.3.4-03A makes an error: such a service is in neither set
-    of `granted`, and a token from it is neither qualified nor not qualified (see qualification)."""
+    PRO-4.3.4-03 selects them) whose history TS 119 615 PRO-4.3.4-03A makes an error, and those of a service that cannot be
+    read as a QTST service or as another one (SERVICE_UNREADABLE: a StatusStartingTime, the type or the status in force
+    absent or malformed): such a service is not in `granted`, and a token from it is neither qualified nor not qualified
+    (see qualification)."""
     from datetime import datetime
     if not isinstance(at, datetime) or at.tzinfo is None:
         raise ValueError("`at` must be a timezone-aware datetime")
@@ -665,6 +677,8 @@ def qtst_status_at(tl_xml: bytes, at):
     for svc in services(tl_xml):
         tl = svc["timeline"]
         if any(start is None for start, *_ in tl):
+            if any(not typ or typ == _QTST_URI for _s, typ, *_ in tl):
+                errors.update(dict.fromkeys(svc["certs"], SERVICE_UNREADABLE))
             continue
         if tl[0][1] == _QTST_URI:
             why = _history_error(tl)
@@ -676,7 +690,9 @@ def qtst_status_at(tl_xml: bytes, at):
         if not in_force:
             continue
         _start, typ, status, _certs_of_entry = max(in_force, key=lambda e: e[0])
-        if typ == _QTST_URI and status == _GRANTED_URI:
+        if not typ or (typ == _QTST_URI and not status):
+            errors.update(dict.fromkeys(svc["certs"], SERVICE_UNREADABLE))
+        elif typ == _QTST_URI and status == _GRANTED_URI:
             fprs |= svc["certs"]
     return {"granted": fprs - set(errors), "errors": errors}
 
@@ -688,7 +704,7 @@ def qtst_fingerprints_at(tl_xml: bytes, at):
     119 615 (PRO-4.3.4-03) matches a certificate against the 'Service digital identity' of the ServiceInformation entry;
     a certificate found only in a history instance is not counted (none on 12/10/2026 in 30 lists). A service with
     an entry whose StatusStartingTime is missing or not a dateTime is not counted at any instant (its timeline cannot be
-    ordered). A QTST service whose history TS 119 615 PRO-4.3.4-03A makes an error is not counted
+    ordered); qtst_status_at names it. A QTST service whose history TS 119 615 PRO-4.3.4-03A makes an error is not counted
     (qtst_status_at names it). The genTime is NOT extracted from the token here: the caller gives it."""
     return qtst_status_at(tl_xml, at)["granted"]
 
@@ -763,7 +779,7 @@ def load_qualified_status(member_states=None, cache_path=None, timeout=45, log=l
     log(f"LOTL signature verified (signer certificate sha256 {v['signer_sha256']}, sequence {v['sequence_number']})")
     seqs = {LOTL_URL: v["sequence_number"]}
     ptr_certs = _pointer_certs(lotl)
-    ptrs = lotl_pointers(lotl)
+    ptrs = lotl_pointers(lotl, log)
     unknown = sorted(set(mins) - {LOTL_URL} - set(ptrs))
     if unknown:
         raise ValueError(f"min_sequences: {unknown[0]!r} is neither the LOTL's location nor a list the LOTL points to")
@@ -865,8 +881,8 @@ def qualification(token_der: bytes, qualified_fingerprints: set, history_errors=
     `cryptovalid_tsa.verify_token`, else `signer_fingerprints`. Since v0.10 a signer in the lists gives "qualified" only when
     the token carries the qualified statement of Regulation (EU) 2025/1929, else ("not_qualified",
     "qualified_statement_missing" | "qualified_statement_malformed"). Indeterminate when the signer is not a qualified
-    certificate and is one of a QTST service whose history TS 119 615 PRO-4.3.4-03A makes an error, or when openssl is
-    absent (the signer is not established)."""
+    certificate and is one of a QTST service whose history TS 119 615 PRO-4.3.4-03A makes an error, or of a service whose
+    type or status cannot be read (service_unreadable), or when openssl is absent (the signer is not established)."""
     got = {signer_sha256} if signer_sha256 else signer_fingerprints(token_der)
     if got is None:
         return "indeterminate", "openssl absent: the token's signer is not established"

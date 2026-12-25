@@ -491,13 +491,15 @@ work of the call is `not_issued_by_pinned_tsa` (`not_read`). Every other input k
 v0.23 (2026-12-25, cryptovalid-opencore 0.34.0) gives a form to every member of the pack manifest (§10, "Forms of the
 manifest"), refuses NaN, Infinity and -Infinity in every JSON text (§30), closes the options of a library call (§17
 rule 6), says which witnesses are the log, or one another (§16 rules 6 and 7), and takes every trust parameter from the
-caller (§17 rule 7). Not additive: a manifest whose
+caller (§17 rule 7); and an element that cannot be read leaves a trace in the result (§17 rule 8). Not additive: a manifest whose
 `subject`, `created_utc`, `signer_pubkeys`, `honest_scope`, `hash_verdict` or `chain_integrity` is absent or has another
 form, or whose `signatures_ok`, `signers`, `pq_status` or `pq_signers` has another form, is refused as `malformed`; an
 unknown option of the JS `verifyLedger` is a `TypeError`; a witness key with the name or the public key of the log, and
 one public key under two witness names, are refused before a signature is read; an SLH-DSA anchor verified without a pin
 is not `valid` (§24 rule 4), and an attestation counts in `cryptovalid_heterogeneous` only under the threshold, the
-endpoints and the certificates of the caller. The ledger format (§2–§5) and its vectors do not change.
+endpoints and the certificates of the caller; an archive with an unsealed segment that cannot be opened is not `ok`, a
+Cedulon ledger whose `control` is neither halt nor resume is `INVALID`, a token of a trusted-list service that cannot be
+read is `indeterminate` instead of `not_qualified`. The ledger format (§2–§5) and its vectors do not change.
 
 ## 7. Conformance (normative)
 
@@ -1368,6 +1370,24 @@ of this section.
 
    Measured on 0.33.1 on 2026-12-25: an attestation with `min_witnesses` 1 and its own endpoint, one with its own TSA
    certificate, and a confidential `PAR30` attestation of 200 % that says `num_le_den: false`, were accepted.
+8. **An element that cannot be read leaves a trace** (v0.23, 2026-12-25). A reader that selects elements by their type
+   (kind, profile, status, action) does not pass over one whose type, or whose value it needs, cannot be read: the result
+   names or counts it, or the document is refused. Where the specification of a format written by others says that an
+   unknown element is ignored (RFC 7517 §5, signed-note, DSSE), it is ignored and the report lists it.
+   - An unsealed segment that is there and cannot be opened: §20 rule 10. The `control` of a Cedulon record: §20 rule 4.
+     A service of a trusted list: §19 rule 5.
+   - `cryptovalid_beacon`: an entry of the ledger with the payment profile whose `payment_id` is not of §18's form, or
+     whose `profile` is present and not a string, cannot be compared for the uniqueness of `payment_id`. The verdict on
+     the entry asked for does not change; the positions are in `payment_id_not_compared` and the scope says
+     `payment_id_uniqueness` is not proved.
+   - `cryptovalid_witness`: a refusal without proof says in `evidenza.history_lines_unreadable` how many lines of the
+     witness's own history, in the part read, are not a JSON object, when there is one.
+   - `cryptovalid_heterogeneous`: an attestation that is not an object with a string `domain` is an entry of
+     `per_domain` with `ok: false` (it was a traceback).
+   - The Rust and Swift verifiers count in `parse_errors` the lines that are not a JSON object and list in `idx_failures`
+     the positions of the entries whose `idx` is not that position; both are written only when there is one. Such a
+     ledger was and is FAIL, without the reason until v0.22.
+   - `fundcert_canonical`: a row dropped by a reader of holdings is in `skipped` (`spec/SPEC_FUNDCERT_CANONICAL.md`).
 
 Not changed by this section: a trusted log key (`--trusted-pubkey`) given without a tip file. It is the key a tip is
 checked with when there is one; the tip is required only with `--require-tip` (or rule 2, or a trusted post-quantum
@@ -1712,11 +1732,14 @@ legacy verification (NIST SP 800-131A Rev. 2) and not hidden from the person who
 genTime (among `ServiceInformation` and its `ServiceHistoryInstance` entries, the one with the latest
 `StatusStartingTime` not after genTime) has `ServiceTypeIdentifier` `http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST` and
 `ServiceStatus` `http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted`. A QTST service whose history instances have
-two equal starting times or are not in descending order (ETSI TS 119 615 PRO-4.3.4-03A) is `indeterminate`; otherwise
-`not_qualified`. Since v0.10 `qualified` also needs the token's qualified statement (§11, Regulation (EU) 2025/1929): a
+two equal starting times or are not in descending order (ETSI TS 119 615 PRO-4.3.4-03A) is `indeterminate`, and so is
+(v0.23, §17 rule 8) a service that cannot be read as a QTST service or as another one: no `ServiceInformation`, an entry
+whose `StatusStartingTime` is absent or not of the form of TS 119 612 while the type of an entry is QTST or absent, or an
+entry in force without its type, or of type QTST without its status; otherwise `not_qualified`. Since v0.10 `qualified` also needs the token's qualified statement (§11, Regulation (EU) 2025/1929): a
 signer granted in the list whose token lacks it is `not_qualified`, and the window's `tsa_qualification_reason` says
 `qualified_statement_missing` or `qualified_statement_malformed` (`null` in every other case). Without a list, `not_checked`, and the window is an upper bound from "an RFC 3161 TSA", nothing more. A
-list that cannot be read as XML of that form is `trusted_list_malformed`. The list's own XML signature is not checked:
+list that cannot be read as XML of that form, or in which an `X509Certificate` of a service is empty or not base64
+(v0.23), is `trusted_list_malformed`. The list's own XML signature is not checked:
 the caller pins it as it pins a certificate.
 
 **6. Fixed in one history.** A window proves when the entry was composed, not that it is the only entry composed. After
@@ -2106,6 +2129,10 @@ not judged here.
    2026-11-19). Seen while reading and not changed: Verax's verifier at c626c68 takes the halt and resume from the
    signed claims (`subject` `verax.halt` / `verax.resume` with `effectClass` `verax.control`), not from the inputs
    row; this reader still takes them from the bound row, as its vectors' layout gave them on 2026-10-03.
+   Since v0.23 (§17 rule 8) an allow whose bound context has a `control` that is not an object with `action` `halt` or
+   `resume`, or whose signed `effectClass` is `verax.control` and that has no such `control`, is `INVALID` at `control`
+   when the inputs are given: until v0.22 it was passed over, and an allow after a halt that could not be read was
+   `VALID`. A `control` of null is none.
 5. **A ref that repeats on a side is `duplicate-ref`, and the ledger is not valid.** draft-dogru-cedulon-09 §11.4
    step 7 (core-04 §12.1 step 7, the same words): "A ref that appears more than once on either side MUST be reported
    as a repeated reference (MUST-T10-6). The identifier duplicate-ref SHOULD be used for this condition", and its
@@ -2176,7 +2203,8 @@ are its own.
     verify as a ledger of §2–§5 is `unsealed_segment_chain_fail`; one that verifies adds the warning
     `unsealed_entries: <n> entries in <k> segment(s) without a tree head (<names>) ...`: their chain is verified, no
     tree head, HEAD or signature covers them, and entries removed from their tail are not detectable by this check.
-    An empty one adds nothing. A torn tail in the active segment (rule 9) makes the archive not ok until the writer
+    An empty one adds nothing. One that is still in the directory and cannot be opened is `unsealed_segment_chain_fail`
+    with `detail` `unreadable: <error>` (v0.23; until v0.22 it was passed over, `ok: true`). A torn tail in the active segment (rule 9) makes the archive not ok until the writer
     reopens it: the verifier does not repair. Until 0.26.0 such a segment was counted (`unsealed_segments`) and never
     read: a file `ledger-000099.jsonl` holding one line that is not an entry, added to a signed archive verified
     with its key pinned, left `ok: true` with no warning about it (measured on 2026-11-19). A signed tip of the active

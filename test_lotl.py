@@ -454,7 +454,7 @@ class TestHistoryOrder(unittest.TestCase):
         self.assertEqual(rec["rule"], L.RULE); self.assertEqual(rec["history_errors"], errs)
         self.assertEqual(L.load_qualified_status(cache_path=cache), (fprs, cov, errs))   # read back from the cache
         self.assertEqual(L.load_qualified_fingerprints(cache_path=cache), (fprs, cov))
-        self.assertTrue(L.RULE.endswith("/3"))   # a cache of rule /2 (lists whose signature was not checked) is rebuilt
+        self.assertTrue(L.RULE.endswith("/4"))   # a cache of rule /3 (no service_unreadable) or /2 (signature not checked) is rebuilt
 
 
 if __name__ == "__main__":

@@ -63,6 +63,10 @@ del calcolo è responsabilità del fund admin / dell'auditor, non dell'ancora.
 - **BUG #1 (parser, dal verdetto contrario):** scartava righe IN SILENZIO (7/file: footer benigni, MA un cert
   tool non droppa in silenzio) → `audit_skips()` separa footer-benigno da **posizione materiale persa**
   (quantità senza id) e ALZA alert; `Holdings.skipped` traccia i drop.
+  Dal 2026-12-25 vale per ogni lettore (CSV, N-PORT, N-CSR), che fino alla 0.33.1 scartavano senza traccia: una riga
+  senza identificatore o senza quantità leggibile è in `skipped`, e una quantità presente ma non numerica conta come
+  posizione materiale persa. Nell'N-CSR conta come quantità un numero in una cella dopo il nome. Una colonna dichiarata
+  e assente dal CSV, un totale assente dall'N-PORT, una quantità NaN o infinita sono `ValueError`.
 
 ### (b) N-PORT SEC REALE di SPY (scaricato da EDGAR — 503 holdings, periodo 2026-03-31, $653.6B)
 Sbloccato l'accesso EDGAR (era solo lo User-Agent che la SEC pretende). Il parser regge sul dato SEC vero

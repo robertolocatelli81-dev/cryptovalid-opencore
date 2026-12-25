@@ -52,6 +52,25 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     verifier knows of the metric decides, here and in `committed_attestation.verify_metric_consistency`; the attestation
     can only add the check, and `num_le_den_established` is false when nobody but the attestation spoke against it.
   - `test_caller_trust_20261225.py`: 12 tests.
+- **Security: an element that cannot be read leaves a trace (SPEC v0.23 §17 rule 8).** Measured on 0.33.1, each of these was
+  passed over and the result did not say so:
+  - `cryptovalid_ingest.verify_archive`: an unsealed segment that is there and cannot be opened left the archive `ok: true`.
+    It is `unsealed_segment_chain_fail`.
+  - `cryptovalid_cedulon.py`: a signed `control` that is neither halt nor resume (`{"action": "HALT"}`, a string, no
+    action) opened no halt window, and the allow after it was `VALID`. It is `INVALID` at `control`.
+  - `cryptovalid_lotl.py`: a token of a trusted-list service whose type, status or starting time cannot be read was
+    `not_qualified`; it is `indeterminate`, reason `service_unreadable`. A certificate of a service that is not base64
+    makes the list unreadable. On the LOTL and the 30 national lists served over https on 2026-12-25 (4932 services)
+    neither occurs, and the set of granted certificates is the one of 0.33.1.
+  - `cryptovalid_beacon.py`: a payment entry of the ledger whose `payment_id` cannot be read was not compared and the result
+    did not say it. It is in `payment_id_not_compared`, and `payment_id_uniqueness` moves to what the result does not prove.
+  - `fundcert_canonical.py`: the CSV, N-PORT and N-CSR readers dropped a row without an identifier or with a quantity that is
+    not a number, without `skipped`; two files that differ in such a row gave "SAME DIGEST" and no alert. A CSV without the
+    declared columns, and an N-PORT without its totals (the identity 0 - 0 = 0 held), are a `ValueError`.
+  - `cryptovalid_witness.py` counts the unreadable lines of its own history in a refusal without proof;
+    `cryptovalid_heterogeneous.py` reports an attestation that is not an object instead of a traceback; the Rust and Swift
+    verifiers, whose verdict was already FAIL, say why (`parse_errors`, `idx_failures`).
+  - `test_unreadable_elements_20261225.py`: 17 tests.
 - **One endpoint given twice is one witness.** `cryptovalid_solana.verify_solana_anchor` (`min_witnesses`) and
   `cryptovalid_pruning_probe.probe_retention` counted a URL listed twice as two. Two URLs of one provider are still two.
 - **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 40 values, against an oracle written from

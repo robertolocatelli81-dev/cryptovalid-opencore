@@ -22,6 +22,10 @@ public struct VerifyResult: Codable, Equatable {
     public var pq_not_checked: Int? = nil
     /// SPEC v0.18 §34: entries carrying the composite layer, which this verifier does not check (nil, omitted, when none)
     public var composite_not_checked: Int? = nil
+    /// SPEC v0.23 §17 rule 8: lines that are not a JSON object, and positions of the entries whose `idx` is not that
+    /// position or not an integer (nil, omitted, when there is none)
+    public var parse_errors: Int? = nil
+    public var idx_failures: [Int]? = nil
     /// set when the input could not be read as a ledger at all (e.g. not UTF-8); nil otherwise (omitted from the JSON)
     public var error: String? = nil
 }
@@ -132,10 +136,9 @@ public enum CryptoValidVerifier {
             let expected = i > 0 ? (str(entries[i-1]["self_hash"]) ?? "") : GENESIS
             if !(str(e["prev_hash"]).map { scalarEqual($0, expected) } ?? false) { linkFail.append(Int(intVal(e["idx"]) ?? Int64(i))) }
         }
-        var idxOk = true
-        for (i, e) in entries.enumerated() where intVal(e["idx"]) != Int64(i) { idxOk = false }
+        let idxFail = entries.indices.filter { intVal(entries[$0]["idx"]) != Int64($0) }
         // zero entries = nothing verified = FAIL (2026-09-11: all four verifiers said PASS on an empty file)
-        let chain = hashFail.isEmpty && linkFail.isEmpty && idxOk && parseErrors == 0 && schemaFail.isEmpty && !entries.isEmpty   // SPEC §2.1
+        let chain = hashFail.isEmpty && linkFail.isEmpty && idxFail.isEmpty && parseErrors == 0 && schemaFail.isEmpty && !entries.isEmpty   // SPEC §2.1
 
         var sigAll: Bool? = nil
         // --pubkey is a CONSTRAINT (JS, Go, Java and signer.py: every entry signed by that key, else FAIL): with a key given
@@ -167,7 +170,9 @@ public enum CryptoValidVerifier {
                             entries: entries.count, hash_failures_idx: hashFail, link_failures_idx: linkFail,
                             schema_failures_idx: schemaFail, signatures_all_verified: sigAll,
                             pq_not_checked: pqCount > 0 ? pqCount : nil,
-                            composite_not_checked: compositeCount > 0 ? compositeCount : nil)
+                            composite_not_checked: compositeCount > 0 ? compositeCount : nil,
+                            parse_errors: parseErrors > 0 ? parseErrors : nil,
+                            idx_failures: idxFail.isEmpty ? nil : idxFail)
     }
     /// signer: exactly 64 LOWERCASE ASCII hex digits (Python signer._HEX64, JS/Java HEX64; audit V1 #12, 30/09/2026).
     /// UInt8(_:radix:) took "+f" and uppercase, so a lax hex is refused here before any key is built.
