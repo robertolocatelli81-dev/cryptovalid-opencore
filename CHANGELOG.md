@@ -7,7 +7,7 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.33.0 (2026-12-23): security, verdicts change — every Ed25519 verification under a key the caller gives refuses a key of small or mixed order and an R of small order (SPEC v0.20 §35); an RFC 3161 chain gives openssl no certificate whose key anyone signs under, and no CRL is read under one, and a token established only through a key outside the sizes of rule 6 on the day of the check is refused (SPEC v0.21 §11)
+## 0.33.0 (2026-12-25): security, verdicts change — every Ed25519 verification under a key the caller gives refuses a key of small or mixed order and an R of small order (SPEC v0.20 §35); an RFC 3161 chain gives openssl no certificate whose key anyone signs under, and no CRL is read under one, and a token established only through a key outside the sizes of rule 6 on the day of the check is refused (SPEC v0.21 §11)
 
 - **Security: an Ed25519 key of small order verified a fixed signature on any message (SPEC v0.20 §35).** A relying
   party that trusts such a key accepts forgeries: with the key `01 00 … 00` (the neutral point) the signature
