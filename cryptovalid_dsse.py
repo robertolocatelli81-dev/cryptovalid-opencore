@@ -42,6 +42,10 @@ DIGESTS = {"sha256": hashlib.sha256, "sha384": hashlib.sha384, "sha512": hashlib
            "sha3_256": hashlib.sha3_256, "sha3_384": hashlib.sha3_384, "sha3_512": hashlib.sha3_512}
 CODES = ("ok", "envelope", "base64", "signature", "payload_type", "statement", "subject")
 MAX_ENVELOPE = 64 * 1024 * 1024   # the bound of a ledger line (SPEC §22 rule 8)
+# 0.33.1 (SPEC v0.22 §25 rule 1): DSSE v1.0.2 sets no number; each signature is checked with every key given, and 20000
+# copies of one 64-octet signature (2.0 MB) took 33.5 s under one Ed25519 key on 0.33.0 (5.3 s with the key checked once;
+# measured on 2026-12-25). 100 is the bound of signature lines this tree applies to signed notes (cryptovalid_checkpoint)
+MAX_SIGNATURES = 100
 _STD = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 _URL = re.compile(r"[A-Za-z0-9_-]*={0,2}")
 
@@ -193,6 +197,8 @@ def verify_envelope(envelope: Union[bytes, str], keys: Sequence[Union[str, bytes
         env["payloadType"].encode("utf-8")
     except UnicodeEncodeError:      # a lone surrogate (JSON "\ud800"): the PAE of rule 2 has no bytes
         return _out("envelope", "payloadType has no UTF-8 encoding (a lone surrogate)")
+    if len(env["signatures"]) > MAX_SIGNATURES:
+        return _out("envelope", f"more than {MAX_SIGNATURES} signatures ({len(env['signatures'])})")
     unrecognized = sorted(k for k in env if k not in ("payload", "payloadType", "signatures"))
     for n, s in enumerate(env["signatures"]):
         if not isinstance(s, dict) or "sig" not in s or not isinstance(s["sig"], str) or \

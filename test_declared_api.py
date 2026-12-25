@@ -292,7 +292,8 @@ class TestWheelCarriesTheTypes(unittest.TestCase):
         self.assertFalse([n for n in self.names if n.startswith(("tools/", "test_", "proposte_governo/"))])
 
     def test_wheel_carries_the_core_and_its_manifest(self):
-        """0.33.0: cvo_nucleo/ is in the wheel whole (code, LICENSE, NOTICE, manifest), and ed25519_order imports from it."""
+        """0.33.0: cvo_nucleo/ is in the wheel whole (code, LICENSE, NOTICE, manifest), and ed25519_order imports from it
+        (from 0.33.1 its strict_problem keeps the answers of the core's, which it calls)."""
         with open(os.path.join(HERE, "cvo_nucleo", "NUCLEO_MANIFEST.json"), encoding="utf-8") as f:
             files = json.load(f)["files"]
         self.assertEqual(({"cvo_nucleo/" + n for n in files} | {"cvo_nucleo/NUCLEO_MANIFEST.json"}) - self.names, set())
@@ -300,7 +301,8 @@ class TestWheelCarriesTheTypes(unittest.TestCase):
         with zipfile.ZipFile(self.wheel) as z:
             z.extractall(site)
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import ed25519_order as E\n"
-                "assert E.strict_problem.__module__ == 'cvo_nucleo.ed25519_order', E.strict_problem.__module__\n"
+                "assert E._core.__name__ == 'cvo_nucleo.ed25519_order', E._core.__name__\n"   # 0.33.1: the core, cached
+                "assert E._core.__file__.startswith(sys.argv[1]), E._core.__file__\n"
                 "print(E.strict_problem(bytes([1]) + bytes(31), bytes([1]) + bytes(63)))\n")
         r = subprocess.run([sys.executable, "-B", "-c", code, site], capture_output=True, text=True, encoding="utf-8",
                            cwd=self.tmp.name)

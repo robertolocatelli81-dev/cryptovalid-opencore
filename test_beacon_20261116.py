@@ -175,7 +175,7 @@ def draft_message(p):
 class OwnBeacon:
     """a key and certificate made here, to re-sign mutated pulses so a mutation reaches the check after the signature"""
 
-    def __init__(self, not_before=None, not_after=None, bits=2048):
+    def __init__(self, not_before=None, not_after=None, bits=3072):   # 0.33.1: RSA-2048 is refused from 2029-01-01 (rule 6)
         from cryptography import x509
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
@@ -1996,6 +1996,13 @@ def conformance_run(c):
     return B.verify_beacon_entry(j(c["ledger"]), c["entry"], *pulses, **kw)
 
 
+class _CheckDay(datetime):
+    """the day the conformance cases are judged on (their RSA-2048 certificates are refused from 2029-01-01)"""
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+
+
 class Conformance(unittest.TestCase):
     """spec/vectors/beacon/conformance.json: status, reason and record_complete of every case, for any implementation;
     a complete record and every result code of SPEC §19 rule 8"""
@@ -2016,6 +2023,12 @@ class Conformance(unittest.TestCase):
         self.assertEqual(len({c["name"] for c in self.doc["cases"]}), len(self.doc["cases"]))
 
     def test_cases(self):
+        """0.33.1: on a fixed day of the check (CHECK_DAY), as SPEC v0.22 §19 rule 3 step 4 judges the key of the pinned
+        certificate on that day: the certificates of conformance/other/ are RSA-2048, refused from 2029-01-01"""
+        with mock.patch.object(B, "datetime", _CheckDay):
+            self._cases()
+
+    def _cases(self):
         seen = 0
         for c in self.doc["cases"]:
             if not HAVE_CRYPTO and (c["expected"]["status"] != "refused" or c["expected"]["reason"] in (

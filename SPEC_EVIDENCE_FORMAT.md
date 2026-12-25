@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.21 (2026-12-23; v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.22 (2026-12-25; v0.21 2026-12-23, v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -478,6 +478,16 @@ verdict; a certificate refused off the path changes none. The ledger format (§2
 v0.21 also adds §35 rule 4: the Ed25519 vectors of draft-mih-scitt-agent-action-capsule-07 and the divergence on a key
 of mixed order, which this format refuses and that profile accepts (no verdict changes: rule 1 already refused it),
 and the Ed25519 edge cases of C2SP/CCTV.
+v0.22 (2026-12-25, cryptovalid-opencore 0.33.1) judges two more pinned keys by rule 6 of omega-nucleo-comune 0.9.1 on
+the UTC day of the check: the beacon certificate of §19 rule 3 step 4 (`certificate_key_not_supported`) and the
+signing certificate of a trusted list in §22 rule 6 (the new reason `xmldsig_key_refused`); it bounds a DSSE envelope
+to 100 signatures (§25 rule 1, code `envelope`); and §11 step 7 and §35 name the core 0.9.1, whose bound of work for
+one call counts Ed25519 and Ed448 keys beside RSA keys. Not additive: a beacon certificate or a list signer whose RSA
+modulus is a prime, a power or has a small factor, whose e is 1 or outside 2^16 < e < 2^256, or whose key rule 6 does
+not list, is refused, and from 2029-01-01 so is an RSA key of fewer than 3000 bits (RSA-2048 included); a DSSE
+envelope of more than 100 signatures is refused; a token whose certificates hold more Ed25519 or Ed448 keys than the
+work of the call is `not_issued_by_pinned_tsa` (`not_read`). Every other input keeps its verdict. The ledger format
+(§2–§5) and its vectors do not change.
 
 ## 7. Conformance (normative)
 
@@ -798,8 +808,8 @@ first that fails gives the outcome:
    this list, neither refused nor reported: ripemd160WithRSA 1.3.36.3.3.1.2, which OpenSSL 3.0.22 and 4.1.0 accept in
    the signature of a TSA certificate (measured on 2026-12-10).
 
-   **The keys of the path (v0.21, 2026-12-23).** Rule 6 of omega-nucleo-comune 0.9.0 (its README, the copy in
-   `cvo_nucleo/`, checked in CI against the signed tag v0.9.0), on the day of the check (UTC; a token's genTime is the
+   **The keys of the path (v0.21, 2026-12-23).** Rule 6 of omega-nucleo-comune 0.9.1 (v0.22; 0.9.0 in v0.21; its
+   README, the copy in `cvo_nucleo/`, checked in CI against the signed tag v0.9.1), on the day of the check (UTC; a token's genTime is the
    TSA's word, not a proof of existence of the token). Before any check of this step, the certificates of the token
    (`token_with_admitted_certificates`) and the pins (`admitted_certificates`) are read by the core, and openssl is given
    first only those whose key the core admits. When that check passes, the outcome is the one of this step, whatever
@@ -833,7 +843,8 @@ first that fails gives the outcome:
    Ed448 key that is not a point of the subgroup of order L (not decoded, of small or of mixed order); `rsa_key`, an RSA
    key that fails NIST SP 800-89 (November 2006) §5.3.3 tests 3 to 5 (n and e odd, n composite and not a power, no
    factor of n under 752) or has e = 1, or has more than 8192 bits; `not_read`, a certificate whose key the core does
-   not read, a token whose certificates it does not read, or RSA keys over the core's bound of work for one call;
+   not read, a token whose certificates it does not read, or keys over the core's bound of work for one call (RSA keys,
+   and from v0.22 Ed25519 and Ed448 keys: 1024 Ed25519 or 256 Ed448 keys in the certificates of one token);
    `not a file of certificates alone`, pins with a PEM block that is not a certificate (a `TRUSTED CERTIFICATE`, a CRL,
    a key: until 0.32.0 checked once as openssl reads it, see above, and a root with a `PUBLIC KEY` block beside it was
    `verified`); and any reason a later version of the core adds.
@@ -1534,7 +1545,12 @@ otherwise; a `drand-quicknet` value has one file and no predecessor, rule 16).
 4. **Certificate.** The caller pins one or more beacon certificates (each a PEM file of at most 64 KiB holding exactly
    one PEM block, a certificate, or DER; anything else is refused, `certificate_malformed`). The one whose SHA-512 over
    the DER equals `certificateId` is used; none is `certificate_mismatch`; its key MUST be RSA of at least 2048 bits
-   (`certificate_key_not_supported`); both `timeStamp`s MUST lie within its validity
+   (`certificate_key_not_supported`), and admitted by rule 6 of omega-nucleo-comune 0.9.1 (`path_key_problem` on the
+   certificate alone) on the UTC day of the check (v0.22): an RSA key that fails NIST SP 800-89 §5.3.3 tests 3 to 5 or
+   has e = 1 (`rsa_key`), or outside the sizes of rule 6 on that day (`weak_key`: e outside 2^16 < e < 2^256, and from
+   2029-01-01 fewer than 3000 bits) is `certificate_key_not_supported`, with the core's message (the conformance cases
+   of `spec/vectors/beacon/` pin certificates of RSA-2048 and hold on a day of the check before 2029-01-01:
+   `test_beacon_20261116.py` runs them on 2026-12-25); both `timeStamp`s MUST lie within its validity
    (`certificate_not_valid_at_pulse_time`). The certificate's chain to a CA and its revocation are not checked: the pin
    is the trust.
 5. **Signature** of each pulse: RSA PKCS#1 v1.5 with SHA-512 over the signed message M below, with the pinned key
@@ -2416,7 +2432,11 @@ maintainer, outside this repository.
      valid now (`notBefore` to `notAfter`); a `NextUpdate/dateTime` of the list, when present, not passed (ETSI TS 119
      612 5.3.15; an empty `NextUpdate`, a closed list, is read as before). Reasons: `xmldsig_missing`, `xmldsig_shape`,
      `xmldsig_algorithm`, `xmldsig_digest_mismatch`, `xmldsig_signing_certificate`, `xmldsig_untrusted_signer`,
-     `xmldsig_certificate_not_valid`, `xmldsig_signature_invalid`, `xmldsig_malformed`, `tl_next_update_passed`. The instant the list is checked at (`at`,
+     `xmldsig_certificate_not_valid`, `xmldsig_key_refused`, `xmldsig_signature_invalid`, `xmldsig_malformed`,
+     `tl_next_update_passed`. `xmldsig_key_refused` (v0.22): the key of the signing certificate, valid at `at`, is
+     not admitted by rule 6 of omega-nucleo-comune 0.9.1 (`path_key_problem` on the certificate alone) on the UTC day
+     of `at` (an RSA modulus that is a prime, a power or has a small factor, e = 1, a key outside the sizes of rule 6
+     on that day, RSA of fewer than 3000 bits from 2029-01-01 included); decided before the signature. The instant the list is checked at (`at`,
      default now) is a timezone-aware datetime: another value is a `ValueError`.
    - **What is read is what is signed:** the content of a list (services, statuses, pointers) is read with its
      `ds:Signature` removed, the node set the enveloped reference covers; an element put inside `ds:Object` is never
@@ -2762,7 +2782,9 @@ only.
    nesting deeper than 512 refused (code `envelope`), as the payload is (rule 3). Members outside these are ignored, as
    envelope.md requires ("Consumers MUST ignore unrecognized fields"), and named in `unrecognized_fields`. `payload`
    and each `sig` are base64, standard or URL-safe (DSSE: "verifiers MUST accept either"), one alphabet per string,
-   padded, with nothing else (code `base64`).
+   padded, with nothing else (code `base64`). At most 100 signatures (v0.22; DSSE v1.0.2 sets no number, and each
+   signature is checked with every key given: 20000 copies of one signature, 2.0 MB, took 33.5 s under one Ed25519 key
+   in cryptovalid-opencore 0.33.0, measured on 2026-12-25); more is code `envelope`, before any is decoded.
 2. **Signatures.** Each signature is checked over PAE(`payloadType`, payload) — `"DSSEv1" SP len(type) SP type SP
    len(body) SP body`, the lengths in decimal bytes — with the keys the caller trusts, and only those: a key the
    envelope carries is never used, and `keyid` is not read (DSSE: it "MUST NOT be used for security decisions"). Keys
@@ -3150,10 +3172,11 @@ written before the code.
    lie in the subgroup of order L (`[L]A` neutral); R (the first 32 bytes of the signature) MUST decode and MUST NOT be
    of small order. The reason is one of `key_not_decodable`, `small_order_key`, `mixed_order_key`, `r_not_decodable`,
    `small_order_r`, the first that applies in that order (the names of §22 rule 2 row 15). The code is
-   `ed25519_order.key_problem`, `r_problem` and `strict_problem` of omega-nucleo-comune 0.9.0 (the same as in 0.8.0,
-   which v0.20 named), copied unmodified by its `nucleo_sync.py` into `cvo_nucleo/` (the version and the SHA-256 of
-   every file in `cvo_nucleo/NUCLEO_MANIFEST.json`, checked in CI against the signed tag v0.9.0); `ed25519_order.py` keeps the import
-   name and holds no code of its own. Not constant time: keys and signatures are public values.
+   `ed25519_order.key_problem`, `r_problem` and `strict_problem` of omega-nucleo-comune 0.9.1 (the same as in 0.8.0,
+   which v0.20 named, and 0.9.0, which v0.21 named), copied unmodified by its `nucleo_sync.py` into `cvo_nucleo/` (the version and the SHA-256 of
+   every file in `cvo_nucleo/NUCLEO_MANIFEST.json`, checked in CI against the signed tag v0.9.1); `ed25519_order.py` keeps the import
+   name, and from v0.22 keeps the core's answer for each key of 32 octets for the process (the same answer, computed
+   once for a key that signs many items of one input). Not constant time: keys and signatures are public values.
 2. **Where, and what the refusal says.** A refusal is the verification's own failure, with the reason in its text
    where the row gives one (`cryptovalid_cose_receipts`, `cryptovalid_dsse` and the passkey assertion answer as for a
    signature that does not verify):

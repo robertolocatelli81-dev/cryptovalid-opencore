@@ -41,6 +41,10 @@ import json
 import os
 import re
 import cryptovalid_net as _net
+try:   # 0.33.1 (SPEC v0.22 §22 rule 6): rule 6 of omega-nucleo-comune, the unmodified copy in cvo_nucleo/
+    from cvo_nucleo import openssl as _nucleo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore.cvo_nucleo import openssl as _nucleo
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads
 except ImportError:   # python3 -m opencore.<module> from the parent directory
@@ -403,8 +407,9 @@ def verify_list_signature(xml: bytes, trusted_sha256, at=None, min_sequence=None
     """The enveloped XAdES signature of a trusted list or of the LOTL (SPEC §22 rule 6): {"signer_sha256", "signing_time",
     "signature_method"} when it verifies under a certificate whose SHA-256 is in `trusted_sha256`; else ValueError naming
     why (xmldsig_missing, xmldsig_shape, xmldsig_algorithm, xmldsig_digest_mismatch, xmldsig_signature_invalid,
-    xmldsig_signing_certificate, xmldsig_untrusted_signer, xmldsig_certificate_not_valid, xmldsig_malformed,
-    tl_next_update_passed, tl_sequence_malformed, tl_sequence_rolled_back). `at` (aware datetime, default now): the
+    xmldsig_signing_certificate, xmldsig_untrusted_signer, xmldsig_certificate_not_valid, xmldsig_key_refused,
+    xmldsig_malformed, tl_next_update_passed, tl_sequence_malformed, tl_sequence_rolled_back; xmldsig_key_refused, 0.33.1:
+    the signing certificate's key is refused by rule 6 of the common core on the UTC day of `at`). `at` (aware datetime, default now): the
     instant the signing certificate must be valid at and the list's NextUpdate must not be before. The result carries
     the list's TSLSequenceNumber (`sequence_number`); `min_sequence` (an int >= 1, e.g. the number a caller kept from an
     earlier run): a list with a lower number is refused, `tl_sequence_rolled_back` (an earlier list, still signed with
@@ -497,6 +502,9 @@ def verify_list_signature(xml: bytes, trusted_sha256, at=None, min_sequence=None
     if not nvb <= at <= nva:
         raise ValueError(f"xmldsig_certificate_not_valid: the signing certificate is valid from {nvb:%Y-%m-%dT%H:%M:%SZ} "
                          f"to {nva:%Y-%m-%dT%H:%M:%SZ}")
+    bad = _nucleo.path_key_problem([der], at=at.astimezone(timezone.utc).strftime("%Y-%m-%d"))   # 0.33.1, SPEC v0.22 §22
+    if bad:   # rule 6 of omega-nucleo-comune on the day `at`: a prime modulus, e = 1, RSA-2048 from 2029-01-01
+        raise ValueError("xmldsig_key_refused: the signing certificate: " + bad[1].replace("certificate 0 of the path: ", "")[:200])
     nu = [d for n in _parse_tl(bytes(xml)).iter(_q("NextUpdate")) for d in n.findall(_q("dateTime"))]
     if nu:   # ETSI TS 119 612 5.3.15; an empty NextUpdate (a closed list, the same clause) is read as before
         when = _when((nu[0].text or "").strip())

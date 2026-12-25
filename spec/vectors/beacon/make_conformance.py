@@ -57,7 +57,7 @@ def ledger_with(fn=None):
     return TB.chain(datas, TB.payment_ts(p))
 
 
-def own_cert(nb=None, na=None, bits=2048):
+def own_cert(nb=None, na=None, bits=3072):   # 0.33.1: RSA-2048 is refused from 2029-01-01 (rule 6 of the core)
     return TB.OwnBeacon(nb, na, bits)
 
 

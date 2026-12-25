@@ -7,6 +7,80 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.33.1 (2026-12-25): security, verdicts change — the common core 0.9.1 bounds the work of the EdDSA keys of a token; the pinned beacon certificate and the signer of a trusted list are judged by rule 6 of the core; an Ed25519 key is checked once per input, and a DSSE envelope holds at most 100 signatures (SPEC v0.22)
+
+This is the release of the work of 0.33.0 and of the defects below. **v0.33.0 was tagged
+(3e238a6, its tag pushed to GitHub on 2026-12-25) but never released**: no GitHub Release and no upload to PyPI
+(checked on 2026-12-25: the latest release and the latest PyPI version are 0.32.0). It was stopped before its release
+because the copy of the common core it carries, omega-nucleo-comune 0.9.0, checked the points of Ed25519 and Ed448
+keys with no bound of work: the certificates of an RFC 3161 token are under no signature, and the core's
+`token_with_admitted_certificates`, which `cryptovalid_tsa.verify_token` calls before openssl, took 8.6 s for a token carrying
+1000 copies of one Ed448 certificate (275 KB) and 33.5 s for 4000 (1.1 MB) in cryptovalid-opencore 3e238a6 (measured
+on 2026-12-25, Python 3.11). Everything 0.33.0 lists below is in 0.33.1.
+
+- **Security: the common core is omega-nucleo-comune 0.9.1.** `cvo_nucleo/` is its commit 7500c14 copied unmodified by
+  its `nucleo_sync.py` (`check` passes; the SHA-256 of every file in `cvo_nucleo/NUCLEO_MANIFEST.json`); CI checks the
+  copy against the signed tag v0.9.1, `SOURCES.json` pins it. Each Ed25519 key takes 1 and each Ed448 key 4 of the
+  core's work for one call (`EDDSA_WORK`, beside the RSA keys): the same two tokens take 2.1 and 2.2 s, the keys after
+  the bound being `not_read` (744 and 3744 of them), so such a token is `not_issued_by_pinned_tsa` (SPEC v0.22 §11
+  step 7). The core 0.9.1 also answers a file of `BEGIN` lines without `END` at once (its regular expression looked for
+  the `END` once for each), and bounds the RSA key of `bell_beacon.py`, which no module of this tree calls. See the
+  core's CHANGELOG for 0.9.1.
+- **Security: the pinned beacon certificate and the signing certificate of a trusted list are judged by rule 6 of the
+  core (SPEC v0.22 §19 rule 3 step 4, §22 rule 6).** `cryptovalid_beacon.check_pulses` and
+  `cryptovalid_lotl.verify_list_signature` took any RSA key that `cryptography` loads: measured on 3e238a6 on
+  2026-12-25, a pulse pair and a trusted list signed with the private exponent anyone computes for the prime modulus
+  2^3217 - 1 were accepted (`check_pulses` returned the pulse, `verify_list_signature` sequence number 1). Now the
+  certificate goes through `path_key_problem` of the core on the UTC day of the check (for a list, the day of `at`):
+  a key the core refuses is `certificate_key_not_supported` for the beacon and the new reason `xmldsig_key_refused` for
+  a list, with the core's message. **Consequence, accepted: from 2029-01-01 an RSA key of fewer than 3000 bits is
+  refused there too, RSA-2048 included** (rule 6: 1900 bits before that day, 3000 from it); so is an exponent outside
+  2^16 < e < 2^256 on every day. The certificate of the NIST beacon in `spec/vectors/beacon/nist/` is RSA-4096; the
+  beacon vectors under `spec/vectors/beacon/conformance/` use a certificate of RSA-2048, valid to 2027-12-31.
+  `test_beacon_lotl_key_rule6_20261225.py`: the prime modulus, e = 3, RSA-2048 on 2029-01-01 (and the UTC day of an
+  `at` given at UTC-1) refused, RSA-2048 today and RSA-3072 in 2029 accepted, a changed signature refused in each
+  accepted case; on 3e238a6 7 of its 9 tests fail.
+- **Security: the Ed25519 key check of SPEC §35 is done once per key, and a DSSE envelope holds at most 100 signatures
+  (SPEC v0.22 §25 rule 1).** The check of a key (a scalar multiplication by L in Python, about 1.6 ms on Python 3.11,
+  against about 0.13 ms for the signature itself) ran for every signature under that key. Measured on 3e238a6 on
+  2026-12-25, one trusted key: `cryptovalid_acta.verify_chain` of 5000 receipts 16.0 s (10000 key checks),
+  `cryptovalid_cedulon.verify_ledger` of 5000 records 9.0 s, `cryptovalid_scitt.verify_transparent_statement` with
+  5000 receipts (2.6 MB) 8.8 s, `cryptovalid_dsse.verify_envelope` with 20000 copies of one signature (2.0 MB) 33.5 s.
+  Now `ed25519_order.key_problem` and `strict_problem` keep the core's answer for each key of 32 octets for the
+  process (at most 4096, `KEYS_KEPT`; the answers are the core's, compared on keys and signatures of every shape in
+  `test_ed25519_key_once_20261225.py`): 2.1 s, 2.0 s and 1.6 s, the key checked once (measured the same day). Each
+  signature of a DSSE envelope is checked with every key given and DSSE v1.0.2 sets no number of signatures
+  (protocol.md and envelope.md read on 2026-12-25 at the tag v1.0.2, the same text as `master`): an envelope of more
+  than 100 signatures is now code `envelope`, before any is decoded (100 is the bound this tree applies to the
+  signature lines of a signed note). Of the 11 modules that call `ed25519_order` directly, the others check one key and
+  one signature per call (`cryptovalid_aps`, `cryptovalid_composite`, `cryptovalid_jws`, `cryptovalid_tip`,
+  `cryptovalid_receipt`, `cryptovalid_ingest` per segment) or at most 100 signature lines
+  (`cryptovalid_checkpoint`, which stops at the first known key that fails). `test_ed25519_key_once_20261225.py`
+  counts the core's key checks of acta, cedulon, scitt and DSSE (1 per trusted key) and the bound of DSSE on its two
+  sides; on 3e238a6 5 of its 8 tests fail (80, 61, 83 and 40 key checks).
+- **Tests do not change their answer on 2029-01-01.** In a copy of the tree whose beacon, list and TSA checks judge
+  keys on 2029-01-01, `test_beacon_20261116.py` (7 tests), `test_decisions_20261120.py` (2) and two tests of the new
+  file were red on fixtures of RSA-2048. `OwnBeacon` and `test_lotl.make_signer` now make RSA-3072 keys,
+  `spec/vectors/beacon/make_conformance.py` makes RSA-3072 certificates, and `Conformance.test_cases` judges the cases
+  of `spec/vectors/beacon/conformance.json` on 2026-12-25 (SPEC v0.22 §19 rule 3 step 4 says so): their certificates
+  stay the RSA-2048 ones of 2026-11-16, because a new run of `make_conformance.py` stamps the packs with the day it
+  runs and no longer gives the same results (`complete_record` became `window_too_wide`, measured on 2026-12-25).
+  `test_declared_api.py` reads the core's module through `ed25519_order._core`.
+- **Regular expressions between BEGIN and END (class C151 of the author's checker).** The two of this tree,
+  `cryptovalid_tsa._pem_ders` and `cryptovalid_dsse.load_key`, take only base64 characters between the markers, never
+  `-`, so a `BEGIN` without `END` stops at the next `-`: on files of 16000 `BEGIN` lines without `END`
+  each takes at most 0.004 s, where the expression of the core 0.9.0 takes 32.5, 37.7 and 66.3 s on the three files of
+  `BEGIN CERTIFICATE` lines (448, 528 and 784 KB; measured on 2026-12-25). Nothing changed there; the core's own expression is the one 0.9.1 corrects.
+- **CCTV.** The 36 cases of C2SP/CCTV `ed25519vectors.json` flagged `non_canonical_A` that
+  `cryptovalid_cose_receipts._verify_sig` accepted on 0.32.0 (RFC 8032 §5.1.3) are refused since 0.33.0: 0 on 3e238a6
+  and on 0.33.1, 36 on v0.32.0 and 36 for `cryptography` alone, the control (measured on 2026-12-25).
+- **Not in this release:** the RS256 key of `cryptovalid_vaara_receipt` is not judged by rule 6 (a prime modulus is
+  accepted there, measured on 3e238a6 on 2026-12-25): the core has no public function that judges a bare RSA key
+  outside a certificate, and it must have one first. The ledger signature check of `signer.py` without a pinned key
+  checks each distinct key once per call, and a ledger whose every entry has its own key takes 1.6 ms of key check
+  per entry (5000 entries, 2.5 MB: 8.6 s, measured on 2026-12-25): not changed here; the same holds for the key
+  caches of the Java and JavaScript verifiers, which have no bound.
+
 ## 0.33.0 (2026-12-25): security, verdicts change — every Ed25519 verification under a key the caller gives refuses a key of small or mixed order and an R of small order (SPEC v0.20 §35); an RFC 3161 chain gives openssl no certificate whose key anyone signs under, and no CRL is read under one, and a token established only through a key outside the sizes of rule 6 on the day of the check is refused (SPEC v0.21 §11)
 
 - **Security: an Ed25519 key of small order verified a fixed signature on any message (SPEC v0.20 §35).** A relying

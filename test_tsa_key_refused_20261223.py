@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """0.33.0, SPEC v0.21 §11 steps 7 and 8: a certificate whose key is one anyone signs under (rule 6 of omega-nucleo-comune
-0.9.0, the copy in cvo_nucleo/) is never given to openssl, and a CRL is never read under one.
+0.9.1 since 0.33.1, the copy in cvo_nucleo/) is never given to openssl, and a CRL is never read under one.
 
 Under the Ed25519 key 01||0^31 the signature 01||0^63 verifies on every message, under the Ed448 key (1, 0) the signature
 R = (1, 0), S = 0 does, and under an RSA modulus n that is a prime anyone computes d = e^-1 mod (n - 1). Until this
@@ -267,7 +267,7 @@ class Places(unittest.TestCase):
         """a root of RSA-1024 pinned: nothing is kept, the check on the files as given passes, so the token was
         established only through a key of `weak_key`, refused with WEAK_NOTE on the day of the check; beside a key of
         small order (off the path) the reasons left out are not all `weak_key`, and that is the answer (rule 6 of the
-        core 0.9.0)"""
+        core 0.9.0 and 0.9.1)"""
         self.assertTrue(self._openssl_takes(self.tok_weak, [self.weak]))
         calls = []
         real = T._chain
@@ -306,7 +306,7 @@ class Places(unittest.TestCase):
 
 @NEEDS
 class WeakKeys(unittest.TestCase):
-    """SPEC v0.21 §11 step 7, `weak_key` (rule 6 of omega-nucleo-comune 0.9.0, decided on 2026-12-21: refused in every
+    """SPEC v0.21 §11 step 7, `weak_key` (rule 6 of omega-nucleo-comune 0.9.0 and 0.9.1, decided on 2026-12-21: refused in every
     work): a path through a key outside the list of sizes on the day of the check is refused with WEAK_NOTE, at each
     place of the path; a weak key off the path changes nothing; the RSA-3072 twin passes on every day"""
 

@@ -59,6 +59,11 @@ from typing import Dict, List, Optional, Tuple, Union
 import cryptovalid_drand
 import verifier
 
+try:   # 0.33.1 (SPEC v0.22 §19 rule 3 step 4): rule 6 of omega-nucleo-comune, the unmodified copy in cvo_nucleo/
+    from cvo_nucleo import openssl as _nucleo
+except ImportError:   # python3 -m opencore.<module> from the parent directory
+    from opencore.cvo_nucleo import openssl as _nucleo
+
 PAYMENT_PROFILE = "cryptovalid-payment/1"
 DRAND = "drand-quicknet"                            # SPEC §19 rule 16
 SOURCES = ("nist-beacon-2.0", DRAND)               # SPEC §19: a closed list
@@ -600,6 +605,9 @@ def check_pulses(beacon: Dict, pulse: Dict, prev: Dict, cert_srcs) -> Dict:
     key = cert.public_key()
     if not isinstance(key, rsa.RSAPublicKey) or key.key_size < 2048:
         raise Invalid("certificate_key_not_supported", "not an RSA key of at least 2048 bits")
+    bad = _nucleo.path_key_problem([der], at=datetime.now(timezone.utc).strftime("%Y-%m-%d"))   # 0.33.1, SPEC v0.22 §19
+    if bad:   # rule 6 of omega-nucleo-comune on the day of the check: a prime modulus, e = 1, RSA-2048 from 2029-01-01
+        raise Invalid("certificate_key_not_supported", bad[1].replace("certificate 0 of the path: ", "the pinned certificate: ")[:200])
     nb = getattr(cert, "not_valid_before_utc", None) or cert.not_valid_before.replace(tzinfo=timezone.utc)
     na = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=timezone.utc)
     for p in (prev, pulse):

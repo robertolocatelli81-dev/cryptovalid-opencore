@@ -31,6 +31,7 @@ _UNKNOWN = re.compile(rb"(?:(?:WARNING: can't open config file|ERROR: ld\.so): [
 _VERDICT = re.compile(rb"^Verification: (?:OK|FAILED)\b", re.M)   # of `ts -verify`, 1.1.1, 3.x and LibreSSL
 _OK = re.compile(rb": OK\r?$", re.M)                               # of `verify`, after the file's name, the same
 _BLOCK = re.compile(rb"^-----BEGIN (?:X509 )?CERTIFICATE-----[ \t\r]*\n.*?^-----END (?:X509 )?CERTIFICATE-----", re.S | re.M)
+_END = re.compile(rb"^-----END (?:X509 )?CERTIFICATE-----", re.M)
 
 
 class NotRun(Exception):
@@ -169,6 +170,11 @@ def weak_token_signature(reply: bytes, *, at: str) -> Optional[str]:
 
 def _certificates(pem: bytes) -> List[bytes]:
     """The certificates of `pem` when openssl reads these blocks and nothing else, else none (rule 4)."""
+    last = -1
+    for m in _END.finditer(pem):
+        last = m.start()
+    if pem.rfind(b"-----BEGIN") > last:
+        return []   # 0.9.1: a BEGIN after the last END opens no block; _BLOCK looked for its END once for each (16000: 35 s)
     found = _BLOCK.findall(pem)
     return found if pem.count(b"-----BEGIN") == len(found) else []
 
@@ -239,6 +245,10 @@ RSA_MAX_BITS = 8192   # over it rsa_key: the time of the tests would be the key 
 # the RSA keys one call tests: the sum of (bits / 1024, rounded up)^3, 512 for a key of 8192 bits, 64 for one of 4096;
 # over it not_read. 200 keys of 8192 bits in the certificates of one token took 288 s (measured 2026-12-22)
 RSA_WORK = 8192
+# 0.9.1: the point check of an Ed25519 or Ed448 key (pure Python) takes the same work: 1 for Ed25519, 4 for Ed448
+# (1.4 and 9.3 ms a key, a unit of RSA_WORK is about 2.8 ms). Before, 1000 copies of one Ed448 certificate in a token of
+# 268 KiB took 10.3 s and the work had no bound (measured 2026-12-25)
+EDDSA_WORK = {"1.3.101.112": 1, "1.3.101.113": 4}
 _ODD_PRIMES = [q for q in range(3, RSA_MAX_BITS // 9 + 1, 2) if all(q % f for f in range(3, math.isqrt(q) + 1, 2))]
 _UNDER_752 = math.prod(q for q in _ODD_PRIMES if q < 752)   # SP 800-89 5.3.3 f): the 132 odd primes from 3 to 751
 KEY_REASONS = ("weak_key", "not_read", "eddsa_point", "rsa_key")
@@ -302,7 +312,8 @@ def _day(at: str) -> None:
 
 
 def _key(der: bytes, at: str, work: Optional[List[int]] = None) -> Optional[Tuple[str, str]]:
-    """Rule 6 for one certificate (DER) on the day `at`: None, or (reason, what). `work`: what is left of RSA_WORK."""
+    """Rule 6 for one certificate (DER) on the day `at`: None, or (reason, what). `work`: what is left of RSA_WORK, taken
+    by RSA keys and (0.9.1) by Ed25519 and Ed448 keys (EDDSA_WORK)."""
     try:
         cert = _der_items(der)
         tbs = _der_items(cert[0][1]) if len(cert) == 1 and cert[0][0] == 0x30 else []
@@ -355,6 +366,10 @@ def _key(der: bytes, at: str, work: Optional[List[int]] = None) -> Optional[Tupl
     if oid in _RAW:
         if params or len(pub) != _RAW[oid]:
             return weak
+        if work is not None and oid in EDDSA_WORK:
+            work[0] -= EDDSA_WORK[oid]
+            if work[0] < 0:
+                return NOT_READ   # more keys than one call tests
         why = oid in _POINT and _POINT[oid][1](pub)
         return ("eddsa_point", "its %s key is refused (%s)" % (_POINT[oid][0], why)) if why else None
     return weak
