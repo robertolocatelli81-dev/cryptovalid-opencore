@@ -7,6 +7,46 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.34.0 (2026-12-25): security, verdicts change — every member of the pack manifest has a form and NaN is not JSON; the options of the JavaScript `verifyLedger` are closed; the log is not its own witness (SPEC v0.23)
+
+A minor version, not a patch: SPEC §6 raises the minor for a breaking change before 1.0, and inputs that were accepted are
+refused. The verdicts below were measured on 2026-12-25 on every release tag from v0.9.0 (the first) to v0.33.0 and on 0.33.1.
+
+- **Security: the pack manifest (SPEC v0.23 §10 "Forms of the manifest"; affected: 0.9.0 to 0.33.1).**
+  `evidence_pack.verify_pack` answered `valid: true` for a manifest whose `subject`, `created_utc`, `honest_scope`,
+  `signer_pubkeys`, or `hash_verdict`, `chain_integrity`, `signatures_ok`, `signers`, `pq_status` of a ledger, was NaN or a
+  value of another type (30 of 32 variants on 0.33.1; the two on `entries` were already refused), or was absent. No state
+  or check reads these members: a reader of the manifest does. Each member now has the form `build_pack` has given it in
+  every release; another form is `manifest_bad_type`, a required member that is absent `manifest_missing_member`, both of
+  class `malformed`. The code of the 48 tags built 64 packs each (unsigned, signed, hybrid, damaged and generic ledgers): 0.33.1
+  and 0.34.0 give the same receipt for all 3072. `build_pack` refuses a `subject` that is not a string with UTF-8 bytes
+  before it writes anything, and records the `self_hash` of a damaged ledger that is not a string as null (it wrote a
+  manifest its own `verify` refused as `malformed`).
+- **NaN, Infinity and -Infinity are refused in every JSON text the reference reads (SPEC v0.23 §30; RFC 8259 §6)**, in
+  `verifier.json_loads_bounded`, the one reader of every module.
+- **Security: the options of the JavaScript `verifyLedger` are closed (SPEC v0.23 §17 rule 6; affected: 0.9.0 to 0.33.1).** A
+  misspelt option was dropped: `{trustedPubKey: ...}` answered PASS where `{trustedPubkey: ...}` is FAIL without a tip. A
+  name it does not have, own or inherited, and an argument that is not an object are a `TypeError` that names the option
+  and never repeats its value. It is the only exported function of the file that takes options. The Go, Java, Rust and
+  Swift verifiers take fields and parameters the compiler checks. Two JSON arguments of the Python reference had the same
+  defect: the `deployment` of `eidas_ledger_check.py` (`ValueError`) and the attestations of
+  `cryptovalid_heterogeneous.py`, where a misspelt `expected_signer` let the anchor of any signer count.
+- **Security: the log is not its own witness (SPEC v0.23 §16 rules 6 and 7; affected: 0.14.0 to 0.33.1).**
+  `cryptovalid_witness.verify_witnessed`, and with it the checkpoint of `cryptovalid_beacon`, counted a key with the log's
+  own name, or the log's own public key under another name, as an independent witness when the caller listed it, and one
+  public key under two names as two witnesses. Such a list is a `NoteError` now, before a signature is read; a witness
+  refuses to run or cosign under the name of the log. This is the policy of this format: the C2SP texts allow the
+  same string to be a log origin and a cosigner name and do not say whether a relying party counts it (§16 quotes both
+  sides). A caller who lists such a key must remove it from the list; the note itself stays valid.
+- **One endpoint given twice is one witness.** `cryptovalid_solana.verify_solana_anchor` (`min_witnesses`) and
+  `cryptovalid_pruning_probe.probe_retention` counted a URL listed twice as two. Two URLs of one provider are still two.
+- **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 40 values, against an oracle written from
+  the SPEC; all of its 15 tests fail on 0.33.1. `verifiers/js/test.mjs` has 15 more checks, 13 of them red on 0.33.1.
+  The generative test of the witness roles (`test_witness_mldsa_log_20261115.py`) has the log's name, the log's key and one
+  key under two names in its lists.
+- **Not checked, as before:** whether what these members say is true. A manifest may say `signatures_ok: true` of an unsigned
+  ledger; the states of the receipt come from the files.
+
 ## 0.33.1 (2026-12-25): security, verdicts change — the common core 0.9.1 bounds the work of the EdDSA keys of a token; the pinned beacon certificate and the signer of a trusted list are judged by rule 6 of the core; an Ed25519 key is checked once per input, and a DSSE envelope holds at most 100 signatures (SPEC v0.22)
 
 This is the release of the work of 0.33.0 and of the defects below. **v0.33.0 was tagged

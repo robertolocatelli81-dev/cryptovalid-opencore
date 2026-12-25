@@ -527,7 +527,20 @@ export function hasFloatLexeme(t) {
   return false;
 }
 
-export function verifyLedger(text, { algo = null, pubkey = null, tip = null, trustedPubkey = null, requireTip = false, tipNotBefore = null, expectLedgerId = null, compositePubkey = null, requireComposite = false } = {}) {
+// SPEC v0.23 §17 rule 6: an option this verifier does not have is the caller's error. Until 0.33.1 it was dropped, and a
+// misspelt `trustedPubKey` answered PASS where `trustedPubkey` answers FAIL. Inherited names count: destructuring reads them.
+const VERIFY_OPTIONS = ["algo", "pubkey", "tip", "trustedPubkey", "requireTip", "tipNotBefore", "expectLedgerId", "compositePubkey", "requireComposite"];
+function knownOptions(opts, known) {
+  if (opts === null || typeof opts !== "object") throw new TypeError("the options are an object");
+  const names = Reflect.ownKeys(opts);
+  for (const k in opts) names.push(k);
+  for (const k of names) if (!known.includes(k)) throw new TypeError(`unknown option ${JSON.stringify(String(k).slice(0, 80))} (this verifier takes: ${known.join(", ")})`);
+}
+
+export function verifyLedger(text, opts = {}) {
+  knownOptions(opts, VERIFY_OPTIONS);
+  const { algo = null, pubkey = null, tip = null, trustedPubkey = null, tipNotBefore = null, expectLedgerId = null, compositePubkey = null, requireComposite = false } = opts;
+  let { requireTip = false } = opts;
   const entries = [], errors = [];
   const tooMuch = inputTooComplex(text);
   if (tooMuch) return { verdict: "FAIL", chain_integrity: false, algorithm: null, entries: 0, hash_failures_idx: [], link_failures_idx: [],

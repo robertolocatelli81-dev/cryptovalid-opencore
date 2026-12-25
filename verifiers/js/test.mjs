@@ -458,5 +458,23 @@ for (const g of ["", "not json\n{}", "{}\n", "null\n", "[1,2]\n"]) {
   ok("composite, no ML-DSA: unverifiable, none verified", free.composite_status === "unverifiable" && free.composite_verified === 0, JSON.stringify(free));
   ok("composite, no ML-DSA, pinned: every entry fails", pinned.composite_status === "invalid" && pinned.composite_failures.length === entries.length, JSON.stringify(pinned));
 }
+// 0.34.0, SPEC v0.23 §17 rule 6: the options are closed. Until 0.33.1 a misspelt one was dropped and the verdict was PASS
+{
+  const thrown = (o) => { try { verifyLedger(valid, o); return null; } catch (e) { return e; } };
+  const refused = (name, o) => { const e = thrown(o); ok(`options: ${name} is a TypeError`, e instanceof TypeError && /option/.test(e.message), String(e)); };
+  const known = { algo: null, pubkey: null, tip: null, trustedPubkey: null, requireTip: false, tipNotBefore: null, expectLedgerId: null, compositePubkey: null, requireComposite: false };
+  ok("options: every known one, none, {} and undefined still PASS", thrown(known) === null && [known, {}, undefined].every((o) => verifyLedger(valid, o).verdict === "PASS") && verifyLedger(valid).verdict === "PASS");
+  ok("options: the right name is applied", verifyLedger(valid, { trustedPubkey: "0".repeat(64) }).verdict === "FAIL" && verifyLedger(valid, { requireTip: true }).verdict === "FAIL");
+  const typos = new Set(["requireSignature", "trustedPubKey", "constructor", "", "0"]);
+  for (const k of Object.keys(known)) for (const t of [k.toUpperCase(), k.toLowerCase(), k.slice(1), k + "s", ` ${k}`, k.replace(/([A-Z])/g, "_$1").toLowerCase()]) if (!(t in known)) typos.add(t);
+  const passed = [...typos].filter((t) => !(thrown({ [t]: "x" }) instanceof TypeError) || !(thrown({ ...known, [t]: undefined }) instanceof TypeError));
+  ok(`options: ${typos.size} other names are TypeErrors`, passed.length === 0, JSON.stringify(passed));
+  refused("a __proto__ member of a parsed text", JSON.parse('{"__proto__": 1}'));
+  refused("an inherited name", Object.create({ trustedPubKey: "x" }));
+  refused("a symbol", { [Symbol("s")]: 1 });
+  refused("a non-enumerable name", Object.defineProperty({}, "trustedPubKey", { value: "x" }));
+  for (const o of [null, "sha256", 1, true, [], ["sha256"], () => 1]) refused(`${JSON.stringify(o) ?? "a function"} in the place of the options`, o);
+  ok("options: the message names the option and the ones there are", /"trustedPubKey".*trustedPubkey/.test(String(thrown({ trustedPubKey: "SECRET" }))) && !/SECRET/.test(String(thrown({ trustedPubKey: "SECRET" }))));
+}
 console.log(`\ncvverify test: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

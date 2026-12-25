@@ -144,14 +144,30 @@ def _log_key_list(log_vkey: Union[str, List[str]]) -> List[str]:
     return log_vkeys
 
 
-def _one_role(log_vkeys: List[str], witness_keys) -> None:
+def _one_role(log_vkeys: List[str], witness_keys, origins=()) -> None:
     """SPEC §16 rule 4: a key — a (name, key id) pair, which commits to the type and the public key — is a log key or a
-    witness key, never both. Only a 0x06 key can be in both lists; an Ed25519 key used as 0x01 and as 0x04 is two keys
-    (two key ids, two signed messages), as before. `witness_keys`: (name, key id) pairs."""
+    witness key, never both. Rule 6 (v0.23): a cosigner is identified by its name, and the log's own cosigner has the
+    log's name, so a witness named as a log key or as an origin of `origins` is not a witness of that log.
+    `witness_keys`: (name, key id) pairs."""
     logs = {tuple(C.parse_vkey(k)[:2]) for k in log_vkeys}
     both = sorted({n for n, kid in witness_keys if (n, kid) in logs})
     if both:
         raise C.NoteError(f"a key cannot be both a log key and a witness key: {', '.join(both)}")
+    names = {n for n, _ in logs} | set(origins)
+    same = sorted({n for n, _ in witness_keys if n in names})
+    if same:
+        raise C.NoteError(f"a witness cannot have the name of the log: {', '.join(same)} (a log does not witness itself)")
+
+
+def _independent(log_vkeys: List[str], witness_vkeys: List[str], origins=()) -> None:
+    """SPEC §16 rules 4, 6 and 7 on the relying party's lists: the keys that are counted as witnesses."""
+    keys = [C.parse_vkey(w) for w in witness_vkeys]
+    _one_role(log_vkeys, [k[:2] for k in keys], origins)
+    _not_a_log_key(log_vkeys, [k[3] for k in keys])
+    name_of: Dict[bytes, str] = {}
+    for name, _, _, pub in keys:
+        if name_of.setdefault(bytes(pub), name) != name:
+            raise C.NoteError(f"one public key under two witness names: {name_of[bytes(pub)]}, {name} (it is one witness)")
 
 
 def _not_a_log_key(log_vkeys: List[str], own_public: List[bytes]) -> None:
@@ -239,7 +255,7 @@ def witness_cosign(state_path: str, note: bytes, log_vkey: Union[str, List[str]]
     own_kids = {C.key_id(witness_name, C.TYPE_COSIG_V1, C.pubkey_from_seed(witness_seed))}
     if pq_seed is not None:
         own_kids.add(C.key_id(witness_name, C.TYPE_MLDSA44, C.mldsa44_pubkey_from_seed(pq_seed)))
-    _one_role(log_vkeys, [(witness_name, k) for k in own_kids])   # our own line must never be read as the log's
+    _one_role(log_vkeys, [(witness_name, k) for k in own_kids], [cp["origin"]])   # our own line must never be read as the log's
     _not_a_log_key(log_vkeys, _own_public(witness_seed, pq_seed))
     kept = [l for l, (name, raw) in zip(lines, sigs) if not (name == witness_name and raw[:4] in own_kids)]
     if pq_seed is not None and len(cp["origin"].encode("utf-8")) > 255:
@@ -457,7 +473,8 @@ def verify_witnessed(note: bytes, log_vkey: Union[str, List[str]], witness_vkeys
                      max_age_s: Optional[int] = None, now: Optional[int] = None, clock_skew_s: int = 0,
                      expected_origin: Optional[str] = None) -> Dict:
     """Relying-party check (SPEC §16: a line is the log's or a witness's by the list its key is in, not by its type; a
-    key in both lists is refused; with only ML-DSA-44 log signatures, extension lines are refused): log signature OK
+    key in both lists is refused, and so is a witness that is the log by its name or by its public key, and one public
+    key under two witness names; with only ML-DSA-44 log signatures, extension lines are refused): log signature OK
     (one vkey or a list, for rotation; types 0x01, 0x02, 0x06), the checkpoint origin is
     `expected_origin` (default: the log key name — pass it explicitly for logs such as sum.golang.org whose origin
     differs), at least `min_witnesses` (≥ 1) DISTINCT trusted witnesses — distinct by NAME: two keys of one name are
@@ -486,7 +503,7 @@ def verify_witnessed(note: bytes, log_vkey: Union[str, List[str]], witness_vkeys
         if typ in WITNESS_KEY_TYPES:
             usable.append(wv)
     witness_vkeys = usable
-    _one_role(log_vkeys, [tuple(C.parse_vkey(w)[:2]) for w in witness_vkeys])
+    _independent(log_vkeys, witness_vkeys, [origin])
     v = C.verify_note(note, log_vkeys + list(witness_vkeys))
     if v["stato"] == "NON_VERIFICATA":
         out.update(stato="NON_VERIFICATA", motivo=v["motivo"]); return out
@@ -574,7 +591,7 @@ class WitnessService:
         self.state_path, self.name, self.seed, self.pq_seed = state_path, name, seed, pq_seed
         self.logs: Dict[str, List[str]] = {}
 
-        own = []   # SPEC §16 rule 4: only our 0x06 key can also be a log key (a 0x04 key is never one)
+        own = [(name, b"")]   # SPEC §16 rule 6: our name; rule 4: only our 0x06 key can also be a log key (a 0x04 never)
         if pq_seed is not None:
             try:   # without `mldsa` the key is not derived here; witness_cosign checks again on every request
                 own = [(name, C.key_id(name, C.TYPE_MLDSA44, C.mldsa44_pubkey_from_seed(pq_seed)))]
@@ -585,11 +602,11 @@ class WitnessService:
         except C.NoteError:
             own_public = []   # as above: witness_cosign checks again on every request
 
-        def _log_key(v):
+        def _log_key(v, origins=()):
             name_, _, typ, _ = C.parse_vkey(v)
             if typ not in LOG_KEY_TYPES:
                 raise C.NoteError(f"{name_}: {_LOG_KEY_ERR}")
-            _one_role([v], own)
+            _one_role([v], own, origins)
             _not_a_log_key([v], own_public)
             return name_
         for v in log_vkeys:
@@ -598,7 +615,7 @@ class WitnessService:
             if not origin or any(ord(c) < 0x20 for c in origin):
                 raise C.NoteError("origin must be a non-empty line without control characters")
             for v in ([vs] if isinstance(vs, str) else vs):
-                _log_key(v); self.logs.setdefault(origin, []).append(v)
+                _log_key(v, [origin]); self.logs.setdefault(origin, []).append(v)
         if not self.logs:
             raise C.NoteError("a witness needs at least one trusted log")
         self.lock = threading.Lock()
@@ -717,7 +734,8 @@ def submit_checkpoint(url: str, note: bytes, leaves: List[bytes], witness_vkeys:
     # the log key too, before the round trip: since 2026-11-15 parse_vkey accepts a 0x05 (static CT) key, which no
     # witness verifies here (LOG_KEY_TYPES); verify_witnessed would refuse it only after the witness had answered
     log_vkeys = _log_key_list(log_vkey)
-    _one_role(log_vkeys, [tuple(C.parse_vkey(w)[:2]) for w in witness_vkeys if C.parse_vkey(w, strict=False)[2] in WITNESS_KEY_TYPES])
+    _independent(log_vkeys, [w for w in witness_vkeys if C.parse_vkey(w, strict=False)[2] in WITNESS_KEY_TYPES],
+                 [expected_origin] if expected_origin is not None else [])
     status, body = add_checkpoint(url, note, 0, [])
     if status == 409:
         m = re.fullmatch(r"(0|[1-9][0-9]{0,19})\n", body.decode("ascii", "replace"))   # decimal (uint64) + newline, nothing else

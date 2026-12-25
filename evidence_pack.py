@@ -85,6 +85,14 @@ def _canon(obj: Dict) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
 
 
+def _is_text(v) -> bool:
+    """a string with UTF-8 bytes: a lone surrogate (JSON "\\ud800") has none (RFC 8259 §8.2)"""
+    try:
+        return isinstance(v, str) and v.encode("utf-8") is not None
+    except UnicodeEncodeError:
+        return False
+
+
 def _first_entry(path: str) -> Dict:
     try:
         with os.fdopen(verifier.open_regular(path), encoding="utf-8") as f:   # SPEC §5 step 0
@@ -110,7 +118,9 @@ def _entries_and_head_data(data: bytes):
             for ln in f:
                 if ln.strip():
                     n += 1
-                    head = json_loads(ln).get("self_hash")
+                    # parse_constant: a line with NaN counts, as when an earlier version built the pack (its chain is FAIL)
+                    head = json_loads(ln, parse_constant=lambda _: None).get("self_hash")
+                    head = head if _is_text(head) else None   # 0.34.0: a damaged ledger's 5 made a manifest verify refuses
     except Exception:  # noqa: BLE001
         pass
     return n, head
@@ -253,7 +263,7 @@ def _summary_md(m: Dict) -> str:
 
 
 class PackInputRefused(ValueError):
-    """build_pack: a file given as a ledger that cannot go into a pack (SPEC §31, §32)"""
+    """build_pack: a file given as a ledger that cannot go into a pack (SPEC §31, §32), or a subject that is not text (§10)"""
 
 
 def _ledger_form(path: str):
@@ -304,6 +314,8 @@ def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance
     build FAIL (council 16/09: a "hybrid pack" with a broken layer must not be written silently)."""
     if pq_pubkey_b64 and not signer_pubkey_hex:   # asymmetric, like the library: the PQ key sits on top of the Ed25519 key
         raise ValueError("pq_pubkey_b64 needs signer_pubkey_hex: hybrid means both keys are pinned (a classical pack may pin the Ed25519 key alone)")
+    if not _is_text(subject):   # 0.34.0, SPEC v0.23 §10: before anything is written, what verify_pack would refuse
+        raise PackInputRefused("subject must be a string that has UTF-8 bytes (SPEC §10); nothing written")
     for lp in ledger_paths:   # SPEC §31: before anything is written, a name another system reads as another file
         why = _manifest_name_problem(os.path.basename(lp))
         if why:
@@ -456,8 +468,57 @@ def _refused(error: str, cls: str) -> Dict:
             "admission": "refused", "refusal_class": cls, "states_vocabulary": STATES_VOCABULARY, "states": None}
 
 
+def _is_time(v) -> bool:
+    """YYYY-MM-DDThh:mm:ssZ, a moment that exists: the one form build_pack has written since 0.9.0"""
+    if not (isinstance(v, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", v)):
+        return False
+    try:
+        return datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ") is not None
+    except ValueError:
+        return False
+
+
+def _is_key_list(v) -> bool:
+    """keys of 64 hex characters; upper case too: build_pack 0.9.0 to 0.11.4 recorded a signer as the ledger spelled it"""
+    return isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[0-9A-Fa-f]{64}", x) for x in v)
+
+
+# SPEC v0.23 §10: the members no check below reads, each with the form every build_pack since 0.9.0 (formats 1.1 and 1.2)
+# gave it. Until 0.33.1 NaN, or a value of any type, stood in them and the pack was valid.
+_MANIFEST_FORMS = (
+    ("subject", _is_text, "a string"),
+    ("created_utc", _is_time, "a time YYYY-MM-DDThh:mm:ssZ"),
+    ("signer_pubkeys", _is_key_list, "an array of keys of 64 hex characters"),
+    ("honest_scope", _is_text, "a string"),
+    ("ledgers", lambda v: isinstance(v, list), "an array"))   # its entries: _LEDGER_FORMS
+HASH_VERDICTS = ("PASS", "FAIL", "LINKED")   # LINKED: the generic path of the versions before 0.20.0
+PQ_STATUSES = ("absent", "protected", "unpinned", "unverifiable", "partial", "classical_broken", "invalid", "missing")
+_LEDGER_FORMS = (
+    ("hash_verdict", lambda v: v in HASH_VERDICTS, "one of " + ", ".join(HASH_VERDICTS)),
+    ("chain_integrity", lambda v: v is None or isinstance(v, bool), "true, false or null"))
+_LEDGER_LAYER_FORMS = (   # written only for a ledger whose first entry carries a signature
+    ("signatures_ok", lambda v: isinstance(v, bool), "true or false"),
+    ("signers", _is_key_list, "an array of keys of 64 hex characters"),
+    ("pq_status", lambda v: v in PQ_STATUSES, "one of " + ", ".join(PQ_STATUSES)),
+    ("pq_signers", lambda v: isinstance(v, list) and all(isinstance(x, str) and signer._b64_strict(x, signer.PQ_PK_LEN)
+                                                         is not None for x in v), "an array of ML-DSA-65 keys in base64"))
+
+
+def _form_problem(obj: Dict, forms, where: str = "", required: bool = True) -> Optional[str]:
+    for k, holds, form in forms:
+        if k not in obj:
+            if required:
+                return f"manifest_missing_member: {where}{k}"
+        elif not holds(obj[k]):
+            return f"manifest_bad_type: {where}{k} must be {form}"
+    return None
+
+
 def _manifest_type_problem(man: Dict) -> Optional[str]:
-    """SPEC §10, class malformed: a field this verifier reads, of a type build_pack never writes. None when all hold."""
+    """SPEC §10, class malformed: a member of a type or form build_pack never writes. None when all hold."""
+    why = _form_problem(man, _MANIFEST_FORMS)
+    if why:
+        return why
     for k in ("manifest_digest_sha256", "manifest_signer", "manifest_signature"):
         if k in man and not isinstance(man[k], str):
             return f"manifest_bad_type: {k} must be a string"
@@ -472,12 +533,16 @@ def _manifest_type_problem(man: Dict) -> Optional[str]:
                 return f"manifest_bad_type: rfc3161_timestamp.{k} must be a string"
         if "tsr_b64" in ts and ts["anchored"] is not True:
             return "manifest_bad_type: rfc3161_timestamp.tsr_b64 without anchored: true"
-    for i, lm in enumerate(man.get("ledgers") or []):
+    for i, lm in enumerate(man["ledgers"]):
+        why = (_form_problem(lm, _LEDGER_FORMS, f"ledgers[{i}].")
+               or _form_problem(lm, _LEDGER_LAYER_FORMS, f"ledgers[{i}].", required=False))
+        if why:
+            return why
         if "entries" in lm and (not isinstance(lm["entries"], int) or isinstance(lm["entries"], bool)):
             return f"manifest_bad_type: ledgers[{i}].entries must be an integer"
         if "head_self_hash" in lm and not (lm["head_self_hash"] is None or isinstance(lm["head_self_hash"], str)):
             return f"manifest_bad_type: ledgers[{i}].head_self_hash must be a string or null"
-        if "pq_protected" in lm and lm["pq_protected"] not in (True, False, None):
+        if "pq_protected" in lm and not (lm["pq_protected"] is None or isinstance(lm["pq_protected"], bool)):   # 1 == True
             return f"manifest_bad_type: ledgers[{i}].pq_protected must be true, false or null"
     return None
 

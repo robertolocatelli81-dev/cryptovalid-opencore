@@ -920,17 +920,15 @@ class TestWitness(unittest.TestCase):
         twice = C.cosign_v1(n, "witness.example/w1", self.w1, T0 + 1)
         r = W.verify_witnessed(twice, self.LV, [self.W1V], min_witnesses=2)
         self.assertEqual(r["stato"], "NON_VALIDA"); self.assertEqual(r["witnesses"], ["witness.example/w1"])
-        # the type byte in the key id keeps the two roles apart: the log's 0x01 line never counts as a witness, and a
-        # 0x04 line made with the log's key never counts as the log signature — even when the relying party trusts the
-        # log key under both roles
+        # a 0x04 line made with the log's key never counts as the log signature, and the log's own key under its own name
+        # is not taken as a witness key
         LOG_AS_WIT = C.vkey(LOG, C.TYPE_COSIG_V1, C.pubkey_from_seed(self.ls))
-        r = W.verify_witnessed(self.n5, self.LV, [LOG_AS_WIT], min_witnesses=1)
-        self.assertEqual((r["stato"], r["witnesses"]), ("NON_VALIDA", []))
         only04 = (self.t5 + "\n").encode() + C.cosign_v1(self.n5, LOG, self.ls, T0)[len(self.n5):]
-        r = W.verify_witnessed(only04, self.LV, [LOG_AS_WIT], min_witnesses=1)
-        self.assertEqual(r["stato"], "NON_VALIDA"); self.assertIn("no log signature", r["motivo"])
-        r = W.verify_witnessed(C.cosign_v1(self.n5, LOG, self.ls, T0), self.LV, [LOG_AS_WIT], min_witnesses=1)
-        self.assertEqual((r["stato"], r["witnesses"]), ("OK", [LOG]))   # trusted as a witness too: it counts, by choice
+        r = W.verify_witnessed(only04, self.LV, [self.W1V], min_witnesses=1)
+        self.assertEqual(r["stato"], "NON_VALIDA")
+        for note in (self.n5, only04, C.cosign_v1(self.n5, LOG, self.ls, T0)):   # until 0.33.1 the last one was OK, witnesses [LOG]
+            with self.assertRaisesRegex(C.NoteError, "name of the log"):   # SPEC v0.23 §16 rule 6
+                W.verify_witnessed(note, self.LV, [LOG_AS_WIT], min_witnesses=1)
         with self.assertRaises(C.NoteError):                            # a 0x01 key in the witness list is a caller error
             W.verify_witnessed(self.n5, self.LV, [self.LV], min_witnesses=1)
         # an ML-DSA-44 (0x06) witness key with no line in the note does not disturb the Ed25519 quorum; with a line it

@@ -173,7 +173,7 @@ def verify_solana_anchor(signature, expected_sha3_hex, rpcs=DEFAULT_RPCS, timeou
         return {"ok": False, "checks": checks, "onchain": None, "honest_scope": _SCOPE}
     add("expected digest is 64-hex sha3-256", True)
 
-    results = [_fetch_one(rpc, signature, timeout) for rpc in rpcs]
+    results = [_fetch_one(rpc, signature, timeout) for rpc in dict.fromkeys(rpcs)]   # one endpoint given twice is one witness
     reachable = [r for r in results if r.get("reachable")]
     if not reachable:
         add("at least one RPC reachable", None, "; ".join(r.get("error", "") for r in results))

@@ -104,13 +104,14 @@ class MLDSALogRelyingParty(unittest.TestCase):
         self.assertEqual(r["stato"], "NON_VALIDA")
         self.assertIn("3 trusted witness cosignature(s), 4 required", r["motivo"])
 
-    def test_log_line_does_not_count_for_a_witness_of_the_same_name_and_type(self):
-        other = _mldsa_vkey(ORIGIN, _seed(2))   # a witness key named as the log, another key: its line is absent
-        r = W.verify_witnessed(self.note, self.lv, [other], min_witnesses=1)
-        self.assertEqual((r["stato"], r["witnesses"]), ("NON_VALIDA", []), r)
+    def test_a_witness_named_as_the_log_is_refused(self):
+        other = _mldsa_vkey(ORIGIN, _seed(2))   # another key under the log's name: until 0.33.1 its line counted (§16 rule 6)
         withit = self.note + _mldsa_line(self.text, ORIGIN, _seed(2), T0).encode()
-        r = W.verify_witnessed(withit, self.lv, [other], min_witnesses=1)   # with its own line it counts (caller's list)
-        self.assertEqual((r["stato"], r["witnesses"]), ("OK", [ORIGIN]), r)
+        for note in (self.note, withit):
+            with self.assertRaisesRegex(C.NoteError, "a witness cannot have the name of the log"):
+                W.verify_witnessed(note, self.lv, [other] + self.wv, min_witnesses=1)
+        r = W.verify_witnessed(withit, self.lv, self.wv, min_witnesses=3)   # the line itself disturbs nobody
+        self.assertEqual((r["stato"], len(r["witnesses"])), ("OK", 3), r)
 
     def test_witness_line_is_not_the_log_signature(self):
         only_w = _note(self.text, [_mldsa_line(self.text, f"w{i}.example/w", _seed(10 + i), T0) for i in range(3)])
@@ -263,17 +264,20 @@ class Generative(unittest.TestCase):
             "L6": (_mldsa_vkey(ORIGIN, _seed(2)), 6, _mldsa_line(text, ORIGIN, _seed(2), 0)),
             "L6x": (_mldsa_vkey(ORIGIN, _seed(3)), 6, None),
             "C4": (C.vkey(ORIGIN, C.TYPE_COSIG_V1, C.pubkey_from_seed(_seed(1))), 4, _ed_cosig_line(text, ORIGIN, _seed(1), T0)),
+            "C6": (_mldsa_vkey(ORIGIN, _seed(9)), 6, _mldsa_line(text, ORIGIN, _seed(9), T0)),   # the log's name, its own key
+            "A4": (C.vkey("a4.example/w", C.TYPE_COSIG_V1, C.pubkey_from_seed(_seed(1))), 4, _ed_cosig_line(text, "a4.example/w", _seed(1), T0)),   # L1's key, another name
             "W4": (C.vkey("w4.example/w", C.TYPE_COSIG_V1, C.pubkey_from_seed(_seed(4))), 4, _ed_cosig_line(text, "w4.example/w", _seed(4), T0)),
             "W6": (_mldsa_vkey("w6.example/w", _seed(6)), 6, _mldsa_line(text, "w6.example/w", _seed(6), T0)),
             "W6b": (_mldsa_vkey("w6b.example/w", _seed(7)), 6, _mldsa_line(text, "w6b.example/w", _seed(7), T0 + 1)),
+            "D4": (C.vkey("d4.example/w", C.TYPE_COSIG_V1, C.pubkey_from_seed(_seed(4))), 4, _ed_cosig_line(text, "d4.example/w", _seed(4), T0)),   # W4's key, another name
             "W6x": (_mldsa_vkey("w6x.example/w", _seed(8)), 6, None),
             "S5": (C.vkey_rfc6962(ORIGIN, eder), 5, None),
         }
         ids = sorted(keys)
         checked = {"raise": 0, "OK": 0, "NON_VALIDA": 0}
         log_pool = ["L1", "L2", "L6", "L6x"]
-        wit_pool = ["C4", "W4", "W6", "W6b", "W6x"]
-        for _ in range(600):   # mostly lists of the right kind, every key now and then, repeats included
+        wit_pool = ["C4", "C6", "A4", "D4"] + ["W4", "W6", "W6b", "W6x"] * 4
+        for _ in range(1500):   # mostly lists of the right kind, every key now and then, repeats included
             in_note = [k for k in ids if keys[k][2] and rnd.random() < 0.7]
             rnd.shuffle(in_note)
             note = _note(text, [keys[k][2] for k in in_note])
@@ -284,7 +288,13 @@ class Generative(unittest.TestCase):
             typ = {k: keys[k][1] for k in ids}
             names = {C.parse_vkey(keys[k][0], strict=False)[0] for k in logl}
             wits = set()
-            if any(typ[k] not in (1, 2, 6) for k in logl) or any(typ[k] in (1, 2) for k in witl) \
+            parsed = {k: C.parse_vkey(keys[k][0], strict=False) for k in ids}
+            counted = {k for k in witl if typ[k] in (4, 6)}
+            name_of, pub_of = {k: parsed[k][0] for k in ids}, {k: bytes(parsed[k][3]) for k in ids}
+            dependent = any(name_of[k] in names for k in counted) \
+                or any(pub_of[k] == pub_of[j] for k in counted for j in logl) \
+                or any(pub_of[k] == pub_of[j] and name_of[k] != name_of[j] for k in counted for j in counted)   # rules 6, 7
+            if dependent or any(typ[k] not in (1, 2, 6) for k in logl) or any(typ[k] in (1, 2) for k in witl) \
                     or any(typ[k] in (4, 6) and k in logl for k in witl) or len(names) != 1:
                 want = "raise"
             elif names != {ORIGIN}:   # the checkpoint's origin is not the log key's name

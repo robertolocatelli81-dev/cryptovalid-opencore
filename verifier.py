@@ -1392,13 +1392,20 @@ def json_loads_bounded(s, **kw):
     """json.loads, with an integer of more than MAX_INT_DIGITS digits refused (ValueError) and nesting deeper than MAX_JSON_DEPTH refused first by a linear scan (JsonTooDeepToRead). Bytes
     are decoded first, as json.loads decodes them (UTF-8, UTF-16 or UTF-32, by json.detect_encoding): the scan reads
     characters. Scanned as bytes, a UTF-16 text hid its brackets behind a code unit with the byte 0x22 or 0x5C (U+2201):
-    1 100 levels were read under Python 3.13 and a RecursionError under 3.9."""
+    1 100 levels were read under Python 3.13 and a RecursionError under 3.9.
+    NaN, Infinity and -Infinity, which json.loads reads, are refused (ValueError): they are not JSON (RFC 8259 §6; SPEC
+    v0.23 §30)."""
     if isinstance(s, (bytes, bytearray)):
         s = s.decode(json.detect_encoding(s), "surrogatepass")
     if isinstance(s, str) and json_nesting_depth(s) > MAX_JSON_DEPTH:
         raise JsonTooDeepToRead(f"JSON nested deeper than {MAX_JSON_DEPTH} levels")
     kw.setdefault("parse_int", _portable_int)
+    kw.setdefault("parse_constant", _not_json)
     return json.loads(s, **kw)
+
+
+def _not_json(constant):
+    raise ValueError(f"{constant} is not JSON (RFC 8259 §6)")
 
 
 # A raw surrogate code point in the decoded text can only come from bytes that are not UTF-8 (the file is read with

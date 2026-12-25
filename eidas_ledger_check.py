@@ -118,11 +118,22 @@ def _entries(path: str) -> List[Dict]:
     return [json_loads(l) for l in io.StringIO(read_text_regular(path)) if l.strip()]
 
 
+_DEPLOYMENT = {"qualified_certificates": False, "qtsp_timestamps": False, "signing_device": "unknown", "provider_is_qtsp": False}
+
+
+def _declared(deployment: Optional[Dict]) -> Dict:
+    """the defaults with what the caller declares; a member outside them is the caller's error (SPEC §17 rule 6)"""
+    if deployment is not None and not isinstance(deployment, dict):
+        raise ValueError("deployment: a JSON object")
+    if set(deployment or {}) - set(_DEPLOYMENT):
+        raise ValueError("deployment: a member outside " + ", ".join(_DEPLOYMENT))
+    return {**_DEPLOYMENT, **(deployment or {})}
+
+
 def assess(ledger_path: str, deployment: Optional[Dict] = None, tsa_certs=None) -> Dict:
     """`deployment` declares what the code cannot see: {"qualified_certificates": bool, "qtsp_timestamps": bool,
     "signing_device": "CC-EAL4"|"EUCC"|"FIPS140-3-L3"|"none"|"unknown", "provider_is_qtsp": bool}."""
-    d = {"qualified_certificates": False, "qtsp_timestamps": False, "signing_device": "unknown", "provider_is_qtsp": False}
-    d.update(deployment or {})
+    d = _declared(deployment)
     snap = V.verify_ledger(ledger_path)
     entries = _entries(ledger_path)
     n = len(entries)
@@ -230,8 +241,7 @@ def practice_statement(ledger_path: str, provider: str = "<provider>", deploymen
     """REQ-6.1-12 skeleton, filled with the mechanisms actually measured. Markdown."""
     a = assess(ledger_path, deployment, tsa_certs)
     r = ledger_report(ledger_path)
-    d = {"qualified_certificates": False, "qtsp_timestamps": False, "signing_device": "unknown"}
-    d.update(deployment or {})
+    d = _declared(deployment)
     lines = [f"# Electronic Ledger Practice Statement — {provider}",
              f"_Skeleton generated on {a['generato_il']} from `{os.path.basename(ledger_path)}` by CryptoValid; every mechanism below is the one measured, "
              "every «to be provided» is the provider's obligation, not the toolkit's._",

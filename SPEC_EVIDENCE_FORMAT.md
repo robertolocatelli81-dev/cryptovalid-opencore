@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.22 (2026-12-25; v0.21 2026-12-23, v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.23 (2026-12-25; v0.22 2026-12-25, v0.21 2026-12-23, v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -488,6 +488,14 @@ not list, is refused, and from 2029-01-01 so is an RSA key of fewer than 3000 bi
 envelope of more than 100 signatures is refused; a token whose certificates hold more Ed25519 or Ed448 keys than the
 work of the call is `not_issued_by_pinned_tsa` (`not_read`). Every other input keeps its verdict. The ledger format
 (§2–§5) and its vectors do not change.
+v0.23 (2026-12-25, cryptovalid-opencore 0.34.0) gives a form to every member of the pack manifest (§10, "Forms of the
+manifest"), refuses NaN, Infinity and -Infinity in every JSON text (§30), closes the options of a library call (§17
+rule 6) and says which witnesses are the log, or one another (§16 rules 6 and 7). Not additive: a manifest whose
+`subject`, `created_utc`, `signer_pubkeys`, `honest_scope`, `hash_verdict` or `chain_integrity` is absent or has another
+form, or whose `signatures_ok`, `signers`, `pq_status` or `pq_signers` has another form, is refused as `malformed`; an
+unknown option of the JS `verifyLedger` is a `TypeError`; a witness key with the name or the public key of the log, and
+one public key under two witness names, are refused before a signature is read. The ledger format (§2–§5) and its vectors
+do not change.
 
 ## 7. Conformance (normative)
 
@@ -556,6 +564,23 @@ format, unknown keys, shapes and types (the format first, as in ap2-evidence-pac
 member is `format_unsupported`, not `unknown_member`). The other fields of a refused receipt keep their fail values (`files_ok`,
 `manifest_ok`, `ledgers_ok` false): a reader of those fields alone sees a failure, and must read `admission` to tell a
 refusal from tampering.
+
+**Forms of the manifest** (v0.23, 2026-12-25). Each member below has the form `build_pack` has given it in every release
+since 0.9.0, in formats 1.1 and 1.2. A member of the first two rows that is absent is `manifest_missing_member: <member>`;
+a member of any row in another form is `manifest_bad_type: <member> must be <form>`; both are of class `malformed`.
+
+| Member | Form | Absent |
+|---|---|---|
+| `subject`, `honest_scope`; `created_utc`; `signer_pubkeys`; `ledgers` | a string that has UTF-8 bytes (no lone surrogate, RFC 8259 §8.2); a time `YYYY-MM-DDThh:mm:ssZ` that exists; an array of keys of 64 hexadecimal characters; an array | refused |
+| `ledgers[i].hash_verdict`; `ledgers[i].chain_integrity` | `PASS`, `FAIL` or `LINKED` (written before 0.20.0); true, false or null | refused |
+| `ledgers[i].signatures_ok`; `signers`; `pq_status`; `pq_signers` | true or false; an array of keys of 64 hexadecimal characters; `absent`, `protected`, `unpinned`, `unverifiable`, `partial`, `classical_broken`, `invalid` or `missing`; an array of ML-DSA-65 public keys in base64 | allowed: written only for a signed ledger, `pq_*` since 0.12.0 |
+
+These members describe what the builder saw. Their form is checked; whether they are true is not: the states below come
+from the files, never from these members. `build_pack` refuses a `subject` that the first row refuses, before it writes
+anything, and records a `self_hash` that is not a string (a damaged ledger) as null. Measured on 2026-12-25 on 0.33.1: a
+manifest with NaN, or with a value of another type, in one of these members was `valid: true`. The code of the
+48 tags v0.9.0 to v0.33.0 built 64 packs each from ledgers unsigned, signed, hybrid, damaged and of the generic path: 0.33.1 and
+0.34.0 give the same receipt for all 3072.
 
 **States** (admitted only). `states` is a closed object with exactly three subjects — the pack has no holder binding and no
 issuer chain, so ap2's `holder_binding` and `issuer_identity` are absent, not `not_present`. Each subject is
@@ -1242,15 +1267,34 @@ Rules (NORMATIVE since v0.8):
    both lists is refused (`NoteError`) before any signature is read; for the witness side, a trusted log key equal to
    one of the witness's own keys is refused the same way (`WitnessService` at start-up, `witness_cosign` before it
    cosigns or writes its state). Only a 0x06 key can be in both lists. An Ed25519 key used under one name as a 0x01 log
-   key and as a 0x04 witness key is two keys (two key ids, two signed messages): its 0x01 line counts only for the log
-   and its 0x04 line only for the witness, as before v0.8. Since v0.16 a witness does not make such a line (§32 rule 7);
-   the relying party still reads one as two keys.
+   key and as a 0x04 witness key is two keys here (two key ids, two signed messages); rules 6 and 7 refuse it by its name
+   and by its public key. Since v0.16 a witness does not make such a line (§32 rule 7); until v0.22 the relying party
+   counted it.
 5. **Extension lines must be signed by the log**: when every trusted log signature that verified is ML-DSA-44 (0x06),
    no log signature covers the extension lines; a checkpoint with extension lines is then refused — by the witness,
    which would otherwise sign them under its Ed25519 cosignature (HTTP 400), and by the relying party (`NON_VALIDA`).
    FiloSottile/torchwood @ 1c05157 goes further: it refuses every ML-DSA-44 cosignature, signed or verified, on a
    checkpoint with extension lines ("Unsigned extension lines are dangerous", `cosignature.go`); this rule refuses
    only a checkpoint whose extension lines no log signature covers.
+6. **A witness does not have the name of the log** (v0.23, 2026-12-25). A witness key whose name is the name of a trusted
+   log key, or the origin of the checkpoint the caller expects, is refused (`NoteError`) before any signature is read; a
+   witness whose own name is that of a log it trusts, or of a checkpoint it is asked to cosign, refuses too
+   (`WitnessService` at start-up, `witness_cosign` before it writes its state).
+7. **One public key is one witness, and never the log's** (v0.23, 2026-12-25). For the relying party, a witness key whose
+   public key is that of a trusted log key, and two witness keys of different names with one public key, are refused
+   (`NoteError`) before any signature is read. Two keys of one name are one witness, and one key given twice is one key,
+   as before.
+
+Rules 6 and 7 are the policy of this format, not a requirement of C2SP. Read on 2026-12-25 at C2SP/C2SP commit
+036496465e60 (main): tlog-cosignature, "The same string MAY be both a log origin and a cosigner name.", so a cosignature
+under the log's name is well formed, and no text read there says whether a relying party counts it as a witness. For the
+rules: tlog-cosignature, "A cosigner is identified by its *cosigner name*." and "A given cosigner name MUST imply a single
+set of statements."; tlog-checkpoint, "When the log is authenticating itself, the cosigner name SHOULD be the log origin.":
+a cosigner with the log's name is the log. tlog-policy: "Two vkeys are considered *duplicate* if they wrap the same
+underlying public key, even if they differ by key name and key id.", and duplicate witnesses are not allowed. A note that
+carries a line under the log's name still verifies with the other witnesses: the rules judge the caller's list of
+witnesses, not the note. Measured on 2026-12-25 on 0.33.1: a log's second key under the log's own name satisfied
+`min_witnesses=1` alone, and one public key under two names satisfied `min_witnesses=2`.
 
 Measured on 2026-11-15 (`test_witness_mldsa_log_20261115.py`): the litewitness vector of torchwood (an ML-DSA-44 log
 key, `testdata/interop/torchwood_mldsa44_log.*`) is cosigned; checkpoints of an ML-DSA-44 log with self-generated keys
@@ -1296,6 +1340,13 @@ of this section.
    parameters of the Go and Java libraries (the zero string).
 5. **A tool argument is one the tool takes.** The MCP server (`cryptovalid_mcp.py`) refuses an argument outside a
    tool's input schema (JSON-RPC `-32602`; the schemas say `additionalProperties: false`): until 0.25.0 it was dropped.
+6. **An option of a library call is one the function has** (v0.23, 2026-12-25). `verifyLedger(text, options)` of the JS
+   verifier refuses with a `TypeError`, before it reads the ledger, an options argument that is not an object and a name
+   it does not have, own or inherited, naming it and the options it takes. Measured on 0.33.1: `trustedPubKey` (for
+   `trustedPubkey`) without a tip, and `requireSignature`, which does not exist, were dropped and the verdict was PASS;
+   `trustedPubkey` there is FAIL. The other verifiers take named parameters or fields, which the language checks. The
+   same rule holds for two JSON arguments of the reference: the `deployment` of `eidas_ledger_check.py` (`ValueError`)
+   and each attestation of `cryptovalid_heterogeneous.py` (the attestation is not verified, its `note` says why).
 
 Not changed by this section: a trusted log key (`--trusted-pubkey`) given without a tip file. It is the key a tip is
 checked with when there is one; the tip is required only with `--require-tip` (or rule 2, or a trusted post-quantum
@@ -2991,6 +3042,10 @@ and 3.11, 9 998 under 3.12, 9 999 under 3.13, 65 168 under 3.14; fewer inside a 
 the scan, which reads characters. A format with a lower bound
 of its own (Cedulon: 500) keeps it.
 
+NaN, Infinity and -Infinity are refused in the same texts (v0.23, 2026-12-25): RFC 8259 §6, "Numeric values that cannot be
+represented in the grammar below (such as Infinity and NaN) are not permitted." Python's `json.loads` reads them; until
+0.33.1 so did every reader that had no rule of its own, the pack manifest included.
+
 An integer of more than 4300 digits (the sign not counted) is refused too, in the same texts and as the `ts` of §24 rule
 1: 4300 is the default limit of Python's own conversion since 3.9.14, 3.10.7 and 3.11, and a Python without one (3.9.13)
 read the number and went on. The integers of a ledger line and of a tip keep the narrower bound of §3: such a line is
@@ -3072,7 +3127,8 @@ review of 0.29.0 for this one class.
    as the data is kept as the data.
 7. **A witness is not the log.** `cryptovalid_witness` (`cosign`, `serve`, `witness_cosign`, `WitnessService`) refuses to
    cosign when its own public key is the public key of a log it is told to trust, whatever the name and the type byte
-   (`NoteError`, before any state is written). §16 rule 4 compares (name, key id) pairs; this rule compares the keys.
+   (`NoteError`, before any state is written). §16 rule 4 compares (name, key id) pairs; this rule compares the keys, and
+   §16 rule 7 does it for the relying party.
 8. **A URL in a record has no credentials.** A URL with `user:password@` before the host is refused by the network rule of
    §20 without being repeated. The URL of a time-stamp authority written into a record is its scheme, host, port and path,
    without query and fragment.

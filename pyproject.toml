@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cryptovalid-opencore"
-version = "0.33.1"
+version = "0.34.0"
 description = "Verifiable compliance evidence: hash-chained ledgers + standalone offline verifier (flat-layout modules, unchanged declared commands)"
 license = "AGPL-3.0-or-later AND Apache-2.0"   # 0.33.0: cvo_nucleo/ is Apache-2.0 (omega-nucleo-comune, same author)
 license-files = ["LICENSE", "NOTICE", "cvo_nucleo/LICENSE", "cvo_nucleo/NOTICE"]

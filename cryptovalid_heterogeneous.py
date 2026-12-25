@@ -41,7 +41,14 @@ except ImportError:   # python3 -m opencore.<module> from the parent directory
     from opencore.verifier import json_loads_bounded as json_loads
 
 
+def _closed(att: Dict, members) -> None:
+    """SPEC §17 rule 6: a misspelt `expected_signer` was dropped, and the anchor of anyone counted"""
+    if set(att) - set(members) - {"domain"}:
+        raise ValueError("a member outside " + ", ".join(members))
+
+
 def _verify_solana(att: Dict, digest_hex: str) -> bool:
+    _closed(att, ("signature", "rpcs", "timeout", "expected_signer", "min_witnesses"))
     from cryptovalid_solana import verify_solana_anchor, DEFAULT_RPCS
     r = verify_solana_anchor(att["signature"], digest_hex,
                              rpcs=att.get("rpcs", DEFAULT_RPCS),
@@ -59,6 +66,7 @@ def _verify_rfc3161(att: Dict, digest_hex: str) -> bool:
     import hashlib
     import os
     from cryptovalid_tsa import verify_token
+    _closed(att, ("token_der", "tsa_certs", "digest_data"))
     token = att["token_der"]                       # bytes (DER del token RFC3161)
     digest = bytes.fromhex(digest_hex)
     bundle = "/etc/ssl/certs/ca-certificates.crt"

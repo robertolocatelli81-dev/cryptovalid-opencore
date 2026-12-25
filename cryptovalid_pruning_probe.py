@@ -63,6 +63,7 @@ def _rpc(url, method, params, timeout):
 def probe_retention(signature, rpcs=PROBE_RPCS, timeout=20):
     """Query each RPC for the finalized tx. Returns per-RPC availability + a retention verdict."""
     per = []
+    rpcs = list(dict.fromkeys(rpcs))   # one endpoint given twice is one witness
     for url in rpcs:
         entry = {"rpc": url, "has_tx": False, "reachable": False, "note": ""}
         try:
