@@ -38,6 +38,20 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
   refuses to run or cosign under the name of the log. This is the policy of this format: the C2SP texts allow the
   same string to be a log origin and a cosigner name and do not say whether a relying party counts it (§16 quotes both
   sides). A caller who lists such a key must remove it from the list; the note itself stays valid.
+- **Security: a trust parameter is the caller's, never the document's (SPEC v0.23 §17 rule 7).** Measured on 0.33.1:
+  - `cryptovalid_heterogeneous.py`: the attestation chose its own `min_witnesses`, the endpoints it was read from and the
+    certificates its timestamp was checked against, so an attestation with its own endpoint, or its own TSA certificate,
+    counted as a verified domain. They come from the new argument `trust` (command: `--min-witnesses`, `--signer`, `--rpc`)
+    or from the defaults of the machine that verifies; the attestation can raise the threshold and restrict the signer.
+    **A caller of the `solana` domain must now give `min_witnesses`**: without it the domain is in `not_established` and
+    does not count. `min_domains` 0 (ok with nothing verified) is a `ValueError`.
+  - `cryptovalid_slhdsa.verify_anchor` without a pin answered `valid: true` under the key the anchor carries, which anyone
+    can make: it is `valid: false`, code `not_pinned`, when the signature verifies (SPEC §24 rule 4). **Pass `pub`.**
+  - `cldma_confidential.verify_total_opening` took from the attestation whether the numerator is bounded by the
+    denominator: a `PAR30` of 200 % that said `num_le_den: false` was ok. The caller's `num_le_den` or the property this
+    verifier knows of the metric decides, here and in `committed_attestation.verify_metric_consistency`; the attestation
+    can only add the check, and `num_le_den_established` is false when nobody but the attestation spoke against it.
+  - `test_caller_trust_20261225.py`: 12 tests.
 - **One endpoint given twice is one witness.** `cryptovalid_solana.verify_solana_anchor` (`min_witnesses`) and
   `cryptovalid_pruning_probe.probe_retention` counted a URL listed twice as two. Two URLs of one provider are still two.
 - **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 40 values, against an oracle written from

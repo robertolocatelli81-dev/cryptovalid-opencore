@@ -263,11 +263,12 @@ class ClosedArguments(unittest.TestCase):
     def test_attestation(self):
         seen = []
         with mock.patch.object(S, "verify_solana_anchor", side_effect=lambda *a, **k: seen.append(k) or {"ok": True}):
+            trust = {"solana": {"min_witnesses": 1}}   # the caller's: SPEC §17 rule 7
             good = {"domain": "solana", "signature": "s", "expected_signer": "a", "rpcs": ["r"], "timeout": 1, "min_witnesses": 1}
-            self.assertTrue(H.verify_heterogeneous_anchor("0" * 64, [good], 1)["ok"])
+            self.assertTrue(H.verify_heterogeneous_anchor("0" * 64, [good], 1, trust=trust)["ok"])
             self.assertEqual(seen[0]["expected_signer"], "a")
             for name in ("expectedSigner", "expected_signer ", "signer", ""):
-                r = H.verify_heterogeneous_anchor("0" * 64, [{"domain": "solana", "signature": "s", name: "a"}], 1)
+                r = H.verify_heterogeneous_anchor("0" * 64, [{"domain": "solana", "signature": "s", name: "a"}], 1, trust=trust)
                 self.assertFalse(r["ok"], name)
                 self.assertIn("a member outside signature", r["per_domain"][0]["note"])
         r = H.verify_heterogeneous_anchor("0" * 64, [{"domain": "rfc3161", "token_der": b"", "tsa_cert": ["x"]}], 1)

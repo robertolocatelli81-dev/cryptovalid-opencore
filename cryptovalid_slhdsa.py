@@ -28,7 +28,8 @@ BACKENDS = ("slhdsa", "oqs")
 _SIZES = {"128s": (16, 7856), "128f": (16, 17088), "192s": (24, 16224), "192f": (24, 35664),
           "256s": (32, 29792), "256f": (32, 49856)}
 PARAMS = {f"{h}_{k}": v for h in ("sha2", "shake") for k, v in _SIZES.items()}
-CODES = ("ok", "not_object", "schema", "members", "type", "encoding", "length", "pin", "signature")
+CODES = ("ok", "not_object", "schema", "members", "type", "encoding", "length", "pin", "signature",
+         "not_pinned")
 _HEX = frozenset("0123456789abcdef")
 
 
@@ -109,5 +110,6 @@ def verify_anchor(anchor: Any, pub: Optional[Union[str, bytes]] = None) -> Dict[
         return _out("pin", "pub is not the pinned key")
     if not slh_verify(param, bytes.fromhex(pk), message, bytes.fromhex(sig)):
         return _out("signature", f"the SLH-DSA signature ({param}, pure, empty context) does not verify")
-    return _out("ok", "verified with the pinned key" if pub is not None
-                else "verified with the key the anchor carries: intact, not who signed it")
+    if pub is None:   # SPEC v0.23 §24 rule 4: anyone can sign an anchor with a key of their own
+        return _out("not_pinned", "verified with the key the anchor carries: intact, not who signed it (pin the key: pub)")
+    return _out("ok", "verified with the pinned key")

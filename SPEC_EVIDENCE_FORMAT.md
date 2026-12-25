@@ -490,12 +490,14 @@ work of the call is `not_issued_by_pinned_tsa` (`not_read`). Every other input k
 (§2–§5) and its vectors do not change.
 v0.23 (2026-12-25, cryptovalid-opencore 0.34.0) gives a form to every member of the pack manifest (§10, "Forms of the
 manifest"), refuses NaN, Infinity and -Infinity in every JSON text (§30), closes the options of a library call (§17
-rule 6) and says which witnesses are the log, or one another (§16 rules 6 and 7). Not additive: a manifest whose
+rule 6), says which witnesses are the log, or one another (§16 rules 6 and 7), and takes every trust parameter from the
+caller (§17 rule 7). Not additive: a manifest whose
 `subject`, `created_utc`, `signer_pubkeys`, `honest_scope`, `hash_verdict` or `chain_integrity` is absent or has another
 form, or whose `signatures_ok`, `signers`, `pq_status` or `pq_signers` has another form, is refused as `malformed`; an
 unknown option of the JS `verifyLedger` is a `TypeError`; a witness key with the name or the public key of the log, and
-one public key under two witness names, are refused before a signature is read. The ledger format (§2–§5) and its vectors
-do not change.
+one public key under two witness names, are refused before a signature is read; an SLH-DSA anchor verified without a pin
+is not `valid` (§24 rule 4), and an attestation counts in `cryptovalid_heterogeneous` only under the threshold, the
+endpoints and the certificates of the caller. The ledger format (§2–§5) and its vectors do not change.
 
 ## 7. Conformance (normative)
 
@@ -1347,6 +1349,25 @@ of this section.
    `trustedPubkey` there is FAIL. The other verifiers take named parameters or fields, which the language checks. The
    same rule holds for two JSON arguments of the reference: the `deployment` of `eidas_ledger_check.py` (`ValueError`)
    and each attestation of `cryptovalid_heterogeneous.py` (the attestation is not verified, its `note` says why).
+7. **A trust parameter is the caller's** (v0.23, 2026-12-25). A threshold, an endpoint that is read as the source, a
+   trust certificate, a key or a property that decides a check comes from the caller. The same parameter inside the
+   document under verification can only make the check stricter; where the caller gives none and the module has no value
+   of its own, the result says that the point is not established, and is not positive on the document's word.
+   - `cryptovalid_heterogeneous.verify_heterogeneous_anchor(..., trust=...)`: `trust` is an object with the members
+     `solana` (`min_witnesses`, `expected_signer`, `rpcs`) and `rfc3161` (`tsa_certs`), closed (`ValueError`). Without
+     the caller's `min_witnesses` the `solana` domain is not counted and is named in `not_established`; the
+     `min_witnesses` of the attestation raises it, never lowers it, and is an integer of at least 1. The endpoints are
+     the caller's, or the defaults of `cryptovalid_solana`; the certificates the caller's, or the CA bundle of the
+     machine that verifies; those an attestation names are not used, and its `note` says so. An `expected_signer` of
+     the attestation that differs from the caller's fails; alone it is applied, and the `note` says that the attestation
+     named it. `min_domains` is an integer of at least 1 (`ValueError`; 0 was ok with nothing verified).
+   - `omega-slhdsa-anchor-v2`: §24 rule 4.
+   - The experimental CLDMA attestations: whether the numerator is bounded by the denominator (`num_le_den`) is the
+     caller's argument or the property the verifier knows of the metric; the attestation's own `num_le_den: true` adds
+     the check, `false` never removes it. With neither, `num_le_den_established` is false.
+
+   Measured on 0.33.1 on 2026-12-25: an attestation with `min_witnesses` 1 and its own endpoint, one with its own TSA
+   certificate, and a confidential `PAR30` attestation of 200 % that says `num_le_den: false`, were accepted.
 
 Not changed by this section: a trusted log key (`--trusted-pubkey`) given without a tip file. It is the key a tip is
 checked with when there is one; the tip is required only with `--require-tip` (or rule 2, or a trusted post-quantum
@@ -2791,15 +2812,16 @@ its verification only (no key generation, no signing).
    its language's (`1e+16` and `10000000000000000`) is a known source of a false refusal, never of a false acceptance.
 3. **The signature** is FIPS 205 "pure" SLH-DSA, `slh_verify` (Algorithm 24), with an empty context string, over the
    message of rule 2, with the public key `pub` (or the pinned key, rule 4).
-4. **Pinning.** Without a pin the key is the one the anchor carries: the result says the anchor is intact, not who
-   signed it. With a pin (the caller's expected public key), a `pub` that differs from it is a refusal (`pin`) before
+4. **Pinning.** Without a pin the key is the one the anchor carries: an anchor whose signature verifies is `not_pinned`,
+   not `valid` (v0.23, §17 rule 7; until v0.22 it was `ok`): it is intact, and anyone can have signed it. With a pin (the caller's expected public key), a `pub` that differs from it is a refusal (`pin`) before
    any signature is checked.
 5. **Result, closed.** `verify_anchor(anchor, pub=None)` returns `{"valid", "code", "detail"}` with `valid` true only
    for `code: "ok"`. The refusals, in the order they are checked: `not_object`, `schema` (another value of `schema`;
    `omega-slhdsa-anchor-v1` is refused here: its `slhdsa` backend signed with the library's internal interface,
    `slh_verify_internal` without the FIPS 205 domain prefix, measured by pq-scitt on the NIST vectors),
    `members`, `type` (a member of the wrong type, or a value outside rule 1), `encoding` (`sig` or `pub` not
-   lowercase hexadecimal), `length` (rule 1's lengths), `pin`, `signature` (it does not verify). A pin that is not a
+   lowercase hexadecimal), `length` (rule 1's lengths), `pin`, `signature` (it does not verify), `not_pinned` (it
+   verifies, and the caller gave no pin). A pin that is not a
    string or bytes is a TypeError, a pin string that is not hexadecimal a ValueError: errors of the caller, not
    verdicts on the anchor.
 6. **A check that cannot run here.** The signature is checked with the `slh-dsa` package (PyPI, LGPL-3.0-or-later,

@@ -34,7 +34,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
 import json
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads
 except ImportError:   # python3 -m opencore.<module> from the parent directory
@@ -47,20 +47,58 @@ def _closed(att: Dict, members) -> None:
         raise ValueError("a member outside " + ", ".join(members))
 
 
-def _verify_solana(att: Dict, digest_hex: str) -> bool:
+class NotEstablished(Exception):
+    """SPEC §17 rule 7: the caller did not give the trust parameter the check needs"""
+
+
+TRUST = {"solana": ("min_witnesses", "expected_signer", "rpcs"), "rfc3161": ("tsa_certs",)}   # the caller's, by domain
+
+
+def _threshold(v, whose: str) -> int:
+    if type(v) is not int or v < 1:
+        raise ValueError(f"min_witnesses of {whose}: an integer of at least 1")
+    return v
+
+
+def _check_trust(trust) -> Dict:
+    trust = {} if trust is None else trust
+    if not isinstance(trust, dict) or not all(isinstance(v, dict) and d in TRUST and set(v) <= set(TRUST[d])
+                                              for d, v in trust.items()):
+        raise ValueError(f"trust: an object with the members {TRUST}")
+    if "min_witnesses" in trust.get("solana", {}):
+        _threshold(trust["solana"]["min_witnesses"], "the caller")
+    for d, name in (("solana", "expected_signer"), ("solana", "rpcs"), ("rfc3161", "tsa_certs")):
+        if name in trust.get(d, {}) and not trust[d][name]:   # SPEC §17 rule 4: an empty pin is not "no pin"
+            raise ValueError(f"trust: {name} is empty")
+    return trust
+
+
+def _verify_solana(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]:
     _closed(att, ("signature", "rpcs", "timeout", "expected_signer", "min_witnesses"))
     from cryptovalid_solana import verify_solana_anchor, DEFAULT_RPCS
+    if "min_witnesses" not in trust:
+        raise NotEstablished("the caller gave no min_witnesses")
+    notes = []
+    named, signer = att.get("expected_signer"), trust.get("expected_signer")
+    if signer is None and named is not None:
+        signer = named
+        notes.append("the signer was named by the attestation, not by the caller")
+    elif named not in (None, signer):
+        return False, "the attestation names another signer than the caller's"
+    if "rpcs" in att:
+        notes.append("the endpoints named by the attestation were not used")
     r = verify_solana_anchor(att["signature"], digest_hex,
-                             rpcs=att.get("rpcs", DEFAULT_RPCS),
+                             rpcs=trust.get("rpcs", DEFAULT_RPCS),
                              timeout=att.get("timeout", 20),
-                             expected_signer=att.get("expected_signer"),
-                             min_witnesses=att.get("min_witnesses", 1))
-    return bool(r.get("ok"))
+                             expected_signer=signer,
+                             min_witnesses=max(trust["min_witnesses"],
+                                               _threshold(att.get("min_witnesses", 1), "the attestation")))
+    return bool(r.get("ok")), "; ".join(notes)
 
 
-def _verify_rfc3161(att: Dict, digest_hex: str) -> bool:
-    """SPEC §11 (v0.6): True only for a token `verified` against pinned certificates — `att["tsa_certs"]` (paths or bytes)
-    when given, else the system CA bundle (/etc/ssl/certs/ca-certificates.crt; /etc/ssl/certs was the anchor `verify_with_openssl` used until 0.22.0). With
+def _verify_rfc3161(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]:
+    """SPEC §11 (v0.6): True only for a token `verified` against pinned certificates — `tsa_certs` of the caller (paths or
+    bytes) when given, else the system CA bundle (/etc/ssl/certs/ca-certificates.crt; /etc/ssl/certs was the anchor `verify_with_openssl` used until 0.22.0). With
     `digest_data`, its hash under the token's algorithm must also be the digest. openssl that cannot be run here raises
     CheckNotRun, which the loop below lets through (exit 74), never a domain reported as failed."""
     import hashlib
@@ -70,20 +108,21 @@ def _verify_rfc3161(att: Dict, digest_hex: str) -> bool:
     token = att["token_der"]                       # bytes (DER del token RFC3161)
     digest = bytes.fromhex(digest_hex)
     bundle = "/etc/ssl/certs/ca-certificates.crt"
-    pins = att.get("tsa_certs") or ([bundle] if os.path.exists(bundle) else [])
+    pins = trust.get("tsa_certs") or ([bundle] if os.path.exists(bundle) else [])
     if not pins:
-        return False
+        raise NotEstablished("the caller gave no tsa_certs, and this machine has no CA bundle")
+    note = "the certificates named by the attestation were not used" if "tsa_certs" in att else ""
     r = verify_token(token, digest, None, pins)
     if r["status"] != "verified":
-        return False
+        return False, note
     if "digest_data" in att:
         alg = r["tst_info"]["hash_algorithm"].replace("-", "_")
-        return hashlib.new(alg, att["digest_data"]).digest() == digest
-    return True
+        return hashlib.new(alg, att["digest_data"]).digest() == digest, note
+    return True, note
 
 
-# registro dei domini noti → verificatore nativo. Iniettabile nei test.
-DOMAIN_VERIFIERS: Dict[str, Callable[[Dict, str], bool]] = {
+# registro dei domini noti → verificatore nativo (attestazione, digest, trust del chiamante) → (ok, nota).
+DOMAIN_VERIFIERS: Dict[str, Callable[[Dict, str, Dict], Tuple[bool, str]]] = {
     "solana": _verify_solana,
     "rfc3161": _verify_rfc3161,
 }
@@ -91,11 +130,19 @@ DOMAIN_VERIFIERS: Dict[str, Callable[[Dict, str], bool]] = {
 
 def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict],
                                 min_domains: int = 2,
-                                verifiers: Optional[Dict[str, Callable]] = None) -> Dict:
+                                verifiers: Optional[Dict[str, Callable]] = None,
+                                trust: Optional[Dict[str, Dict]] = None) -> Dict:
     """Verifica che `expected_sha3_hex` sia ancorato su ≥`min_domains` DOMINI DI GUASTO DISTINTI.
     Fail-closed. `attestations`: lista di dict, ognuno con 'domain' + i campi del dominio. Ritorna
-    {ok, domains_verified, domains_required, distinct_domains, per_domain, honest_scope}."""
+    {ok, domains_verified, domains_required, distinct_domains, not_established, per_domain, honest_scope}.
+    `trust` (SPEC §17 rule 7): what the caller trusts, {"solana": {"min_witnesses", "expected_signer"?, "rpcs"?},
+    "rfc3161": {"tsa_certs"?}}; the attestation can only make it stricter. A verifier of the caller's own in
+    `verifiers` is called as (attestation, digest) -> bool: `trust` does not reach it."""
+    if type(min_domains) is not int or min_domains < 1:
+        raise ValueError("min_domains: an integer of at least 1")
+    trust = _check_trust(trust)
     vmap = verifiers or DOMAIN_VERIFIERS
+    not_established = set()
     per_domain = []
     verified_domains = set()          # DOMINI distinti che hanno attestato (repliche stesso dominio = 1)
     seen_domains = set()
@@ -107,13 +154,20 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
             per_domain.append({"domain": dom, "ok": False, "note": "unknown domain"})
             continue
         try:
-            ok = bool(vfn(att, expected_sha3_hex))
+            if vfn is DOMAIN_VERIFIERS.get(dom):
+                ok, note = vfn(att, expected_sha3_hex, trust.get(dom, {}))
+            else:
+                ok, note = bool(vfn(att, expected_sha3_hex)), ""
+        except NotEstablished as e:
+            not_established.add(dom)
+            per_domain.append({"domain": dom, "ok": False, "note": f"not established: {e}"})
+            continue
         except CheckNotRun:           # the check cannot be RUN here (0.20.3): exit 74, never a domain that failed
             raise
         except Exception as e:        # noqa: BLE001 — un dominio che erra non deve rompere gli altri
             per_domain.append({"domain": dom, "ok": False, "note": f"error: {str(e).splitlines()[0][:80]}"})
             continue
-        per_domain.append({"domain": dom, "ok": ok, "note": ""})
+        per_domain.append({"domain": dom, "ok": ok, "note": note})
         if ok:
             verified_domains.add(dom)   # set → due 'solana' validi contano UNA volta
     distinct = len(verified_domains)
@@ -125,6 +179,7 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
         "domains_verified": distinct,
         "verified_domains": sorted(verified_domains),
         "distinct_domains_attempted": len(seen_domains),
+        "not_established": sorted(not_established),
         "per_domain": per_domain,
         "honest_scope": ("proves the attestation on >=N INDEPENDENT trust systems (an attack on one "
                          "domain does not reach another); replicas in the same domain count as ONE. It does NOT prove "
@@ -146,9 +201,19 @@ def main(argv=None):
     p.add_argument("digest_sha3_hex")
     p.add_argument("attestations_json", help="JSON file: list of attestations [{\"domain\": ...}, ...]")
     p.add_argument("--min-domains", type=int, default=2)
+    p.add_argument("--min-witnesses", type=int, help="Solana endpoints that must agree; without it the solana domain is not "
+                   "established (an attestation can only raise it)")
+    p.add_argument("--signer", help="Solana: the public key that must have paid for the transaction")
+    p.add_argument("--rpc", action="append", help="Solana: an endpoint to read, repeatable (default: those of cryptovalid_solana)")
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
+    trust = {"solana": {k: v for k, v in (("min_witnesses", a.min_witnesses), ("expected_signer", a.signer), ("rpcs", a.rpc))
+                        if v is not None}}
+    try:   # the caller's own error is exit 2, before the file is read
+        verify_heterogeneous_anchor(a.digest_sha3_hex, [], a.min_domains, trust=trust)
+    except ValueError as e:
+        p.error(str(e))
     atts = json_loads(read_text_regular(a.attestations_json))   # SPEC §5 step 0: opened once without blocking
-    r = verify_heterogeneous_anchor(a.digest_sha3_hex, atts, min_domains=a.min_domains)
+    r = verify_heterogeneous_anchor(a.digest_sha3_hex, atts, min_domains=a.min_domains, trust=trust)
     emit(json.dumps(r, ensure_ascii=False, indent=1))
     return 0 if r.get("ok") else 1
 

@@ -194,7 +194,7 @@ class Anchor:
 
     def run(self, data):
         a = parse(data)
-        return cryptovalid_slhdsa.verify_anchor(a)["valid"] if a is not None else False
+        return cryptovalid_slhdsa.verify_anchor(a, pub=self.anchor["pub"])["valid"] if a is not None else False
 
     def allowed(self, data):
         a = parse(data)

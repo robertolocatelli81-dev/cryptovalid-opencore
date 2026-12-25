@@ -385,7 +385,8 @@ def verify_cldma(path: str) -> dict:
         # (numerical_hash) + invariante num<=den per metriche limitate (coglie il ratio IMPOSSIBILE che
         # verify_attestation da solo accetta). Il verificatore usa KNOWN_BOUNDED per metric_id, non il campo del prover.
         cons = cldma.verify_metric_consistency(att)
-        detail = "" if cons["ok"] else "; ".join(cons.get("reasons", []))
+        detail = "; ".join(cons.get("reasons", [])) if not cons["ok"] else "" if cons["num_le_den_established"] else (
+            "whether the numerator is bounded by the denominator is not established: this verifier does not know the metric")
         layers.append(_check("cldma.consistency",
                              "PASS" if cons["ok"] else "FAIL", detail))
     except Exception as e:  # noqa: BLE001

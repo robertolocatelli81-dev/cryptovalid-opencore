@@ -65,7 +65,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 path = self.get_filename(fullname)
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 try:
     import committed_attestation as _C
@@ -168,11 +168,12 @@ def open_totals(att: Dict, secret: Dict) -> Dict:
             "r_num_total": r_num_total, "r_den_total": r_den_total}
 
 
-def verify_total_opening(att: Dict, opening: Dict) -> Dict:
+def verify_total_opening(att: Dict, opening: Dict, num_le_den: Optional[bool] = None) -> Dict:
     """Il regolatore: i totali impegnati aprono ai totali dichiarati, e il ratio e' calcolabile.
     SELF-CONTAINED (fix council 2026-08-22): ricomputa C_num_total/C_den_total DALLE FOGLIE (non si fida del
     campo pubblicato) e prima verifica la coerenza foglie<->radice, cosi' non dipende dall'ordine di chiamata.
-    num<=den controllato SUI TOTALI aperti se la metrica e' limitata (guardia che sa fallire)."""
+    num<=den controllato SUI TOTALI aperti se la metrica e' limitata (guardia che sa fallire): lo dice chi verifica
+    (`num_le_den`) o KNOWN_BOUNDED; l'attestazione puo' solo aggiungere il controllo (SPEC §17 rule 7)."""
     reasons: List[str] = []
     vc = verify_confidential(att)
     if not vc["ok"]:
@@ -183,12 +184,13 @@ def verify_total_opening(att: Dict, opening: Dict) -> Dict:
         reasons.append("C_num_total (recomputed from the leaves) does not open to the declared num_total")
     if not _P.open_commit(C_den, opening["den_total"], opening["r_den_total"]):
         reasons.append("C_den_total (recomputed from the leaves) does not open to the declared den_total")
-    if att.get("num_le_den") and not reasons and opening["num_total"] > opening["den_total"]:
+    bounded, established = _C.metric_bound(att, num_le_den)
+    if bounded and not reasons and opening["num_total"] > opening["den_total"]:
         reasons.append(f"ratio IMPOSSIBILE: num_total {opening['num_total']} > den_total {opening['den_total']}")
     ratio = None
     if not reasons and opening["den_total"]:
         ratio = opening["num_total"] / opening["den_total"]
-    return {"ok": not reasons, "reasons": reasons, "ratio": ratio}
+    return {"ok": not reasons, "reasons": reasons, "ratio": ratio, "num_le_den_established": established}
 
 
 # --------------------------------------------------------------------------- #

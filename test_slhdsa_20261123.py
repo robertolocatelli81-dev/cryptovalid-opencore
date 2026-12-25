@@ -89,13 +89,13 @@ class Anchors(unittest.TestCase):
     @need
     def test_pq_scitt_anchors_verify_with_and_without_pin(self):
         for a in anchors():
-            self.assertEqual(S.verify_anchor(a)["code"], "ok")
+            self.assertEqual(S.verify_anchor(a)["code"], "not_pinned")   # SPEC v0.23 §24 rule 4
             self.assertEqual(S.verify_anchor(a, pub=a["pub"])["code"], "ok")
             self.assertEqual(S.verify_anchor(a, pub=bytes.fromhex(a["pub"]))["code"], "ok")
             self.assertEqual(S.verify_anchor(a, pub=a["pub"].upper())["code"], "ok")
-            self.assertEqual(S.verify_anchor(dict(a, backend="oqs"))["code"], "ok")   # informative (rule 1)
+            self.assertEqual(S.verify_anchor(dict(a, backend="oqs"), pub=a["pub"])["code"], "ok")   # informative (rule 1)
             r, rp = S.verify_anchor(a), S.verify_anchor(a, pub=a["pub"])
-            self.assertEqual((r["valid"], rp["valid"]), (True, True))
+            self.assertEqual((r["valid"], rp["valid"]), (False, True))
             self.assertIn("not who signed it", r["detail"])
             self.assertIn("pinned", rp["detail"])
             self.assertIs(S.verify_anchor(dict(a, root="x"))["valid"], False)
@@ -225,12 +225,12 @@ class Closed(unittest.TestCase):
 
     def test_every_code_is_reached_and_the_list_is_closed(self):
         self.assertEqual(S.CODES, ("ok", "not_object", "schema", "members", "type", "encoding", "length", "pin",
-                                   "signature"))
+                                   "signature", "not_pinned"))
         a = anchors()[0]
         seen = {self.codes(None), self.codes(dict(a, schema="v1")), self.codes(dict(a, x=1)),
                 self.codes(dict(a, ts=None)), self.codes(dict(a, sig="Z")), self.codes(dict(a, sig="00")),
                 self.codes(a, pub="00" * 32)}
-        self.assertEqual(seen, set(S.CODES) - {"ok", "signature"})
+        self.assertEqual(seen, set(S.CODES) - {"ok", "signature", "not_pinned"})
 
     def test_a_root_without_utf8_is_a_code_not_an_exception(self):
         """review of 7d87346: JSON "\\ud800" parses to a lone surrogate; the message of rule 2 has no bytes for it and

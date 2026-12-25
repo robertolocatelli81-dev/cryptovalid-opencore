@@ -54,7 +54,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 SPEC_VERSION = "CLDMA-2"   # 2026-08-21: totali legati ESPLICITAMENTE alla radice (buco A)
 
@@ -261,6 +261,14 @@ def verify_attestation(att: Dict) -> bool:
 # --------------------------------------------------------------------------- #
 #  Guardia di COERENZA che SA FALLIRE (disciplina dual-hash, 2026-08-22)
 # --------------------------------------------------------------------------- #
+def metric_bound(att: Dict, num_le_den: Optional[bool] = None) -> Tuple[bool, bool]:
+    """SPEC §17 rule 7: (num <= den must hold, whether that is established). The caller's `num_le_den`, or what this
+    verifier knows of the metric, decides; the attestation's own value can only add the check."""
+    own = KNOWN_BOUNDED.get(att.get("metric_id", "")) if num_le_den is None else num_le_den
+    must = bool(own) or bool(att.get("num_le_den"))
+    return must, must or own is not None
+
+
 def verify_metric_consistency(att: Dict, num_le_den: Optional[bool] = None) -> Dict:
     """Guardia OFFLINE che SA fallire — chiude un buco di `verify_attestation` (che controlla binding +
     aritmetica del ratio, ma NON che il ratio sia POSSIBILE). Controlli, tutti sui campi PUBBLICI:
@@ -293,8 +301,7 @@ def verify_metric_consistency(att: Dict, num_le_den: Optional[bool] = None) -> D
         reasons.append("declared numerical_hash != recomputed (totals or spec changed after the computation)")
 
     # 2) invariante di dominio della metrica: il verificatore decide se e' limitata
-    if num_le_den is None:
-        num_le_den = KNOWN_BOUNDED.get(att.get("metric_id", ""), att.get("num_le_den", False))
+    num_le_den, established = metric_bound(att, num_le_den)
     nonneg_ok = (isinstance(num, int) and isinstance(den, int) and num >= 0 and den >= 0)
     checks["non_negative"] = nonneg_ok
     if not nonneg_ok:
@@ -313,7 +320,7 @@ def verify_metric_consistency(att: Dict, num_le_den: Optional[bool] = None) -> D
 
     ok = repro_ok and match_ok and nonneg_ok and bound_ok and ratio_bound_ok
     return {"ok": ok, "checks": checks, "reasons": reasons,
-            "num_le_den_applied": num_le_den, "numerical_hash": recomputed}
+            "num_le_den_applied": num_le_den, "num_le_den_established": established, "numerical_hash": recomputed}
 
 
 # --------------------------------------------------------------------------- #
