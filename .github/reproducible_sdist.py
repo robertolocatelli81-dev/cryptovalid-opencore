@@ -39,7 +39,7 @@ def rewrite(path: str, epoch: int) -> None:
             else:
                 dst.addfile(t)
     tmp = path + ".tmp"
-    with open(tmp, "wb") as raw:
+    with open(tmp, "xb") as raw:   # a name already there, a link included, is an error
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=epoch) as gz:
             gz.write(buf.getvalue())
     os.replace(tmp, path)

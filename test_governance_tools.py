@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -211,6 +212,32 @@ class TestGovernanceFilesNameRealThings(unittest.TestCase):
         self.assertIn("latest tagged release", security)
         with open(os.path.join(HERE, "pyproject.toml"), encoding="utf-8") as f:
             self.assertIn('requires-python = ">=3.9"', f.read())
+
+
+class TestReproducibleSdist(unittest.TestCase):
+    def run_on(self, path):
+        return subprocess.run([sys.executable, os.path.join(HERE, ".github", "reproducible_sdist.py"), path], capture_output=True,
+                              env=dict(os.environ, SOURCE_DATE_EPOCH="1700000000"), timeout=60)
+
+    def test_same_bytes_twice_and_never_over_a_file_already_there(self):
+        """the temporary file was opened "wb": a link or a file at that name was written through"""
+        with tempfile.TemporaryDirectory() as d:
+            path, member = os.path.join(d, "x.tar.gz"), os.path.join(d, "m.txt")
+            with open(member, "wb") as f:
+                f.write(b"m")
+            with tarfile.open(path, "w:gz") as t:
+                t.add(member, "x/m.txt")
+            seen = []
+            for _ in range(2):
+                self.assertEqual(self.run_on(path).returncode, 0)
+                with open(path, "rb") as f:
+                    seen.append(f.read())
+            self.assertEqual(seen[0], seen[1])
+            os.link(member, path + ".tmp")
+            self.assertNotEqual(self.run_on(path).returncode, 0)
+            for p, want in ((member, b"m"), (path, seen[0])):
+                with open(p, "rb") as f:
+                    self.assertEqual(f.read(), want)
 
 
 class TestMeasureScript(unittest.TestCase):

@@ -188,6 +188,8 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
 - Tests of refusals assert the outcome beside the reason (`test_beacon_*`, `test_tsa_*`, `test_decisions_20261120.py`,
   `test_mmr_receipts_20261123.py`). `SOURCES.json` follows pycose 1.1.0; `cbor2` stays at 5.4, since pycose 1.1.0 does not
   decode a COSE message with cbor2 6.3.0. `.classi_ok` says why each other finding of the author's pattern check is no defect.
+- `.github/reproducible_sdist.py` (release workflow): a file or a link already at the name of its temporary file is an error; it was
+  written through. Same sdist, same bytes (test in `test_governance_tools.py`).
 - **How many attestations of one domain `cryptovalid_heterogeneous` checks is bounded: 8 (SPEC v0.23 §17 rule 7).** The
   number was the document's, and one of `solana` can take 80 seconds with the default endpoints. Those over the bound are
   reported as `not checked`, and the domain as `not_established` unless one of the first 8 verified.

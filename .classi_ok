@@ -132,4 +132,3 @@ C41 test_tsa_key_refused_20261223.py:309 names the core release that had the def
 C49 spec/vectors/beacon/make_conformance.py:364 names the SPEC version of the sections it generates, not the current one
 C132 test_cli_c2sp_commands_20261115.py:251 the command was printed with shlex.quote, and is read back as a POSIX shell reads it
 C132 test_cli_c2sp_commands_20261115.py:257 the command was printed with shlex.quote, and is read back as a POSIX shell reads it
-C25 .github/reproducible_sdist.py:41 dist/ of the release job, made in that job: no other program writes there

@@ -252,7 +252,7 @@ class Instants(unittest.TestCase):
         now = R.datetime(2026, 1, 11, tzinfo=R.timezone.utc)
         self.assertEqual(R._days_since("2026-01-01", now), 10)
         for bad in ("20260101", "2026-W01-4", "2026-1-1", "2026-01-01\n", ""):
-            with self.subTest(date=bad), self.assertRaises(ValueError):
+            with self.subTest(date=bad), self.assertRaisesRegex(ValueError, "not YYYY-MM-DD"):
                 R._days_since(bad, now)
 
     @unittest.skipUnless(hasattr(time, "tzset"), "Windows: the zone of a process is not set from TZ")
