@@ -65,8 +65,20 @@ del calcolo è responsabilità del fund admin / dell'auditor, non dell'ancora.
   (quantità senza id) e ALZA alert; `Holdings.skipped` traccia i drop.
   Dal 2026-12-25 vale per ogni lettore (CSV, N-PORT, N-CSR), che fino alla 0.33.1 scartavano senza traccia: una riga
   senza identificatore o senza quantità leggibile è in `skipped`, e una quantità presente ma non numerica conta come
-  posizione materiale persa. Nell'N-CSR conta come quantità un numero in una cella dopo il nome. Una colonna dichiarata
+  posizione materiale persa. Una colonna dichiarata
   e assente dal CSV, un totale assente dall'N-PORT, una quantità NaN o infinita sono `ValueError`.
+  **N-CSR, dal 2026-12-26: una riga è una posizione solo se ha una lettura sola.** Tolte le celle che sono `$`, una cedola
+  (`4.250%`) o una scadenza (`1/15/2027`, un intervallo di date, `Perpetual`), la riga ha una cella di nome (con lettere,
+  più di due caratteri), dopo eventuali note, e poi due celle: la quantità (cifre ASCII, migliaia a gruppi di tre con la
+  virgola, decimali col punto) e il valore (lo stesso, anche con `$`, o un trattino: `—`). Ogni altra riga è in `skipped`, e conta come
+  posizione materiale persa se dopo il nome c'è una cella con una cifra (l'intestazione `($000)` esclusa). Fino alla
+  0.33.1 la quantità era il primo intero dopo l'ultima cella con lettere: di `Beta | 1,234.5 | 300` il valore 300, di
+  `Total Common Stocks | 82,038,240` il totale, di un future il numero dei contratti sotto il nome del mese; e una società
+  con `Market` o `Value` nel nome era scartata. Misurato il 2026-12-26 su tre rapporti di Vanguard presi da SEC EDGAR
+  (0001104659-26-102230, 0001104659-26-021502, 0001104659-26-021506; 22 fondi): 48.490 posizioni lette dalla 0.33.1, 209
+  non erano titoli (76 totali, 133 righe di future, swap e altri derivati) e 4 avevano `Perpetual` come nome; ora non ci sono, e ci sono
+  181 titoli in più, i 4 col loro nome fra questi. Totali, future e swap danno perciò un allarme su ognuno dei 22 fondi: l'allarme
+  dice che la riga non è stata letta come titolo, non che manca un titolo.
 
 ### (b) N-PORT SEC REALE di SPY (scaricato da EDGAR — 503 holdings, periodo 2026-03-31, $653.6B)
 Sbloccato l'accesso EDGAR (era solo lo User-Agent che la SEC pretende). Il parser regge sul dato SEC vero

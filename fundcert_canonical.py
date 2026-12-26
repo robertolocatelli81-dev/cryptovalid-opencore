@@ -769,21 +769,26 @@ def _ncsr_soi_sections(raw: str) -> List[tuple]:
     return secs
 
 
+_NCSR_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+_NCSR_DATE = r"[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4}"
+
+
 def _ncsr_parse_row(cells: List[str]):
-    """Nome = ULTIMA cella con lettere (non header/settore); shares = PRIMO intero DOPO il nome. Robusto ai
-    marcatori di nota in testa ('*,1' sposta le colonne) — trovato su N-PORT/N-CSR Vanguard reali."""
-    name_idx = None
-    for i, cc in enumerate(cells):
-        if (re.search(r"[A-Za-z]", cc) and len(cc) > 2 and not cc.endswith("%)")
-                and not cc.endswith(":") and cc != "Shares" and "Market" not in cc and "Value" not in cc):
-            name_idx = i
-    if name_idx is None:
+    """(nome, quantità) solo di una riga che ha UNA lettura: una sola cella di nome, poi quantità e valore ('—' = valore
+    sotto l'unità di conto). Prima del nome le note ('*,1'); fra nome e quantità la cedola ('4.250%') e la scadenza delle
+    obbligazioni. Ogni altra riga è None, e il lettore la mette in `skipped`: un totale ha solo il valore, un future ha
+    contratti, nozionale e valore, e fino alla 0.33.1 il primo intero dopo l'ultima cella con lettere era la quantità."""
+    cells = [c for c in cells if not re.fullmatch(rf"\$|[0-9.]+%|Perpetual|{_NCSR_DATE}([–-]{_NCSR_DATE})?", c)]
+    names = [i for i, c in enumerate(cells) if re.search(r"[A-Za-z]", c) and len(c) > 2]
+    if not names:
         return None
-    for cc in cells[name_idx + 1:]:
-        v = cc.replace(",", "")
-        if re.fullmatch(r"\d+", v):
-            return cells[name_idx], v
-    return None
+    name = cells[names[0]]   # una seconda cella con lettere finisce fra quelle dopo, che devono essere due numeri
+    if name.endswith(("%)", ":")) or re.fullmatch(r"Shares|(Market\s+)?Value\W*(\(\$000\))?", name):
+        return None
+    rest = cells[names[0] + 1:]
+    if len(rest) != 2 or not re.fullmatch(_NCSR_NUMBER, rest[0]) or not re.fullmatch(rf"\$?\s*{_NCSR_NUMBER}|[—–-]", rest[1]):
+        return None
+    return name, rest[0].replace(",", "")
 
 
 def parse_ncsr_soi(html_text: str, fund_name: str) -> Holdings:
@@ -792,7 +797,8 @@ def parse_ncsr_soi(html_text: str, fund_name: str) -> Holdings:
     del fondo (header '<fund_name> ... Schedule of Investments') e la chiude alla successiva 'Statement of
     Assets' o alla sezione SOI seguente; tollera i marcatori di nota che spostano le colonne.
     HONEST SCOPE: tarato su SOI tabellari Nome/Shares/Value (validato su 12 fondi Vanguard reali, 2025-12-31);
-    N-CSR di altre famiglie possono richiedere adattamento. È una SECONDA fonte per riconciliare, non un digest."""
+    N-CSR di altre famiglie possono richiedere adattamento: una riga con più di una lettura è scartata, in
+    `skipped`. È una SECONDA fonte per riconciliare, non un digest."""
     secs = _ncsr_soi_sections(html_text)
     starts = [off for (nm, off) in secs if nm == fund_name]
     if not starts:
@@ -812,6 +818,6 @@ def parse_ncsr_soi(html_text: str, fund_name: str) -> Holdings:
             positions.append(Position(identifier="", id_scheme="NAME", quantity=row[1], name=row[0]))
         elif cells:   # intestazioni e settori non hanno un numero dopo il nome
             named = next((i for i, c in enumerate(cells) if re.search("[A-Za-z]", c)), len(cells))
-            number = next((c for c in cells[named + 1:] if re.fullmatch(r"[$(]*\d[\d,.]*[)%]*", c)), None)
+            number = next((c for c in cells[named + 1:] if re.search("[0-9]", c.replace("$000", ""))), None)
             skipped.append(_skip(" ".join(cells), "", number))
     return Holdings(fund_id=fund_name, as_of="", source="ncsr", positions=positions, skipped=skipped)

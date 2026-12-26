@@ -3,12 +3,14 @@
 verification can only make the check stricter; without the caller's, the point is declared not established. Until 0.33.1
 an attestation of cryptovalid_heterogeneous chose its own threshold, endpoints and TSA certificate, a CLDMA attestation
 switched off the bound of its own metric, and an SLH-DSA anchor was `valid` under the key it carried."""
+import base64
 import contextlib
 import dataclasses
 import io
 import itertools
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -152,6 +154,57 @@ class Heterogeneous(unittest.TestCase):
             self.assertEqual(run(*one, "--min-witnesses", "1", "--signer", "other")[0], 1)
             for usage in (("--min-domains", "0"), (*one, "--min-witnesses", "0"), (*one, "--signer", "")):
                 self.assertEqual(run(*usage), (2, ""), usage)
+
+    VEC = os.path.join(HERE, "spec", "vectors", "rfc3161")
+
+    def real(self, name, sha="17d8b17f0f81486e20a5643d8c64e7491bd438b3c563d1fa8bd8d90560d5b2fd"):
+        with open(os.path.join(self.VEC, name), "rb") as f:
+            return base64.b64encode(f.read()).decode(), sha
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+    def test_command_with_a_real_token(self):
+        """a token of a public TSA, from the command, as the JSON of SPEC §17 rule 7 carries it"""
+        def run(att, *args, sha=None):
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                json.dump([{"domain": "rfc3161", **att}], f)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    code = H.main([sha or digest, path, "--min-domains", "1", *args])
+                except SystemExit as e:
+                    return e.code, None
+            return code, json.loads(out.getvalue())["per_domain"][0]["note"]
+        with open(os.path.join(self.VEC, "data.txt"), "rb") as f:
+            data = base64.b64encode(f.read()).decode()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.json")
+            for tsa, other in (("freetsa", "digicert"), ("digicert", "freetsa")):
+                tok, digest = self.real(tsa + ".tsr")
+                pin, wrong = (("--tsa-cert", os.path.join(self.VEC, x + ".signer.pem")) for x in (tsa, other))
+                self.assertEqual(run({"token_der": tok}, *pin), (0, ""))
+                self.assertEqual(run({"token_der": tok}, *wrong, *pin), (0, ""))
+                self.assertEqual(run({"token_der": tok, "digest_data": data}, *pin), (0, ""))
+                self.assertEqual(run({"token_der": tok, "digest_data": data[4:]}, *pin), (1, ""))
+                self.assertEqual(run({"token_der": tok, "digest_data": ""}, *pin), (1, ""))   # no data is data, not "not given"
+                self.assertEqual(run({"token_der": tok}, *wrong), (1, ""))
+                self.assertEqual(run({"token_der": tok}, *pin, sha="0" * 64), (1, ""))
+                self.assertEqual(run({"token_der": tok}, "--tsa-cert", path), (2, None))   # not a certificate: usage
+                self.assertEqual(run({"token_der": tok}, "--tsa-cert", ""), (2, None))
+            for name in ("token_der", "digest_data"):
+                for bad in (tok[:-1] + "\n" + tok[-1], tok + "\n", tok + "====", tok.replace("/", "_"), "0x" + tok, "TQ", "TR==", "TQ==TQ==",
+                            "\u0660", 1, None, True, [tok], {"b64": tok}):
+                    code, note = run({"token_der": tok, "digest_data": data, name: bad}, *pin)
+                    self.assertEqual(code, 1, (name, bad))
+                    self.assertIn(f"error: {name}: n", note)
+
+    def test_the_library_takes_the_bytes_too(self):
+        got = []
+        with mock.patch.object(T, "verify_token", side_effect=lambda t, *a: got.append(t) or {
+                "status": "verified", "tst_info": {"hash_algorithm": "sha256"}}):
+            for tok in (b"MIIx", "MIIx"):
+                r = H.verify_heterogeneous_anchor(DIG, [{"domain": "rfc3161", "token_der": tok}], 1, trust={"rfc3161": {"tsa_certs": [b"mine"]}})
+                self.assertTrue(r["ok"])
+        self.assertEqual(got, [b"MIIx", b"0\x821"])
 
 
 class Bound(unittest.TestCase):

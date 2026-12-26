@@ -2,6 +2,7 @@
 """SPEC v0.23 §17 rule 8 (2026-12-25): an element that cannot be read leaves a trace. A loop that selects elements by type
 passed over one whose type (or the value it needs) could not be read, and the result stayed positive without a word."""
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -258,9 +259,53 @@ class Holdings(unittest.TestCase):
                + row.format("Technology (30.0%)", "", "") + row.format("Apple Inc.", "10", "20") + "{}Statement of Assets")
         self.audit(F.parse_ncsr_soi(doc.replace("{}", ""), "Alpha Index Fund"), 2, 0)
         self.audit(F.parse_ncsr_soi(doc.replace("{}", row.format("1", "Services", "")), "Alpha Index Fund"), 3, 0)   # a note mark
-        h = F.parse_ncsr_soi(doc.replace("{}", row.format("Beta Corp.", "1,234.5", "$20.5")), "Alpha Index Fund")
-        self.audit(h, 2, 1)
-        self.assertEqual(h.skipped[2], {"name": "Beta Corp. 1,234.5 $20.5", "identifier": "", "has_quantity": True})
+        for cells in (("Beta Corp.", "1O0", "20"), ("Beta Corp.", "1,23", "20"), ("Beta Corp.", "\u0661", "20"), ("Beta Corp.", "(100)", "20"),
+                      ("Beta Corp.", "\u2014", "300"), ("Beta Corp.", "100", "(20)")):
+            h = F.parse_ncsr_soi(doc.replace("{}", row.format(*cells)), "Alpha Index Fund")
+            self.audit(h, 2, 1)
+            self.assertEqual(h.skipped[2], {"name": " ".join(cells), "identifier": "", "has_quantity": True})
+
+    def ncsr(self, cells):
+        doc = ("Alpha Index Fund Financial Statements Schedule of Investments <tr>" + "".join(f"<td>{c}</td>" for c in cells)
+               + "</tr>Statement of Assets")
+        h = F.parse_ncsr_soi(doc, "Alpha Index Fund")
+        self.assertEqual(len(h.positions) + len(h.skipped), 1)
+        return [(p.name, p.quantity) for p in h.positions] or [s["has_quantity"] for s in h.skipped][0]
+
+    def test_ncsr_the_rows_of_the_filings(self):
+        """the shapes counted on 2026-12-26 in three reports of Vanguard funds (SEC EDGAR, 22 funds)"""
+        for cells, want in (
+                (("Linde plc", "14,687,739", "7,622,055"), ("Linde plc", "14687739")),
+                (("*,1,2", "Korro Bio Inc. CVR", "1,246,700", "2,445"), ("Korro Bio Inc. CVR", "1246700")),
+                (("*,2", "Bowl America Inc.", "505", "\u2014"), ("Bowl America Inc.", "505")),
+                (("*", "MarketAxess Holdings Inc.", "222,147", "$", "33,000"), ("MarketAxess Holdings Inc.", "222147")),
+                (("a", "Beta Corp.", "100", "$300"), ("Beta Corp.", "100")), (("Beta Corp.", "100", "$ 300.5"), ("Beta Corp.", "100")),
+                (("Value Line Inc.", "7", "1"), ("Value Line Inc.", "7")),
+                (("3,4", "Vanguard Market Liquidity Fund, 3.682% (Cost $5)", "146,468,718", "14,645,407"),
+                 ("Vanguard Market Liquidity Fund, 3.682% (Cost $5)", "146468718")),
+                (("3,5", "Freddie Mac Gold Pool", "2.000%", "1/1/2028\u201312/1/2031", "6,366", "6,174"), ("Freddie Mac Gold Pool", "6366")),
+                (("3", "African Development Bank", "5.750%", "Perpetual", "3,900", "3,911"), ("African Development Bank", "3900")),
+                (("Total Common Stocks (Cost $819,357,447)", "2,293,576,235"), True),      # the value alone
+                (("E-mini NASDAQ 100 Index", "September 2026", "11", "6,715", "123"), True),   # contracts, notional, value
+                (("Arbor Realty Trust Inc.", "2/1/2027", "GSI", "2,580", "(3.620 )", "126", "\u2014"), True),
+                (("Other Assets and Liabilities\u2014Net (-0.4%)", "(9,916,132 )"), True),
+                (("Common Stocks (99.8%)",), False), (("36,081,565",), False), (("Shares", "Market  Value\u2022    ($000)"), False),
+                (("Coupon", "Maturity Date", "Face Amount ($000)", "Market Value\u2022 ($000)"), False),
+                (("Market Value\u2022 ($000)", "1", "2"), True), (("Value", "1", "2"), True), (("Shares", "1", "2"), True),
+                (("Technology (30.0%)", "10", "20"), True), (("Sold short:", "10", "20"), True), (("1", "Includes partial positions"), False)):
+            self.assertEqual(self.ncsr(cells), [want] if isinstance(want, tuple) else want, cells)
+
+    def test_ncsr_the_value_is_never_the_quantity(self):
+        """every row of up to four cells after the name: a quantity only where the row has one reading, and then the first"""
+        number = {"1,234.5": "1234.5", "1,234": "1234", "7": "7"}
+        other = ("\u2014", "(5)", "1.234,5", "1O0", "n/a", "")
+        dropped = ("$", "4.250%", "11/15/34")
+        for n in range(5):
+            for tail in itertools.product((*number, *other, *dropped), repeat=n):
+                kept = [c for c in tail if c and c not in dropped]
+                one = len(kept) == 2 and kept[0] in number and (kept[1] in number or kept[1] == "\u2014")
+                got = self.ncsr(("Beta Corp.", *tail))
+                self.assertEqual(got, [("Beta Corp.", number[kept[0]])] if one else any(re.search("[0-9]", c) for c in tail), tail)
 
     def test_crosssource_says_it(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)

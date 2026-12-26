@@ -153,9 +153,28 @@ class Same(unittest.TestCase):
                         return type(e)
                 self.assertEqual(ans(E.key_problem), ans(C.key_problem), k)
 
+    def test_kept_answers_emptied_between_two_steps(self):
+        """another thread that empties the kept answers between the lookup and the read of the core's strict_problem:
+        the answer is the core's, not a KeyError (seen with two threads, one giving new keys; red before the correction)"""
+        if not hasattr(E, "KEYS_KEPT"):
+            self.skipTest("0.33.0 keeps nothing")
+
+        class Emptied(dict):   # what the first thread sees when the second one empties the dict after its lookup
+            def __contains__(self, k):
+                found = dict.__contains__(self, k)
+                self.clear()
+                return found
+        k, s = b"\x01" + bytes(31), bytes(64)
+        for key in (k, bytearray(k)):
+            with mock.patch.object(E, "_KEYS", Emptied()):
+                for _ in range(3):
+                    self.assertEqual(E.strict_problem(key, s), C.strict_problem(key, s))
+                    self.assertEqual(E.key_problem(key), C.key_problem(key))
+
     def test_bound_of_kept_keys(self):
         if not hasattr(E, "KEYS_KEPT"):
             self.skipTest("0.33.0 keeps nothing")
+        self.assertEqual(E.KEYS_KEPT, 4096)   # the number the CHANGELOG of 0.33.1 gives
         with mock.patch.object(E, "KEYS_KEPT", 3):
             E._KEYS.clear()
             for _ in range(10):

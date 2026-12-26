@@ -96,6 +96,23 @@ def _verify_solana(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]:
     return bool(r.get("ok")), "; ".join(notes)
 
 
+def _octets(att: Dict, name: str) -> bytes:
+    """bytes (library), or the one form SPEC §17 rule 7 gives them in JSON: what base64.b64encode writes"""
+    import base64
+    v = att[name]
+    if isinstance(v, str):
+        try:
+            raw = base64.b64decode(v, validate=True)
+        except ValueError:
+            raw = b""
+        if base64.b64encode(raw).decode() != v:
+            raise ValueError(f"{name}: not strict base64")
+        return raw
+    if not isinstance(v, bytes):
+        raise ValueError(f"{name}: neither bytes nor a base64 string")
+    return v
+
+
 def _verify_rfc3161(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]:
     """SPEC §11 (v0.6): True only for a token `verified` against pinned certificates — `tsa_certs` of the caller (paths or
     bytes) when given, else the system CA bundle (/etc/ssl/certs/ca-certificates.crt; /etc/ssl/certs was the anchor `verify_with_openssl` used until 0.22.0). With
@@ -105,7 +122,8 @@ def _verify_rfc3161(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]
     import os
     from cryptovalid_tsa import verify_token
     _closed(att, ("token_der", "tsa_certs", "digest_data"))
-    token = att["token_der"]                       # bytes (DER del token RFC3161)
+    token = _octets(att, "token_der")
+    data = _octets(att, "digest_data") if "digest_data" in att else None
     digest = bytes.fromhex(digest_hex)
     bundle = "/etc/ssl/certs/ca-certificates.crt"
     pins = trust.get("tsa_certs") or ([bundle] if os.path.exists(bundle) else [])
@@ -115,9 +133,9 @@ def _verify_rfc3161(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]
     r = verify_token(token, digest, None, pins)
     if r["status"] != "verified":
         return False, note
-    if "digest_data" in att:
+    if data is not None:
         alg = r["tst_info"]["hash_algorithm"].replace("-", "_")
-        return hashlib.new(alg, att["digest_data"]).digest() == digest, note
+        return hashlib.new(alg, data).digest() == digest, note
     return True, note
 
 
@@ -199,18 +217,24 @@ except ImportError:   # python3 -m opencore.<module> from the parent directory
 @receipt_cli
 def main(argv=None):
     import sys
+    from cryptovalid_tsa import tsa_cert_arg
     p = Parser(prog="cryptovalid-heterogeneous",
                                 description="Verify a HETEROGENEOUS anchor (at least N independent trust domains).")
     p.add_argument("digest_sha3_hex")
-    p.add_argument("attestations_json", help="JSON file: list of attestations [{\"domain\": ...}, ...]")
+    p.add_argument("attestations_json", help="JSON file: list of attestations [{\"domain\": ...}, ...]; "
+                   "token_der and digest_data of rfc3161 are strict base64")
     p.add_argument("--min-domains", type=int, default=2)
     p.add_argument("--min-witnesses", type=int, help="Solana endpoints that must agree; without it the solana domain is not "
                    "established (an attestation can only raise it)")
     p.add_argument("--signer", help="Solana: the public key that must have paid for the transaction")
     p.add_argument("--rpc", action="append", help="Solana: an endpoint to read, repeatable (default: those of cryptovalid_solana)")
+    p.add_argument("--tsa-cert", action="append", metavar="PEM", type=tsa_cert_arg,
+                   help="RFC 3161: a TSA certificate, or a CA above it, repeatable (default: the CA bundle of this machine)")
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
     trust = {"solana": {k: v for k, v in (("min_witnesses", a.min_witnesses), ("expected_signer", a.signer), ("rpcs", a.rpc))
                         if v is not None}}
+    if a.tsa_cert:
+        trust["rfc3161"] = {"tsa_certs": a.tsa_cert}
     try:   # the caller's own error is exit 2, before the file is read
         verify_heterogeneous_anchor(a.digest_sha3_hex, [], a.min_domains, trust=trust)
     except ValueError as e:

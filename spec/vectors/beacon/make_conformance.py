@@ -8,7 +8,9 @@ files of nist/ (six pulses of NIST chain 2 and the beacon's certificate, 16/11/2
 is written by hand. The evidence packs are stamped by a TSA made on the spot with openssl (its CA certificate, the TSA
 certificate and the CRLs are committed, its private keys are not); the cases that reach a check behind the beacon's
 signature are re-signed with an RSA key made on the spot (certificate committed, key not); witness keys are derived from
-fixed labels. A new run gives other bytes for the packs and re-signed pulses and the same expected results. Needs
+fixed labels. A new run gives other bytes for the packs and re-signed pulses. The packs are stamped on the day of the run:
+more than 30 days after the pulses of nist/ (2026-11-16) the case `complete_record` no longer holds (`window_too_wide`,
+measured on 2026-12-25), so the committed cases are those of the run of 2026-11-16 and are not built again. Needs
 openssl and cryptography. Usage, from the repository root:
     python3 spec/vectors/beacon/make_conformance.py"""
 import base64

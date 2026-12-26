@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.23 (2026-12-25; v0.22 2026-12-25, v0.21 2026-12-23, v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.23 (2026-12-26; v0.22 2026-12-25, v0.21 2026-12-23, v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -485,10 +485,13 @@ to 100 signatures (§25 rule 1, code `envelope`); and §11 step 7 and §35 name 
 one call counts Ed25519 and Ed448 keys beside RSA keys. Not additive: a beacon certificate or a list signer whose RSA
 modulus is a prime, a power or has a small factor, whose e is 1 or outside 2^16 < e < 2^256, or whose key rule 6 does
 not list, is refused, and from 2029-01-01 so is an RSA key of fewer than 3000 bits (RSA-2048 included); a DSSE
-envelope of more than 100 signatures is refused; a token whose certificates hold more Ed25519 or Ed448 keys than the
-work of the call is `not_issued_by_pinned_tsa` (`not_read`). Every other input keeps its verdict. The ledger format
-(§2–§5) and its vectors do not change.
-v0.23 (2026-12-25, cryptovalid-opencore 0.34.0) gives a form to every member of the pack manifest (§10, "Forms of the
+envelope of more than 100 signatures is refused; a token whose certificates hold more keys than the work of one call,
+which Ed25519 and Ed448 keys now take beside the RSA keys (§11 step 7: 16 RSA keys of 4096 bits and one Ed25519 key
+are over it, measured on 2026-12-25), is `not_issued_by_pinned_tsa` (`not_read`). Every other input keeps its verdict.
+The ledger format (§2–§5) and its vectors do not change.
+The first released version that has v0.20 to v0.23 is cryptovalid-opencore 0.34.0: 0.33.0 was tagged and never released,
+0.33.1 was neither tagged nor released. What this text says was measured on one of them was measured on its commit.
+v0.23 (2026-12-26, cryptovalid-opencore 0.34.0) gives a form to every member of the pack manifest (§10, "Forms of the
 manifest"), refuses NaN, Infinity and -Infinity in every JSON text (§30), closes the options of a library call (§17
 rule 6), says which witnesses are the log, or one another (§16 rules 6 and 7), and takes every trust parameter from the
 caller (§17 rule 7); and an element that cannot be read leaves a trace in the result (§17 rule 8). Not additive: a manifest whose
@@ -497,7 +500,8 @@ form, or whose `signatures_ok`, `signers`, `pq_status` or `pq_signers` has anoth
 unknown option of the JS `verifyLedger` is a `TypeError`; a witness key with the name or the public key of the log, and
 one public key under two witness names, are refused before a signature is read; an SLH-DSA anchor verified without a pin
 is not `valid` (§24 rule 4), and an attestation counts in `cryptovalid_heterogeneous` only under the threshold, the
-endpoints and the certificates of the caller; an archive with an unsealed segment that cannot be opened is not `ok`, a
+endpoints and the certificates of the caller (its `token_der` may be base64, so the command can check a timestamp:
+additive); an archive with an unsealed segment that cannot be opened is not `ok`, a
 Cedulon ledger whose `control` is neither halt nor resume is `INVALID`, a token of a trusted-list service that cannot be
 read is `indeterminate` instead of `not_qualified`. The ledger format (§2–§5) and its vectors do not change.
 
@@ -569,7 +573,7 @@ member is `format_unsupported`, not `unknown_member`). The other fields of a ref
 `manifest_ok`, `ledgers_ok` false): a reader of those fields alone sees a failure, and must read `admission` to tell a
 refusal from tampering.
 
-**Forms of the manifest** (v0.23, 2026-12-25). Each member below has the form `build_pack` has given it in every release
+**Forms of the manifest** (v0.23, 2026-12-26). Each member below has the form `build_pack` has given it in every release
 since 0.9.0, in formats 1.1 and 1.2. A member of the first two rows that is absent is `manifest_missing_member: <member>`;
 a member of any row in another form is `manifest_bad_type: <member> must be <form>`; both are of class `malformed`.
 
@@ -1280,11 +1284,11 @@ Rules (NORMATIVE since v0.8):
    FiloSottile/torchwood @ 1c05157 goes further: it refuses every ML-DSA-44 cosignature, signed or verified, on a
    checkpoint with extension lines ("Unsigned extension lines are dangerous", `cosignature.go`); this rule refuses
    only a checkpoint whose extension lines no log signature covers.
-6. **A witness does not have the name of the log** (v0.23, 2026-12-25). A witness key whose name is the name of a trusted
+6. **A witness does not have the name of the log** (v0.23, 2026-12-26). A witness key whose name is the name of a trusted
    log key, or the origin of the checkpoint the caller expects, is refused (`NoteError`) before any signature is read; a
    witness whose own name is that of a log it trusts, or of a checkpoint it is asked to cosign, refuses too
    (`WitnessService` at start-up, `witness_cosign` before it writes its state).
-7. **One public key is one witness, and never the log's** (v0.23, 2026-12-25). For the relying party, a witness key whose
+7. **One public key is one witness, and never the log's** (v0.23, 2026-12-26). For the relying party, a witness key whose
    public key is that of a trusted log key, and two witness keys of different names with one public key, are refused
    (`NoteError`) before any signature is read. Two keys of one name are one witness, and one key given twice is one key,
    as before.
@@ -1344,14 +1348,14 @@ of this section.
    parameters of the Go and Java libraries (the zero string).
 5. **A tool argument is one the tool takes.** The MCP server (`cryptovalid_mcp.py`) refuses an argument outside a
    tool's input schema (JSON-RPC `-32602`; the schemas say `additionalProperties: false`): until 0.25.0 it was dropped.
-6. **An option of a library call is one the function has** (v0.23, 2026-12-25). `verifyLedger(text, options)` of the JS
+6. **An option of a library call is one the function has** (v0.23, 2026-12-26). `verifyLedger(text, options)` of the JS
    verifier refuses with a `TypeError`, before it reads the ledger, an options argument that is not an object and a name
    it does not have, own or inherited, naming it and the options it takes. Measured on 0.33.1: `trustedPubKey` (for
    `trustedPubkey`) without a tip, and `requireSignature`, which does not exist, were dropped and the verdict was PASS;
    `trustedPubkey` there is FAIL. The other verifiers take named parameters or fields, which the language checks. The
    same rule holds for two JSON arguments of the reference: the `deployment` of `eidas_ledger_check.py` (`ValueError`)
    and each attestation of `cryptovalid_heterogeneous.py` (the attestation is not verified, its `note` says why).
-7. **A trust parameter is the caller's** (v0.23, 2026-12-25). A threshold, an endpoint that is read as the source, a
+7. **A trust parameter is the caller's** (v0.23, 2026-12-26). A threshold, an endpoint that is read as the source, a
    trust certificate, a key or a property that decides a check comes from the caller. The same parameter inside the
    document under verification can only make the check stricter; where the caller gives none and the module has no value
    of its own, the result says that the point is not established, and is not positive on the document's word.
@@ -1363,6 +1367,12 @@ of this section.
      machine that verifies; those an attestation names are not used, and its `note` says so. An `expected_signer` of
      the attestation that differs from the caller's fails; alone it is applied, and the `note` says that the attestation
      named it. `min_domains` is an integer of at least 1 (`ValueError`; 0 was ok with nothing verified).
+     In JSON the `token_der` and the `digest_data` of an `rfc3161` attestation are strings of base64 (RFC 4648 §4: the
+     standard alphabet, padded, no other character, the unused bits zero), the one form that encodes the octets; the
+     library takes the octets too, any other value is an error of that attestation. `token_der` is a TimeStampToken or a
+     granted TimeStampResp in DER, as in §11. The command gives the caller's part of `trust` with `--min-witnesses`,
+     `--signer`, `--rpc` and `--tsa-cert` (PEM, repeatable). Until v0.22 the command had no form for the token: the
+     string was given to the check as it was, and no `rfc3161` attestation verified there.
    - `omega-slhdsa-anchor-v2`: §24 rule 4.
    - The experimental CLDMA attestations: whether the numerator is bounded by the denominator (`num_le_den`) is the
      caller's argument or the property the verifier knows of the metric; the attestation's own `num_le_den: true` adds
@@ -1370,7 +1380,7 @@ of this section.
 
    Measured on 0.33.1 on 2026-12-25: an attestation with `min_witnesses` 1 and its own endpoint, one with its own TSA
    certificate, and a confidential `PAR30` attestation of 200 % that says `num_le_den: false`, were accepted.
-8. **An element that cannot be read leaves a trace** (v0.23, 2026-12-25). A reader that selects elements by their type
+8. **An element that cannot be read leaves a trace** (v0.23, 2026-12-26). A reader that selects elements by their type
    (kind, profile, status, action) does not pass over one whose type, or whose value it needs, cannot be read: the result
    names or counts it, or the document is refused. Where the specification of a format written by others says that an
    unknown element is ignored (RFC 7517 §5, signed-note, DSSE), it is ignored and the report lists it.
@@ -3092,7 +3102,7 @@ and 3.11, 9 998 under 3.12, 9 999 under 3.13, 65 168 under 3.14; fewer inside a 
 the scan, which reads characters. A format with a lower bound
 of its own (Cedulon: 500) keeps it.
 
-NaN, Infinity and -Infinity are refused in the same texts (v0.23, 2026-12-25): RFC 8259 §6, "Numeric values that cannot be
+NaN, Infinity and -Infinity are refused in the same texts (v0.23, 2026-12-26): RFC 8259 §6, "Numeric values that cannot be
 represented in the grammar below (such as Infinity and NaN) are not permitted." Python's `json.loads` reads them; until
 0.33.1 so did every reader that had no rule of its own, the pack manifest included.
 

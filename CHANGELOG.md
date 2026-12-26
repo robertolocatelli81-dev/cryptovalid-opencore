@@ -4,10 +4,58 @@
 Release notes and assets: [GitHub Releases](https://github.com/robertolocatelli81-dev/cryptovalid-opencore/releases).
 Until 0.22.0 the history was written in README.md; on 2026-11-12 those sections were moved here unchanged (headings
 one level down), under the release that shipped them. Dates in the moved headings are the authors' dates; the date
-next to each version is the date of its git tag. Where these sections call a review or a red-team "independent", it was
+next to each version is the date of its git tag (0.33.1 was never tagged: its date is that of its text). Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.34.0 (2026-12-25): security, verdicts change — every member of the pack manifest has a form and NaN is not JSON; the options of the JavaScript `verifyLedger` are closed; the log is not its own witness (SPEC v0.23)
+## 0.34.0 (2026-12-26): security, verdicts change — every member of the pack manifest has a form and NaN is not JSON; the options of the JavaScript `verifyLedger` are closed; the log is not its own witness (SPEC v0.23)
+
+The version released before this one is 0.32.0. **v0.33.0 was tagged and never released; 0.33.1 was neither tagged nor
+released** (read on 2026-12-26: the latest GitHub Release and the latest version on PyPI are 0.32.0, the latest tag is
+v0.33.0). What their sections below describe is released for the first time here.
+
+### From 0.32.0 to 0.34.0
+
+**What a caller must change.**
+
+- `cryptovalid_heterogeneous`, domain `solana`: give `min_witnesses` (`trust={"solana": {"min_witnesses": N}}`, command
+  `--min-witnesses N`); without it the domain does not count. Endpoints, signer and TSA certificates are yours too
+  (`trust`; `--rpc`, `--signer`, `--tsa-cert`), not the attestation's.
+- `cryptovalid_slhdsa.verify_anchor`: give `pub`; without it the answer is `valid: false`, code `not_pinned`.
+- JavaScript `verifyLedger(text, options)`: an option it does not have is a `TypeError`; it was dropped.
+- Pack manifest: a member that is absent or has another form, and NaN or Infinity in any JSON text, are refused. A pack
+  written by `build_pack` of any release is not touched (measured on the 48 tags, below).
+- Witnesses: remove from your list a key with the log's name or the log's public key, and a public key given under two
+  names: such a list is a `NoteError`. An endpoint given twice counts once.
+- RFC 3161: a token whose path holds an RSA key under 1900 bits (under 3000 from 2029-01-01), secp256k1, DSA or RSA with
+  e = 3 is refused, and so is a token pinned under a file with a PEM block that is not a certificate. The pinned beacon
+  certificate and the signer of a trusted list are judged by the same rule.
+- Ed25519: a trusted key of small or mixed order, or not decodable, is refused wherever the caller gives one. A DSSE
+  envelope of more than 100 signatures is refused.
+- `fundcert_canonical`: a CSV without the declared columns and an N-PORT without its totals are a `ValueError`; an N-CSR
+  row that is not one name, a quantity and a value is in `skipped`.
+
+**Security defects of 0.32.0 closed here.** The versions are the release tags on which each was measured, every tag of the
+range up to 0.32.0, the last one released (on 2026-12-22 for the first row, on 2026-12-25 and 26 for the others).
+
+| Defect | Affected | Section |
+|---|---|---|
+| A signature anyone can make is accepted under a trusted Ed25519 key of small or mixed order, or with an R of small order | JWS from 0.10.0, SCITT and checkpoint from 0.14.0, Acta from 0.15.0, COSE receipts, APS and Cedulon from 0.17.0, DSSE and composite from 0.29.0, to 0.32.0 | 0.33.0 |
+| RFC 3161: a chain under a pinned CA whose key anyone signs under (Ed25519 key of small order, prime RSA modulus) is `verified` | 0.23.0 to 0.32.0 | 0.33.0 |
+| RFC 3161: a CRL forged under a pinned CA with a prime RSA modulus gives `not_revoked` | 0.26.0 to 0.32.0 | 0.33.0 |
+| RFC 3161: a path through an RSA-1024 key is `verified` | 0.23.0 to 0.32.0 | 0.33.0 |
+| A pinned beacon certificate, or the signer of a trusted list, with a prime RSA modulus is taken | beacon from 0.26.0, list from 0.28.0, to 0.32.0 | 0.33.1 |
+| Pack manifest: NaN, a value of another type or an absent member is `valid: true` | 0.9.0 to 0.32.0 | 0.34.0 |
+| JavaScript `verifyLedger`: a misspelt option is dropped, `trustedPubkey` included | 0.9.0 to 0.32.0 | 0.34.0 |
+| The log, or one key under two names, counts as independent witnesses | 0.14.0 to 0.32.0 | 0.34.0 |
+| Heterogeneous anchor: the attestation chooses its threshold and its endpoints, a misspelt `expected_signer` is dropped; it chooses its TSA certificate | from 0.9.0, TSA certificate from 0.23.0, to 0.32.0 | 0.34.0 |
+| An SLH-DSA anchor is valid under the key it carries | 0.29.0 to 0.32.0 | 0.34.0 |
+| CLDMA: the attestation switches off the bound of its own metric | 0.9.0 to 0.32.0 | 0.34.0 |
+| An archive with an unsealed segment that cannot be opened is `ok: true` | 0.27.0 to 0.32.0 | 0.34.0 |
+| Cedulon: a halt that cannot be read opens no halt window | 0.17.0 to 0.32.0 | 0.34.0 |
+| Solana anchor: one endpoint given twice is two witnesses | 0.9.0 to 0.32.0 | 0.34.0 |
+| Holdings (CSV, N-PORT, N-CSR): a row is dropped in silence; N-CSR: a value, or a total, is read as a quantity | 0.9.0 to 0.32.0 | 0.34.0 |
+
+### Changes of 0.34.0
 
 A minor version, not a patch: SPEC §6 raises the minor for a breaking change before 1.0, and inputs that were accepted are
 refused. The verdicts below were measured on 2026-12-25 on every release tag from v0.9.0 (the first) to v0.33.0 and on 0.33.1.
@@ -38,22 +86,27 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
   refuses to run or cosign under the name of the log. This is the policy of this format: the C2SP texts allow the
   same string to be a log origin and a cosigner name and do not say whether a relying party counts it (§16 quotes both
   sides). A caller who lists such a key must remove it from the list; the note itself stays valid.
-- **Security: a trust parameter is the caller's, never the document's (SPEC v0.23 §17 rule 7).** Measured on 0.33.1:
+- **Security: a trust parameter is the caller's, never the document's (SPEC v0.23 §17 rule 7; affected versions in the table
+  above).** Measured on 0.33.1:
   - `cryptovalid_heterogeneous.py`: the attestation chose its own `min_witnesses`, the endpoints it was read from and the
     certificates its timestamp was checked against, so an attestation with its own endpoint, or its own TSA certificate,
     counted as a verified domain. They come from the new argument `trust` (command: `--min-witnesses`, `--signer`, `--rpc`)
     or from the defaults of the machine that verifies; the attestation can raise the threshold and restrict the signer.
     **A caller of the `solana` domain must now give `min_witnesses`**: without it the domain is in `not_established` and
     does not count. `min_domains` 0 (ok with nothing verified) is a `ValueError`.
+  - The command `cryptovalid_heterogeneous.py` can check a timestamp: `token_der` and `digest_data` of an `rfc3161`
+    attestation are strict base64 in JSON, and `--tsa-cert` gives the caller's certificates. Until 0.33.1 the string was
+    passed on as it was and that domain never verified from the command. Tested with the tokens of freetsa.org and
+    timestamp.digicert.com of `spec/vectors/rfc3161`, each verified under its own certificate and refused under the other's.
   - `cryptovalid_slhdsa.verify_anchor` without a pin answered `valid: true` under the key the anchor carries, which anyone
     can make: it is `valid: false`, code `not_pinned`, when the signature verifies (SPEC §24 rule 4). **Pass `pub`.**
   - `cldma_confidential.verify_total_opening` took from the attestation whether the numerator is bounded by the
     denominator: a `PAR30` of 200 % that said `num_le_den: false` was ok. The caller's `num_le_den` or the property this
     verifier knows of the metric decides, here and in `committed_attestation.verify_metric_consistency`; the attestation
     can only add the check, and `num_le_den_established` is false when nobody but the attestation spoke against it.
-  - `test_caller_trust_20261225.py`: 12 tests.
-- **Security: an element that cannot be read leaves a trace (SPEC v0.23 §17 rule 8).** Measured on 0.33.1, each of these was
-  passed over and the result did not say so:
+  - `test_caller_trust_20261225.py`: 14 tests.
+- **Security: an element that cannot be read leaves a trace (SPEC v0.23 §17 rule 8; affected versions in the table above).**
+  Measured on 0.33.1, each of these was passed over and the result did not say so:
   - `cryptovalid_ingest.verify_archive`: an unsealed segment that is there and cannot be opened left the archive `ok: true`.
     It is `unsealed_segment_chain_fail`.
   - `cryptovalid_cedulon.py`: a signed `control` that is neither halt nor resume (`{"action": "HALT"}`, a string, no
@@ -67,10 +120,19 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
   - `fundcert_canonical.py`: the CSV, N-PORT and N-CSR readers dropped a row without an identifier or with a quantity that is
     not a number, without `skipped`; two files that differ in such a row gave "SAME DIGEST" and no alert. A CSV without the
     declared columns, and an N-PORT without its totals (the identity 0 - 0 = 0 held), are a `ValueError`.
+  - `fundcert_canonical.parse_ncsr_soi` took as the quantity the first integer after the last cell with letters: 300 of
+    `Beta | 1,234.5 | 300`, where 300 is the value, and the value of every row of totals. A row is a position now only when
+    it has one reading (one name, then a quantity and a value; a coupon and a maturity may stand between); any other is in
+    `skipped`, with an alert when it holds a number. Measured on 2026-12-26 on three reports of Vanguard funds from SEC EDGAR
+    (22 funds, accession numbers in `spec/SPEC_FUNDCERT_CANONICAL.md`): of the 48490 positions 0.33.1 reads, 209 are not
+    holdings (76 totals, 133 rows of futures, swaps and other derivatives) and 4 have `Perpetual` for a name; they are
+    gone, and 181 holdings that 0.33.1 dropped or misnamed are read (companies with "Market" or "Value" in the name, and
+    those 4). The rows left out raise the alert on each of the 22 funds: it says that a row was not read as a holding, not
+    that a holding is missing.
   - `cryptovalid_witness.py` counts the unreadable lines of its own history in a refusal without proof;
     `cryptovalid_heterogeneous.py` reports an attestation that is not an object instead of a traceback; the Rust and Swift
     verifiers, whose verdict was already FAIL, say why (`parse_errors`, `idx_failures`).
-  - `test_unreadable_elements_20261225.py`: 17 tests.
+  - `test_unreadable_elements_20261225.py`: 19 tests.
 - **One endpoint given twice is one witness.** `cryptovalid_solana.verify_solana_anchor` (`min_witnesses`) and
   `cryptovalid_pruning_probe.probe_retention` counted a URL listed twice as two. Two URLs of one provider are still two.
 - **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 40 values, against an oracle written from
@@ -80,9 +142,10 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
 - **Not checked, as before:** whether what these members say is true. A manifest may say `signatures_ok: true` of an unsigned
   ledger; the states of the receipt come from the files.
 
-## 0.33.1 (2026-12-25): security, verdicts change — the common core 0.9.1 bounds the work of the EdDSA keys of a token; the pinned beacon certificate and the signer of a trusted list are judged by rule 6 of the core; an Ed25519 key is checked once per input, and a DSSE envelope holds at most 100 signatures (SPEC v0.22)
+## 0.33.1 (2026-12-25, not tagged, not released: in 0.34.0): security, verdicts change — the common core 0.9.1 bounds the work of the EdDSA keys of a token; the pinned beacon certificate and the signer of a trusted list are judged by rule 6 of the core; an Ed25519 key is checked once per input, and a DSSE envelope holds at most 100 signatures (SPEC v0.22)
 
-This is the release of the work of 0.33.0 and of the defects below. **v0.33.0 was tagged
+0.33.1 (commit 130c328) was to be the release of the work of 0.33.0 and of the defects below; it was never tagged nor
+released, and 0.34.0 takes its place. **v0.33.0 was tagged
 (3e238a6, its tag pushed to GitHub on 2026-12-25) but never released**: no GitHub Release and no upload to PyPI
 (checked on 2026-12-25: the latest release and the latest PyPI version are 0.32.0). It was stopped before its release
 because the copy of the common core it carries, omega-nucleo-comune 0.9.0, checked the points of Ed25519 and Ed448
@@ -121,14 +184,18 @@ on 2026-12-25, Python 3.11). Everything 0.33.0 lists below is in 0.33.1.
   5000 receipts (2.6 MB) 8.8 s, `cryptovalid_dsse.verify_envelope` with 20000 copies of one signature (2.0 MB) 33.5 s.
   Now `ed25519_order.key_problem` and `strict_problem` keep the core's answer for each key of 32 octets for the
   process (at most 4096, `KEYS_KEPT`; the answers are the core's, compared on keys and signatures of every shape in
-  `test_ed25519_key_once_20261225.py`): 2.1 s, 2.0 s and 1.6 s, the key checked once (measured the same day). Each
+  `test_ed25519_key_once_20261225.py`): 2.1 s, 2.0 s and 1.6 s, the key checked once (measured the same day). The
+  kept answers are not given to the core (corrected in 0.34.0), whose `strict_problem` looks a key up and then reads it:
+  with two threads, one of them giving new keys, that raised `KeyError` when the answers were emptied in between (seen
+  on 2026-12-25 on 130c328 with `KEYS_KEPT` set to 4 and a switch interval of 10 µs; a test holds the case). Each
   signature of a DSSE envelope is checked with every key given and DSSE v1.0.2 sets no number of signatures
   (protocol.md and envelope.md read on 2026-12-25 at the tag v1.0.2, the same text as `master`): an envelope of more
   than 100 signatures is now code `envelope`, before any is decoded (100 is the bound this tree applies to the
-  signature lines of a signed note). Of the 11 modules that call `ed25519_order` directly, the others check one key and
-  one signature per call (`cryptovalid_aps`, `cryptovalid_composite`, `cryptovalid_jws`, `cryptovalid_tip`,
-  `cryptovalid_receipt`, `cryptovalid_ingest` per segment) or at most 100 signature lines
-  (`cryptovalid_checkpoint`, which stops at the first known key that fails). `test_ed25519_key_once_20261225.py`
+  signature lines of a signed note). Of the 11 modules that import `ed25519_order`, five more check one key and one
+  signature per call (`cryptovalid_aps`, `cryptovalid_composite`, `cryptovalid_jws`, `cryptovalid_tip`,
+  `cryptovalid_receipt`), `cryptovalid_checkpoint` at most 100 signature lines (it stops at the first known key that
+  fails), and `signer.py` is under "Not in this release" below; `cryptovalid_ingest` reaches the check through
+  `signer.py`, one key and one signature per segment. `test_ed25519_key_once_20261225.py`
   counts the core's key checks of acta, cedulon, scitt and DSSE (1 per trusted key) and the bound of DSSE on its two
   sides; on 3e238a6 5 of its 8 tests fail (80, 61, 83 and 40 key checks).
 - **Tests do not change their answer on 2029-01-01.** In a copy of the tree whose beacon, list and TSA checks judge
@@ -154,7 +221,7 @@ on 2026-12-25, Python 3.11). Everything 0.33.0 lists below is in 0.33.1.
   per entry (5000 entries, 2.5 MB: 8.6 s, measured on 2026-12-25): not changed here; the same holds for the key
   caches of the Java and JavaScript verifiers, which have no bound.
 
-## 0.33.0 (2026-12-25): security, verdicts change — every Ed25519 verification under a key the caller gives refuses a key of small or mixed order and an R of small order (SPEC v0.20 §35); an RFC 3161 chain gives openssl no certificate whose key anyone signs under, and no CRL is read under one, and a token established only through a key outside the sizes of rule 6 on the day of the check is refused (SPEC v0.21 §11)
+## 0.33.0 (2026-12-25, tagged, never released: in 0.34.0): security, verdicts change — every Ed25519 verification under a key the caller gives refuses a key of small or mixed order and an R of small order (SPEC v0.20 §35); an RFC 3161 chain gives openssl no certificate whose key anyone signs under, and no CRL is read under one, and a token established only through a key outside the sizes of rule 6 on the day of the check is refused (SPEC v0.21 §11)
 
 - **Security: an Ed25519 key of small order verified a fixed signature on any message (SPEC v0.20 §35).** A relying
   party that trusts such a key accepts forgeries: with the key `01 00 … 00` (the neutral point) the signature

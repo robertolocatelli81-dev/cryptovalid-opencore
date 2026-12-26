@@ -26,12 +26,6 @@ KEYS_KEPT = 4096
 _KEYS: dict = {}
 
 
-def _cache():
-    if len(_KEYS) >= KEYS_KEPT:
-        _KEYS.clear()
-    return _KEYS
-
-
 def key_problem(pub):
     """the core's key_problem; a key of 32 octets is computed once"""
     if isinstance(pub, (bytes, bytearray)) and len(pub) == 32:
@@ -40,7 +34,9 @@ def key_problem(pub):
             return _KEYS[k]
         except KeyError:
             why = _core.key_problem(k)
-            _cache()[k] = why
+            if len(_KEYS) >= KEYS_KEPT:
+                _KEYS.clear()
+            _KEYS[k] = why
             return why
     return _core.key_problem(pub)
 
@@ -48,5 +44,7 @@ def key_problem(pub):
 def strict_problem(pub, sig, key_cache=None):
     """the core's strict_problem; without a key_cache of the caller, a key of 32 octets is computed once"""
     if key_cache is None and isinstance(pub, (bytes, bytearray)) and len(pub) == 32:
-        key_cache = _cache()
+        # the core's two steps, with key_problem above: _KEYS is read and written here only, one step at a time. Given
+        # to the core, which looks a key up and then reads it, it raised KeyError when another thread emptied it in between
+        return key_problem(pub) or _core.r_problem(sig)
     return _core.strict_problem(pub, sig, key_cache)

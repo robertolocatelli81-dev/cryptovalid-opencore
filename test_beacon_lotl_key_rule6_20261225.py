@@ -115,6 +115,20 @@ class Beacon(unittest.TestCase):
     def test_rsa3072_in_2029(self):
         self.assert_accepted(rsa.generate_private_key(65537, 3072), day2029=True)
 
+    def test_day_is_utc(self):
+        """one second into 2029 in UTC on a machine at UTC-1, whose local day is still 2028-12-31: refused"""
+        class Local(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                t = datetime(2029, 1, 1, 0, 0, 1, tzinfo=timezone.utc)
+                return t.astimezone(tz) if tz is not None else t.astimezone(timezone(timedelta(hours=-1))).replace(tzinfo=None)
+        B, beacon, p, q, pem = self.run_with(rsa.generate_private_key(65537, 2048))
+        with mock.patch.object(B, "datetime", Local):
+            with self.assertRaises(B.Invalid) as cm:
+                B.check_pulses(beacon, p, q, [pem])
+        self.assertEqual(cm.exception.reason, "certificate_key_not_supported")
+        self.assertIn("its key is not admitted", str(cm.exception))
+
 
 @unittest.skipUnless(HAVE_CRYPTO, "needs cryptography")
 class Lotl(unittest.TestCase):
