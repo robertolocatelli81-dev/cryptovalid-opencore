@@ -80,7 +80,7 @@ range up to 0.32.0, the last one released (on 2026-12-22 for the first row, on 2
 | `build_pack` with a pinned post-quantum key: the pack is written of a ledger that is not signed, or that has Ed25519 signatures alone and a blank first line | 0.12.0 to 0.32.0 | 0.34.0 |
 | Vaara receipts, RS256 (experimental): a receipt under a key with a prime modulus, signed without the private key, or under an RSA-1024 key, is `ok` | 0.17.0 to 0.32.0 | 0.34.0 |
 | Go `cvappend -tipkey ""`: the entry is appended, the tip is not signed, exit 0 | 0.11.0 to 0.32.0 | 0.34.0 |
-| An option given twice keeps one value and drops the other: 127 options of the Python commands, `--algo` in Rust, `--algo` and `--pubkey` in Swift, `-tipkey` of Go `cvappend` | 0.9.0 to 0.32.0 (`cvappend` from 0.11.0) | 0.34.0 |
+| An option given twice keeps one value and drops the other: 124 of the 147 options of the Python commands that take one value or one list in 0.32.0 (32 of 32 in 0.9.0), `--algo` in Rust, `--algo` and `--pubkey` in Swift, `-tipkey` of Go `cvappend` | 0.9.0 to 0.32.0 (`cvappend` from 0.11.0) | 0.34.0 |
 | Holdings (CSV, N-PORT, N-CSR): a row is dropped in silence; N-CSR: a value, or a total, is read as a quantity | 0.9.0 to 0.32.0 | 0.34.0 |
 
 ### Changes of 0.34.0
@@ -189,7 +189,7 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     a ledger does not verify, wrote the pack of a ledger not signed at all, and of one with Ed25519 signatures alone
     and a blank first line: only the first line was asked for a signature. `verify_pack` with the same keys refused both packs.
   - 69 of the 71 parsers took an option by a prefix of its name.
-  - 127 of the 150 options that take one value or one list kept the last of two: `signer verify --pubkey <B> --pubkey <A>`
+  - Before this change 127 of the 150 options that take one value or one list kept the last of two (in 0.32.0, 124 of 147): `signer verify --pubkey <B> --pubkey <A>`
     checked A alone, exit 0. The other 23 were already refused, and each of the 150 is now.
     `--algo` of the Rust verifier (up to 0.15.0 the first value won, then the last), `--algo` and `--pubkey` of the Swift one
     (read in its source, not run) and `cvappend -tipkey` dropped one of two as well; the JavaScript `--conformance` dropped a second directory. All are exit 2 now. A `--lotl-ms` or `--ms`

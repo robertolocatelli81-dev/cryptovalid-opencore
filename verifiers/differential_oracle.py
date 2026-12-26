@@ -753,10 +753,11 @@ def main():
                      # NEMESIS 12/10/2026: --algo outside the two profiles (JS and Rust hashed SHA-256 and reported "algorithm":
                      # "foo"); only the four CLIs that have --algo take part (Go and Java auto-detect only)
                      "cli-algo-unknown": ["--algo", "foo"], "cli-algo-uppercase": ["--algo", "SHA256"],
-                     # 26/12/2026, SPEC §17 rule 9: the last of two won in Rust and Swift (each case goes to the CLIs with that flag)
+                     # 26/12/2026, SPEC §17 rule 9: the last of two won in Rust and Swift (each case goes to the CLIs with that flag: the
+                     # Python verifier has no --pubkey, and would answer usage to one as to two)
                      "cli-algo-twice": ["--algo", "sha256"] * 2, "cli-pubkey-twice": ["--pubkey", "ab" * 32] * 2}
         only = {"cli-algo-unknown": {"python", "js", "rust", "swift"}, "cli-algo-uppercase": {"python", "js", "rust", "swift"},
-                "cli-algo-twice": {"python", "js", "rust", "swift"}, "cli-pubkey-twice": {"python", "js", "go", "java", "swift"}}
+                "cli-algo-twice": {"python", "js", "rust", "swift"}, "cli-pubkey-twice": {"js", "go", "java", "swift"}}
         n_cli = len(cli_cases)
         for name, extra in cli_cases.items():
             row = {}

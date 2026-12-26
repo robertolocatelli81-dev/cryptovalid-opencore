@@ -2274,7 +2274,8 @@ are its own.
     segment (`.tip.json`), where the writer keeps one, is checked by `cryptovalid_tip`, not by this verifier.
 11. **Member states of the trusted lists are two ASCII letters.** `lotl_member_states` (the library parameter,
     `--lotl-ms`, the MCP argument) is `None`, or a list, tuple or set whose members are strings of exactly two ASCII
-    letters, read without case; an empty one means every member state, as before. Anything else — a bare string, a
+    letters, read without case; an empty one is a `ValueError` from v0.23 (§17 rule 9: until 0.33.1 it meant every member
+    state). Anything else — a bare string, a
     code of another length, a path separator, white space, a member that is not a string — is a `ValueError` before
     any file or network is touched, in `verify_archive` whether or not `lotl_check` is set, and in `Ingestor`. The
     codes name the cache file of the trusted-list fingerprints (`~/.cache/cryptovalid/lotl_<codes>.json`): until

@@ -232,6 +232,12 @@ class WhatWasLeftOut(unittest.TestCase):
             self.assertIn("--lotl-ms needs --lotl", err)
             with tempfile.TemporaryDirectory() as d:       # with --lotl it is taken: an empty folder is judged, exit 1
                 self.assertEqual(main(module, *[d if x == HERE else x for x in argv], "--lotl", "--lotl-ms", "IT")[0], 1)
+        for given in ("ES,IT", "ES, IT", " ES ,IT "):      # the report takes one value, the codes between commas
+            with mock.patch.object(REP, "generate_report", return_value={"valid": True}) as made:
+                self.assertEqual(main(REP, HERE, "--lotl", "--lotl-ms", given)[0], 0, given)
+            self.assertEqual(made.call_args.kwargs["lotl_ms"], ["ES", "IT"], given)
+        for bad in ("ES,", ",IT", "ES,,IT", "ES;IT", "ES IT"):
+            self.assertEqual(main(REP, HERE, "--lotl", "--lotl-ms", bad)[0], 2, bad)
 
     def test_the_member_states_in_the_library(self):
         with mock.patch.object(L, "_get", side_effect=AssertionError("the network")):
