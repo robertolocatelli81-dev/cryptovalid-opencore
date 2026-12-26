@@ -415,14 +415,16 @@ final class CLIFamilyTests: XCTestCase {
 
     func testCLIGrammarFamily() throws {
         let v = try write(validEntry("1"))
-        for good in [[v], [v, "--algo", "sha256"], [v, "--algo", "sha3_256", "--algo", "sha256"], [v, "--pubkey", "ab"],
+        for good in [[v], [v, "--algo", "sha256"], [v, "--pubkey", "ab"],
                      [v, "--algo", "sha256", "--pubkey", "ab"]] {
             let r = try run(good)
-            XCTAssertEqual(r.code, (good.contains("sha3_256") && good.last == "sha3_256") || good.contains("--pubkey") ? 1 : 0, "\(good)")   // --pubkey on an unsigned ledger: a verdict, FAIL
+            XCTAssertEqual(r.code, good.contains("--pubkey") ? 1 : 0, "\(good)")   // --pubkey on an unsigned ledger: a verdict, FAIL
             XCTAssertNotNil(verdict(r.out), "\(good)")
         }
         var usageForms: [[String]] = [[], ["--algo", "sha256"], ["-"], ["--"], [v, v], [v, "x"], [v, "-"], [v, "--"],
-                                      [v, "--algo=sha256"], [v, "--ALGO", "sha256"], [v, "--alg", "sha256"], [v, "-algo", "sha256"]]
+                                      [v, "--algo=sha256"], [v, "--ALGO", "sha256"], [v, "--alg", "sha256"], [v, "-algo", "sha256"],
+                                      [v, "--algo", "sha3_256", "--algo", "sha256"], [v, "--algo", "sha256", "--algo", "sha256"],   // given twice: 0.34.0, until then the last won
+                                      [v, "--pubkey", "ab", "--pubkey", "ab"], [v, "--pubkey", "ab", "--algo", "sha256", "--pubkey", "ab"]]
         for flag in ["--algo", "--pubkey"] {
             usageForms += [[v, flag], [v, flag, ""], [v, flag, "-x"], [v, flag, "--algo"], [v, flag, "--pubkey"]]
         }
