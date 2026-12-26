@@ -255,7 +255,7 @@ func TestStdinPastALineIsRefused(t *testing.T) {
 }
 
 // SPEC §17 rule 9 (2026-12-26): `cvappend -tipkey ""` (an unset variable) appended without signing the tip, exit 0; a second
-// JSON value on stdin and a third argument were dropped. Exit 2 now, and nothing is appended.
+// JSON value on stdin and a third argument were dropped, and so was the first of two -tipkey. Exit 2 now, and nothing is appended.
 func TestWhatIsNotDoneIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	seed := filepath.Join(dir, "seed.hex")
@@ -267,6 +267,7 @@ func TestWhatIsNotDoneIsRefused(t *testing.T) {
 		code        int
 	}{
 		{"-tipkey\n\nL", `{}`, 2}, {"-tipkey=\nL", `{}`, 2}, {"-tipkey=--\nL", `{}`, 2}, {"-tipkey\n-x\nL", `{}`, 2},
+		{"-tipkey\nS\n-tipkey\nS\nL", `{}`, 2},
 		{"L\n2026-10-12T00:00:00Z\nx", `{}`, 2}, {"L\n", `{}`, 2}, {"L", `{"a":1}{"b":2}`, 2}, {"L", `{} x`, 2},
 		{"L", "{} \n", 0}, {"-tipkey\nS\nL", `{}`, 0},
 	} {

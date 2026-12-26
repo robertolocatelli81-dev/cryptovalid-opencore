@@ -113,8 +113,8 @@ fn main() {
             "--algo" => {
                 match args.get(i + 1) {
                     // only the two profiles (argparse choices in the reference): "foo" was hashed as SHA-256 and printed, unescaped,
-                    // as "algorithm" in the receipt (NEMESIS 12/10/2026)
-                    Some(v) if v == "sha256" || v == "sha3_256" => { algo = Some(v.as_str()); i += 2; }
+                    // as "algorithm" in the receipt (NEMESIS 12/10/2026). Given twice: usage, the last won until 0.33.1 (SPEC §17 rule 9)
+                    Some(v) if algo.is_none() && (v == "sha256" || v == "sha3_256") => { algo = Some(v.as_str()); i += 2; }
                     _ => usage(),
                 }
             }

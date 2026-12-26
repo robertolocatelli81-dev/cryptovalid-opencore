@@ -1373,12 +1373,16 @@ of this section.
      never lengthens them. In `trust`, `expected_signer` is a string, `rpcs` a list of strings, `tsa_certs` a list of paths
      or octets, none empty; `attestations` is a list (`ValueError`).
      How many attestations there are is the document's choice too, and so was the time their check takes: one of `solana`
-     makes 2 requests to every endpoint, at most 20 seconds each, one of `rfc3161` runs openssl. The first 8 of each
-     domain are checked (640 seconds at most with the 2 default endpoints, none of which answers). Every one after them is
-     in `per_domain` with `ok: false` and the note `not checked`, and the domain is in `not_established` unless one of the
-     first 8 verified. Attestations of one domain count once, so 8 take nothing from a file that holds one for each domain;
+     makes up to 2 requests to every endpoint, each given up after 20 seconds in which the endpoint sends nothing (the
+     limit is on each wait, not on the whole answer), one of `rfc3161` runs openssl. The last 8 of each
+     domain are checked (with the 2 default endpoints: 640 seconds when each answers its first request at the limit and
+     not the second, 320 when none answers, since the second request is then not made). Every one before them is
+     in `per_domain`, at its place in the document, with `ok: false` and the note `not checked`, and the domain is in
+     `not_established` unless one of the last 8 verified. Attestations of one domain count once, so 8 take nothing from a file that holds one for each domain;
      an anchor renewed every 60 days, as `cryptovalid_reanchor` advises, makes 6 in a year. A domain with more is checked by giving
-     fewer at a time. A verifier of the caller's own has no such bound.
+     fewer at a time. The last 8, because a renewal is appended and the endpoints drop the oldest transactions first: of
+     nine renewals the newest is checked. An attestation that verifies followed by 8 that do not is `not_established`,
+     never ok. No rule here asks for the oldest attestation. A verifier of the caller's own has no such bound.
      In JSON the `token_der` and the `digest_data` of an `rfc3161` attestation are strings of base64 (RFC 4648 §4: the
      standard alphabet, padded, no other character, the unused bits zero), the one form that encodes the octets; the
      library takes the octets too, any other value is an error of that attestation. `token_der` is a TimeStampToken or a
@@ -1419,13 +1423,20 @@ of this section.
    This holds for every command of the reference and for the Go writer `cvappend`.
    - An option is given by its whole name. A prefix (`--pref` for `--prefix`) was taken, and what it means changes when a
      command gains an option.
+   - An option that takes one value, or one list, is given once (the rule above for the expectations of a verifier, now
+     for every option of every command): argparse keeps the last value, so `signer verify --pubkey <B> --pubkey <A>`
+     checked A alone. An option that makes a list by being repeated (`--rpc`, `--tsa-cert`) is not concerned. The same
+     holds for the verifiers in the other languages: `--algo` of Rust and Swift and `--pubkey` of Swift kept one of
+     two, `--conformance` of JavaScript dropped a second directory; and for `cvappend -tipkey`.
    - An option that takes a list needs one value at least: `--lotl-ms` of `cryptovalid_ingest verify`, `--ms` of
      `cryptovalid_lotl`, `--x5c` of `cryptovalid_jws sign`. `--lotl-ms` followed by an unset variable lifted the
-     restriction to the member states; `--opt=--`, which argparse before Python 3.13 reads as no value, did the same. In the
-     library an empty collection of member states and an empty `x5c` are a `ValueError`.
+     restriction to the member states; `--opt=--`, which argparse of Python 3.9 to 3.11 reads as no value (3.12.15, 3.13 and 3.14 keep it), did the same. In the
+     library an empty collection of member states and an empty `x5c` are a `ValueError`. A value of `--lotl-ms` or `--ms`
+     that is not a code of two ASCII letters (§20 rule 11) is exit 2, before anything is read or fetched.
    - A number with a fraction is finite. A limit that is NaN is never passed: `--max-silence-h nan` of
      `cryptovalid_monitor` and `--age-days nan` of `cryptovalid_reanchor` were exit 0.
-   - `--lotl-ms` without `--lotl` is refused: nothing was looked up.
+   - `--lotl-ms` without `--lotl` is refused: nothing was looked up. `--min-witnesses` of `cryptovalid_reanchor` under 1
+     is refused: under 0 an anchor with no witness left was `healthy`.
    - `cvappend -tipkey ""` is refused, as every empty value is (rule 4): the entry was appended and its tip not signed. So
      are more than one JSON value on standard input and a third argument.
    - `build_pack` with `signer_pubkey_hex` checks the signatures of every ledger, and with `pq_pubkey_b64` writes no pack of
@@ -1435,7 +1446,9 @@ of this section.
    - An instant or a date read from a document has one grammar on every Python. `dora_incident` reads
      `YYYY-MM-DDThh:mm:ss`, with a fraction of 3 or 6 digits, `Z` or `+hh:mm`, a space for the `T`, or cut after the day, the hour or
      the minute (without a zone: UTC); `refresh_regulatory` reads `YYYY-MM-DD`. Python 3.11 and later also read week dates, dates without
-     hyphens, a comma and `+01`: the same file had an attestation on one Python and an error on another.
+     hyphens, a comma, `+01`, `+0100` and a fraction of any length: the same file had an attestation on one Python and an
+     error on another. Three forms that every Python read are outside the grammar too: another character for the `T`,
+     an offset with seconds, a date with a zone and no time.
 
 Not changed by this section: a trusted log key (`--trusted-pubkey`) given without a tip file. It is the key a tip is
 checked with when there is one; the tip is required only with `--require-tip` (or rule 2, or a trusted post-quantum

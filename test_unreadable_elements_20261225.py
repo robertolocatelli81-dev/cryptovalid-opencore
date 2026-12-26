@@ -315,6 +315,13 @@ class Holdings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "header not found"):
                 h(*bad)
 
+    def test_ncsr_what_comes_before_the_first_row_is_not_a_row(self):
+        """cells outside any row, before the first `<tr>`: neither a holding nor a skipped row"""
+        doc = ("Alpha Index Fund Financial Statements Schedule of Investments <td>Gamma Corp.</td><td>7</td><td>9</td>"
+               "<tr><td>Beta Corp.</td><td>100</td><td>300</td></tr>Statement of Assets")
+        h = F.parse_ncsr_soi(doc, "Alpha Index Fund")
+        self.assertEqual(([(p.name, p.quantity) for p in h.positions], h.skipped), ([("Beta Corp.", "100")], []))
+
     def ncsr(self, cells, before=""):
         doc = ("Alpha Index Fund Financial Statements Schedule of Investments " + before + "<tr>" + "".join(f"<td>{c}</td>" for c in cells)
                + "</tr>Statement of Assets")

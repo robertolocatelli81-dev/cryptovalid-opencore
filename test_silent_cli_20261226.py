@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """SPEC v0.23 §17 rule 9 (2026-12-26): what a command is asked for is done, or refused. Every option of every command, found by
-walking its parser and not from a list, is given an empty value, `--opt=--` (which argparse before Python 3.13 drops) and a
-prefix of its name; an option that takes a list is given none. Until 0.33.1 `cryptovalid_ingest verify --lotl --lotl-ms`
+walking its parser and not from a list, is given an empty value, `--opt=--` (which argparse of Python 3.9 to 3.11 drops) and a
+prefix of its name; an option that takes a list is given none, and one that takes a value is given twice. Until 0.33.1 `cryptovalid_ingest verify --lotl --lotl-ms`
 lifted the restriction to the member states, a limit of NaN was never passed, and `--pref` was `--prefix`. With them, the
 instants read alike by every Python and the time of a saved state that cannot be read."""
 import argparse
@@ -124,6 +124,54 @@ class EveryOption(unittest.TestCase):
                             seen.add((name, a.option_strings[-1]))
         self.assertEqual(seen, DOCUMENTED | BY_THE_COMMAND)
 
+    def test_a_value_option_is_given_once(self):
+        """argparse keeps the last value: `signer verify --pubkey B --pubkey A` checked A alone, exit 0"""
+        kinds = {}
+        for name, p in self.parsers.items():
+            for a in p._actions:
+                if a.option_strings and a.nargs != 0:
+                    kinds.setdefault(type(a).__name__, []).append((name, a.option_strings[-1]))
+        self.assertEqual(sorted(kinds), ["_AppendAction", "_Once"], {k: v[:3] for k, v in kinds.items()})
+        self.assertEqual((len(kinds["_Once"]), len(kinds["_AppendAction"])), (150, 25))
+        p = V.Parser(prog="t")
+        p.add_argument("--key")
+        p.add_argument("--limit", type=float, default=2.0)     # a default is not a first value
+        p.add_argument("--list", nargs="+")
+        p.add_argument("--more", action="append")
+        sub = p.add_subparsers(dest="cmd").add_parser("go")
+        sub.add_argument("--key")
+        for argv in (["--key", "a", "--key", "b"], ["--key=a", "--key=a"], ["--limit", "1", "--limit", "1"], ["--list", "a", "--list", "b"],
+                     ["go", "--key", "a", "--key", "b"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()) as err:
+                p.parse_args(argv)
+            self.assertEqual(e.exception.code, 2)
+            self.assertIn("given twice", err.getvalue())
+        for _ in range(2):      # the same parser used again starts again; the two `--key` are two options
+            a = p.parse_args(["--key", "a", "--limit", "1", "--list", "a", "b", "--more", "x", "--more", "y", "go", "--key", "b"])
+            self.assertEqual((a.key, a.limit, a.list, a.more), ("b", 1.0, ["a", "b"], ["x", "y"]))
+        self.assertEqual(p.parse_args([]).limit, 2.0)
+        plain = argparse.ArgumentParser(prog="t")     # not a Parser: there the value itself is asked
+        plain.add_argument("--key", action=V._Once)
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
+            plain.parse_args(["--key", "a", "--key", "b"])
+        self.assertEqual((e.exception.code, plain.parse_args(["--key", "a"]).key), (2, "a"))
+        for module, argv in ((RE, ["r.json", "--age-days", "1", "--age-days", "90"]), (MON, [LEDGER, "s.json", "--max-silence-h", "1e9", "--max-silence-h", "1"]),
+                             (L, ["AAAA", "--ms", "IT", "--ms", "DE"])):
+            rc, _, err = main(module, *argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("given twice", err)
+        if importlib.util.find_spec("cryptography") is None:
+            self.skipTest("the signatures need cryptography")
+        import signer
+        with tempfile.TemporaryDirectory() as d:
+            signed, keys = os.path.join(d, "s.jsonl"), []
+            for k in ("a", "b"):
+                keys.append(signer.keygen(os.path.join(d, k))["public_key_hex"])
+            signer.sign_ledger(LEDGER, signed, os.path.join(d, "a"))
+            run = lambda *o: main(signer, "verify", signed, *o)[0]       # noqa: E731
+            self.assertEqual([run("--pubkey", keys[0]), run("--pubkey", keys[1])], [0, 1])
+            self.assertEqual([run("--pubkey", keys[1], "--pubkey", keys[0]), run("--pubkey", keys[0], "--pubkey", keys[0])], [2, 2])
+
     def test_the_ones_the_command_refuses(self):
         first = {"cryptovalid_ingest verify": ["cryptovalid_ingest.py", "verify", HERE], "verifier": ["verifier.py", LEDGER],
                  "verify_evidence": ["verify_evidence.py", "ledger", LEDGER],
@@ -150,7 +198,7 @@ class EveryOption(unittest.TestCase):
         for option in ("--list", "--many"):
             with contextlib.redirect_stderr(io.StringIO()):
                 try:
-                    lost = getattr(p.parse_args([option + "=--"]), option[2:])      # Python 3.13 and later: the value "--"
+                    lost = getattr(p.parse_args([option + "=--"]), option[2:])      # Python 3.12.15 and later: the value "--"
                 except SystemExit:
                     lost = ["--"]                                                   # before: dropped by argparse, refused here
             self.assertEqual(lost, ["--"])
@@ -167,13 +215,18 @@ class WhatWasLeftOut(unittest.TestCase):
                 self.assertEqual(main(L, "AAAA", *flag)[0], 2, flag)
             self.assertEqual(asked, [])
             main(L, "AAAA", "--ms=--")
-            self.assertIn(asked, ([], [["--"]]))     # refused, or (Python 3.13 and later) a state no list has: never all
-            asked.clear()
+            for bad in (" ", "I", "ITA", "1T", chr(0xcb) + "S", "IT,DE"):
+                rc, _, err = main(L, "AAAA", "--ms", "IT", bad)
+                self.assertEqual((rc, "two ASCII letters" in err), (2, True), bad)
+            self.assertEqual(asked, [])              # nothing was fetched
             self.assertEqual(main(L, "AAAA", "--ms", "IT", "DE")[0], 1)
             self.assertEqual(asked, [["IT", "DE"]])
         for module, argv in ((I, ["verify", HERE]), (REP, [HERE])):
             for flag in (["--lotl", "--lotl-ms"], ["--lotl", "--lotl-ms="]):
                 self.assertEqual(main(module, *argv, *flag)[0], 2, flag)
+            for bad in (" ", "I", "ITA", "1T", chr(0xcb) + "S"):
+                rc, _, err = main(module, *argv, "--lotl", "--lotl-ms", bad)
+                self.assertEqual((rc, "argument --lotl-ms: " in err), (2, True), bad)
             rc, _, err = main(module, *argv, "--lotl-ms", "IT")
             self.assertEqual(rc, 2)
             self.assertIn("--lotl-ms needs --lotl", err)
@@ -208,6 +261,9 @@ class WhatWasLeftOut(unittest.TestCase):
             with open(p, "w", encoding="utf-8", newline="") as f:
                 f.write('{"witnesses_with_tx": 3}')
             self.assertEqual([main(RE, p, "--age-days", x)[0] for x in ("1", "90", "nan", "inf")], [0, 1, 2, 2])
+            with open(p, "w", encoding="utf-8", newline="") as f:      # no witness left: a threshold under 1 called it healthy
+                f.write('{"witnesses_with_tx": 0}')
+            self.assertEqual([main(RE, p, "--age-days", "1", "--min-witnesses", x)[0] for x in ("1", "0", "-1")], [1, 2, 2])
             state = os.path.join(d, "s.json")
             self.assertEqual([main(MON, LEDGER, state, "--max-silence-h", x)[0] for x in ("1", "nan", "inf")], [0, 2, 2])
 
@@ -219,8 +275,8 @@ class WhatWasLeftOut(unittest.TestCase):
             with open(state, encoding="utf-8") as f:
                 saved = json.load(f)
             old, unread = "no new entries for", "SILENCE not checked"
-            half_an_hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1800))
-            for ts, want in ((saved["ts"], None), (half_an_hour_ago, None), ("2020-01-01T00:00:00+00:00", old), ("2020-01-01T01:00:00Z", old),
+            half_an_hour_ago, ninety_minutes_ago = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - s)) for s in (1800, 5400))
+            for ts, want in ((saved["ts"], None), (half_an_hour_ago, None), (ninety_minutes_ago, old), ("2020-01-01T00:00:00+00:00", old), ("2020-01-01T01:00:00Z", old),
                              ("2020-W01-1", unread), ("2020-01-01T00:00:00", unread), ("20200101T000000Z", unread),
                              ("2020-01-01T00:00:00,5+00:00", unread), ("x", unread), (None, unread), (1, unread)):
                 with open(state, "w", encoding="utf-8", newline="") as f:

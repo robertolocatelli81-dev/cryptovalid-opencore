@@ -35,6 +35,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
         _L0210.get_code = _get_code_0210
 import json
 import os
+from collections import Counter
 from typing import Callable, Dict, List, Optional, Tuple
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads
@@ -56,8 +57,9 @@ TRUST = {"solana": ("min_witnesses", "expected_signer", "rpcs"), "rfc3161": ("ts
 
 
 # SPEC §17 rule 7: how many attestations of one domain are checked. How many there are is the document's choice, and each
-# is minutes of waiting (solana: 2 requests to every endpoint, 20 s each) or runs of openssl (rfc3161). Attestations of one
-# domain count once; an anchor renewed as cryptovalid_reanchor says (every 60 days) makes 6 in a year
+# is minutes of waiting (solana: 2 requests to every endpoint, 20 s each) or runs of openssl (rfc3161). The last ones of the
+# document are checked: a renewal is appended, and the first anchors are the ones the endpoints no longer have. Attestations
+# of one domain count once; an anchor renewed as cryptovalid_reanchor says (every 60 days) makes 6 in a year
 MAX_PER_DOMAIN = 8
 TIMEOUT = 20   # seconds for one answer of an endpoint, the default of verify_solana_anchor
 
@@ -180,6 +182,7 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
     checked: Dict[str, int] = {}
     verified_domains = set()          # DOMINI distinti che hanno attestato (repliche stesso dominio = 1)
     seen_domains = set()
+    total = Counter(a["domain"] for a in attestations if isinstance(a, dict) and isinstance(a.get("domain"), str))
     for att in attestations:
         dom = att.get("domain", "") if isinstance(att, dict) else None
         if not isinstance(dom, str):      # SPEC §17 rule 8: an entry of the report, never a traceback
@@ -192,9 +195,9 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
             continue
         native = vfn is DOMAIN_VERIFIERS.get(dom)
         checked[dom] = checked.get(dom, 0) + 1
-        if native and checked[dom] > MAX_PER_DOMAIN:
+        if native and total[dom] - checked[dom] >= MAX_PER_DOMAIN:     # the last ones are checked: a renewal is appended
             per_domain.append({"domain": dom, "ok": False,
-                               "note": f"not checked: over the {MAX_PER_DOMAIN} attestations of one domain that are checked"})
+                               "note": f"not checked: before the last {MAX_PER_DOMAIN} attestations of this domain, the ones that are checked"})
             continue
         try:
             if native:

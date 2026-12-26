@@ -37,13 +37,20 @@ v0.33.0). What their sections below describe is released for the first time here
 - `eidas_ledger_check`: a `deployment` with a member it does not have is a `ValueError`. `build_pack`: a `subject` that
   is not a string is refused (`PackInputRefused`).
 - `cryptovalid_lotl`: a cache of the lists written by an earlier version is not read; fetch the lists again.
-- Commands: write every option by its whole name; a prefix is exit 2. An option that takes a list needs a value, a number
-  with a fraction is finite, `--lotl-ms` needs `--lotl`, `cvappend` takes one JSON value and no empty `-tipkey`.
+- Commands: write every option by its whole name; a prefix is exit 2. An option that takes one value or one list is given
+  once (exit 2; the last value won); the 25 that make a list by being repeated are as before. An option that takes a
+  list needs a value, a member state is two letters, a number with a fraction is finite, `--lotl-ms` needs `--lotl`, `--min-witnesses` of
+  `cryptovalid_reanchor` is at least 1, `cvappend` takes one JSON value, two arguments at most and no empty `-tipkey`.
+- `cryptovalid_monitor --max-silence-h`: a saved state whose `ts` cannot be read is an alert (exit 2); every release
+  wrote a `ts` that is read.
 - Library: `lotl_member_states=[]`, `load_qualified_status([])` and `x5c=[]` are a `ValueError`; `None` still means no choice.
 - `evidence_pack.build_pack` with `signer_pubkey_hex`: a ledger that is not signed has `signatures_ok: false` in the
   manifest; with `pq_pubkey_b64` too, it is a `RuntimeError` and no manifest is written.
-- `cryptovalid_heterogeneous`: at most 8 attestations of one domain are checked in one call.
-- `dora_incident`, `refresh_regulatory`: a week date, a date without hyphens, a comma or `+01` is refused on every Python.
+- `cryptovalid_heterogeneous`: at most 8 attestations of one domain are checked in one call, the last 8 of the
+  document. Append a renewal, as before; where the newest came first, a list of more than 8 is to be given oldest first.
+- `dora_incident`, `refresh_regulatory`: a week date, a date without hyphens, a comma, `+01`, `+0100` or a fraction that is
+  not of 3 or 6 digits is refused on every Python (3.11 and later read them). So are three forms that every Python read:
+  a character other than `T` or a space between the date and the time, an offset with seconds, a date with a zone and no time.
 - `fundcert_canonical`: a quantity that is not a finite number, a CSV without the declared columns and an N-PORT
   without its totals and an XLSX without its header row are a `ValueError`; an N-CSR row that is not one name, a quantity
   and a value is in `skipped`.
@@ -71,6 +78,7 @@ range up to 0.32.0, the last one released (on 2026-12-22 for the first row, on 2
 | `cryptovalid_monitor --max-silence-h`: a saved state whose time cannot be read, or a limit of NaN, leaves the monitor green | 0.10.0 to 0.32.0 | 0.34.0 |
 | `build_pack` with a pinned post-quantum key: the pack is written of a ledger that is not signed, or that has Ed25519 signatures alone and a blank first line | 0.12.0 to 0.32.0 | 0.34.0 |
 | Go `cvappend -tipkey ""`: the entry is appended, the tip is not signed, exit 0 | 0.11.0 to 0.32.0 | 0.34.0 |
+| An option given twice keeps one value and drops the other: 127 options of the Python commands, `--algo` in Rust, `--algo` and `--pubkey` in Swift, `-tipkey` of Go `cvappend` | 0.9.0 to 0.32.0 (`cvappend` from 0.11.0) | 0.34.0 |
 | Holdings (CSV, N-PORT, N-CSR): a row is dropped in silence; N-CSR: a value, or a total, is read as a quantity | 0.9.0 to 0.32.0 | 0.34.0 |
 
 ### Changes of 0.34.0
@@ -179,11 +187,17 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     a ledger does not verify, wrote the pack of a ledger not signed at all, and of one with Ed25519 signatures alone
     and a blank first line: only the first line was asked for a signature. `verify_pack` with the same keys refused both packs.
   - 69 of the 71 parsers took an option by a prefix of its name.
+  - 127 of the 150 options that take one value or one list kept the last of two: `signer verify --pubkey <B> --pubkey <A>`
+    checked A alone, exit 0. The other 23 were already refused, and each of the 150 is now.
+    `--algo` of the Rust verifier (up to 0.15.0 the first value won, then the last), `--algo` and `--pubkey` of the Swift one
+    (read in its source, not run) and `cvappend -tipkey` dropped one of two as well; the JavaScript `--conformance` dropped a second directory. All are exit 2 now. A `--lotl-ms` or `--ms`
+    that is not a code of two letters was exit 1 or matched no list, and is exit 2.
+    `cryptovalid_reanchor --min-witnesses 0` called an anchor with no witness left `healthy`.
   - `dora_incident` and `refresh_regulatory` read more forms of a date on Python 3.11 than on 3.9.
   - `cryptovalid_pruning_probe` counted the age of an anchor in the time zone of the machine;
     `cryptovalid_witness.add_checkpoint` raised on an answer that is not HTTP or is cut short, instead of status 0; the
     readers of a checkpoint note and of a tile left the descriptor of a folder open.
-  - `test_silent_cli_20261226.py`: 15 tests, all red on the code before but the two that say what is walked and what the commands
+  - `test_silent_cli_20261226.py`: 16 tests, all red on the code before but the two that say what is walked and what the commands
     already refused, and one test of the Go writer.
 - Tests of refusals assert the outcome beside the reason (`test_beacon_*`, `test_tsa_*`, `test_decisions_20261120.py`,
   `test_mmr_receipts_20261123.py`). `SOURCES.json` follows pycose 1.1.0; `cbor2` stays at 5.4, since pycose 1.1.0 does not
@@ -192,7 +206,8 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
   written through. Same sdist, same bytes (test in `test_governance_tools.py`).
 - **How many attestations of one domain `cryptovalid_heterogeneous` checks is bounded: 8 (SPEC v0.23 §17 rule 7).** The
   number was the document's, and one of `solana` can take 80 seconds with the default endpoints. Those over the bound are
-  reported as `not checked`, and the domain as `not_established` unless one of the first 8 verified.
+  reported as `not checked`, and the domain as `not_established` unless one of the 8 verified. They are the last 8 of the
+  document: a renewal is appended, and the transactions the endpoints no longer have are the oldest.
 - **One endpoint given twice is one witness.** `cryptovalid_solana.verify_solana_anchor` (`min_witnesses`) and
   `cryptovalid_pruning_probe.probe_retention` counted a URL listed twice as two. Two URLs of one provider are still two.
 - **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 42 values, against an oracle written from

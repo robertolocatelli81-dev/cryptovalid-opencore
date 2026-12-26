@@ -100,6 +100,8 @@ def main(argv=None):
     p.add_argument("--age-days", type=float, required=True)
     p.add_argument("--min-witnesses", type=int, default=2)
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
+    if a.min_witnesses < 1:   # SPEC §17 rule 9: under a threshold of 0 no anchor is ever below it
+        p.error("--min-witnesses: an integer of at least 1")
     ret = json_loads(read_text_regular(a.retention_json))   # SPEC §5 step 0: opened once without blocking
     r = assess(ret, a.age_days, a.min_witnesses)
     emit(json.dumps(r, ensure_ascii=False, indent=1))

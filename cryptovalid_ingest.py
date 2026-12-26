@@ -786,9 +786,9 @@ def verify_archive(directory: str, prefix: str = "ledger",
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, receipt_cli, write_output
+    from verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, member_state, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, receipt_cli, write_output
+    from opencore.verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, member_state, receipt_cli, write_output
 
 
 @receipt_cli
@@ -806,7 +806,7 @@ def main(argv=None) -> int:  # pragma: no cover - thin CLI
                    help="refuse a tree head or HEAD signed without sig_domain, over the bare hash (SPEC §22 rule 3)")
     v.add_argument("--lotl", action="store_true",
                    help="qualify the RFC 3161 tokens as eIDAS-qualified through the EU Trusted Lists (network)")
-    v.add_argument("--lotl-ms", nargs="+", default=None, help="with --lotl: restrict to these member states (e.g. ES IT)")
+    v.add_argument("--lotl-ms", nargs="+", type=member_state, default=None, help="with --lotl: restrict to these member states (e.g. ES IT)")
     v.add_argument("--tsa-cert", action="append", default=None, metavar="PEM", type=_T_arg.tsa_cert_arg,
                    help="pin the TSA certificate (or a CA above it), repeatable: a token counts as timestamped only "
                         "when verified against it, or with --lotl (SPEC §11)")

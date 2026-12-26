@@ -285,6 +285,10 @@ for (const g of ["", "not json\n{}", "{}\n", "null\n", "[1,2]\n"]) {
       ok(`receipt ${name}: a regular file gets the receipt whole, exit ${code}`, w.status === code && readFileSync(whole, "utf-8") === f.stdout, `status ${w.status}`);
     }
   }
+  {   // SPEC §17 rule 9: --conformance takes one directory; a second one was dropped, exit 0
+    const f = spawnSync("node", [join(HERE, "cvverify.mjs"), "--conformance", VDIR, "--conformance", "nowhere"], { encoding: "utf-8", maxBuffer: 1 << 26 });
+    ok("--conformance given twice is a usage error", f.status === 2 && f.stdout === "" && f.stderr.startsWith("usage: "), `status ${f.status}`);
+  }
   // review of 0.20.3, 13/10: the receipt ends with "\n" (console.log wrote one), on a pipe and on a regular file; write(2) taking 0
   // bytes on a regular file is 74, never a silent retry (an LD_PRELOAD shim built by cc; skipped without a C compiler)
   {

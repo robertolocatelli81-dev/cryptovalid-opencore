@@ -900,9 +900,9 @@ def qualification(token_der: bytes, qualified_fingerprints: set, history_errors=
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import Parser, emit, receipt_cli, write_output
+    from verifier import Parser, emit, member_state, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import Parser, emit, receipt_cli, write_output
+    from opencore.verifier import Parser, emit, member_state, receipt_cli, write_output
 
 
 @receipt_cli
@@ -912,7 +912,7 @@ def main(argv=None):
                                 description="Certify an RFC 3161 token as eIDAS-qualified via the EU LOTL.")
     p.add_argument("token_b64", help="RFC 3161 TimeStampToken, base64 (from cryptovalid_tsa)")
     p.add_argument("--cache", default=None, help="cache file for qualified fingerprints")
-    p.add_argument("--ms", nargs="+", default=None, help="restrict to member-state codes (e.g. IT DE)")
+    p.add_argument("--ms", nargs="+", type=member_state, default=None, help="restrict to member-state codes (e.g. IT DE)")
     a = p.parse_args(argv)
     fprs, cov, errs = load_qualified_status(a.ms, a.cache, log=lambda m: emit("  " + m))
     tok = base64.b64decode(a.token_b64)

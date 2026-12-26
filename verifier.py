@@ -914,6 +914,13 @@ def nonempty(v: str) -> str:
     return v
 
 
+def member_state(v: str) -> str:
+    """argparse type: a member-state code of two ASCII letters (SPEC §20 rule 11), or exit 2 before anything is read."""
+    if len(nonempty(v)) != 2 or not (v.isascii() and v.isalpha()):
+        raise argparse.ArgumentTypeError(f"a member-state code of two ASCII letters is needed (e.g. IT), got {v!r}")
+    return v
+
+
 def finite(v: str) -> float:
     """argparse type of every float option: NaN and infinity are refused (exit 2). A limit that is NaN is never passed, so
     the check it asks for was left out: `cryptovalid_monitor --max-silence-h nan`, `cryptovalid_reanchor --age-days nan`."""
@@ -942,10 +949,16 @@ class Parser(argparse.ArgumentParser):
             kw["type"] = nonempty
         elif kw.get("type") is float:
             kw["type"] = finite
+        if names and names[0].startswith("-") and kw.get("action", "store") == "store":
+            kw["action"] = _Once   # SPEC §17 rule 9: a second value replaced the first, and nothing said so
         return super().add_argument(*names, **kw)
 
+    def parse_known_args(self, args=None, namespace=None):
+        self._given = set()   # the value options met in this run of the parser (_Once)
+        return super().parse_known_args(args, namespace)
+
     def _get_values(self, action, arg_strings):
-        """CPython before 3.13 drops a value that is "--" (`--pubkey=--`): the option then read as absent, so a pin
+        """CPython 3.9 to 3.11 drops a value that is "--" (`--pubkey=--`): the option then read as absent, so a pin
         vanished (PASS, exit 0) and a signing key was left out; a path given as a second "--" became a list. An
         argument that takes one value, and an option that takes a list of them, is refused when it got none."""
         given = bool(arg_strings)   # before the call: it takes "--" out of this very list
@@ -1899,11 +1912,16 @@ def package_version() -> str:
 class _Once(argparse.Action):
     """A value option given twice is a usage error, exit 2: argparse keeps the last value, so the first expectation would
     be accepted and left out (SPEC v0.9 §17; NEMESIS 16/11/2026: `--expect-ledger-id <B> --expect-ledger-id <A>` was
-    PASS against A in the four verifiers)."""
+    PASS against A in the four verifiers). From 0.34.0 it is the action of every option of a Parser that takes one value
+    or one list (SPEC §17 rule 9): `signer verify --pubkey <B> --pubkey <A>` checked A alone. A Parser remembers the
+    options it met, so a default that is not None is no first value; under another parser the value itself is asked."""
 
     def __call__(self, parser, namespace, values, option_string=None):
-        if getattr(namespace, self.dest, None) is not None:
+        given = getattr(parser, "_given", None)
+        if self in given if given is not None else getattr(namespace, self.dest, None) is not None:
             parser.error(f"{option_string} given twice (a second value would silently replace the first)")
+        if given is not None:
+            given.add(self)
         setattr(namespace, self.dest, values)
 
 

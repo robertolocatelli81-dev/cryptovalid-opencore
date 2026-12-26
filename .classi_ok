@@ -76,8 +76,8 @@ C50 test_tsa_signer_absent_20261118.py:284 every folder goes through cnf_path (t
 C50 test_tsa_signer_key_id_20261116.py:88 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
 C50 test_tsa_token_review_20261113.py:331 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
 C9 test_verifier_readers_no_block_20261118.py:59 the command ran out of time: the test asserts that it did not
-C59 verifier.py:1697 a float is refused before this line; idx 0.0, -0, false and 0e0 are FAIL in Python, JavaScript and Go (measured 2026-12-26)
-C39 verifier.py:1239 read_bounded asks for the size of the file, not for the bound
+C59 verifier.py:1710 a float is refused before this line; idx 0.0, false and 0e0 are FAIL in Python, JavaScript and Go; -0 is the integer 0 and is read as idx 0 in each (measured 2026-12-26)
+C39 verifier.py:1252 read_bounded asks for the size of the file, not for the bound
 C109 verifier.py:615 decides only whether 64 hex digits count as a key when an output would replace the file; no file is trusted for it
 C112 verifier.py:822 a lock file without content, or a temporary file in the temporary folder, which on Windows is the user's own
 C112 verifier.py:495 a lock file without content, or a temporary file in the temporary folder, which on Windows is the user's own

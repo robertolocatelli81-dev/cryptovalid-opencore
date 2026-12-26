@@ -65,6 +65,21 @@ fn usage_with_stderr_full_is_exit_2() {
     }
 }
 
+/// SPEC §17 rule 9: `--algo` given twice is exit 2 without a receipt (the last value won until 0.33.1); given once it is taken.
+#[test]
+fn an_option_given_twice_is_exit_2() {
+    let p = vector("valid_sha256.jsonl");
+    for (args, code) in [
+        (vec![p.as_str(), "--algo", "sha256"], 0),
+        (vec![p.as_str(), "--algo", "sha256", "--algo", "sha256"], 2),
+        (vec![p.as_str(), "--algo", "sha3_256", "--algo", "sha256"], 2),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cvverify")).args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{:?}", args);
+        assert_eq!(out.stdout.is_empty(), code == 2, "{:?}", args);
+    }
+}
+
 /// 0.20.3 (13/10): a regular file that stops growing (bash `ulimit -f 1`, 24 bytes left; and `ulimit -f 0`) is exit 74
 /// with one line: the kernel killed the process with SIGXFSZ before (no exit code, no line).
 #[test]

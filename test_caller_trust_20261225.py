@@ -90,9 +90,11 @@ class Heterogeneous(unittest.TestCase):
     def test_how_many_are_checked(self):
         """the number of attestations is the document's: over the bound of one domain they are "not checked", never ok, never silent"""
         n = H.MAX_PER_DOMAIN
+        self.assertEqual(n, 8)     # the number SPEC §17 rule 7 and the changelog give
         trust, one = {"solana": {"min_witnesses": 1}}, {"domain": "solana", "signature": "s"}
         for domain in ("solana", "rfc3161"):
-            for total, good, ok in ((n, None, False), (n, n - 1, True), (n + 1, n - 1, True), (n + 1, n, False), (n + 3, None, False)):
+            # the last n are checked: nine renewals of which only the newest is still there; a good one followed by n bad ones
+            for total, good, ok in ((n, None, False), (n, 0, True), (n + 1, n, True), (n + 1, 1, True), (n + 1, 0, False), (n + 3, None, False)):
                 asked = []
 
                 def native(att, digest, mine):
@@ -101,18 +103,18 @@ class Heterogeneous(unittest.TestCase):
                 with mock.patch.dict(H.DOMAIN_VERIFIERS, {domain: native}):
                     r = H.verify_heterogeneous_anchor(DIG, [{"domain": domain, "i": i} for i in range(total)], 1)
                 with self.subTest(domain=domain, total=total, good=good):
-                    self.assertEqual(asked, list(range(min(total, n))))
+                    self.assertEqual(asked, list(range(total))[-n:])
                     self.assertIs(r["ok"], ok)
                     self.assertEqual(r["not_established"], [domain] if total > n and not ok else [])
                     self.assertEqual(len(r["per_domain"]), total)
-                    self.assertEqual([d["note"].startswith("not checked: over the") and not d["ok"] for d in r["per_domain"]],
-                                     [i >= n for i in range(total)])
+                    self.assertEqual([d["note"].startswith("not checked: before the last 8 ") and not d["ok"] for d in r["per_domain"]],
+                                     [i < total - n for i in range(total)])
         asked = []
         with chain(asked):     # one domain over its bound takes nothing from the other, and a caller's own verifier has none
-            r = H.verify_heterogeneous_anchor("b" * 64, [one] * 100 + [{"domain": "rfc3161"}], 1, trust=trust)
+            r = H.verify_heterogeneous_anchor("b" * 64, [one] * 50 + [{"domain": "rfc3161"}, 5, {}] + [one] * 50, 1, trust=trust)
         self.assertEqual(len(asked), n * len(S.DEFAULT_RPCS))
-        self.assertIn("error:", r["per_domain"][-1]["note"])
-        for good, ok in ((n + 4, True), (None, False)):
+        self.assertIn("error:", r["per_domain"][50]["note"])
+        for good, ok in ((0, True), (None, False)):
             r = H.verify_heterogeneous_anchor(DIG, [{"domain": "mine", "i": i} for i in range(n + 5)], 1,
                                               verifiers={"mine": lambda att, digest, good=good: att["i"] == good})
             self.assertEqual((r["ok"], r["not_established"]), (ok, []))

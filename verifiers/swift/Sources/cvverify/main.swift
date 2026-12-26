@@ -51,7 +51,7 @@ func usage() -> Never { _ = fputs(usageText, stderr); _ = fflush(stderr); exit(2
 // One grammar with the other verifiers (21/09/2026, differential_oracle.py CLI cases): the ledger path first; an
 // unknown flag, a value flag without a value, with "" or with a value starting with "-", a second positional = usage
 // error, exit 2, no verdict — never a verdict with the constraint dropped. `--algo` takes only the two profiles
-// (verifier.py's argparse choices); a repeated flag keeps its last value, as in Python, JS and Rust.
+// (verifier.py's argparse choices); a flag given twice is a usage error (SPEC §17 rule 9): the last value won until 0.33.1.
 let args = Array(CommandLine.arguments.dropFirst())
 guard let path = args.first, path.unicodeScalars.first != "-" else { usage() }   // scalar test: hasPrefix compares graphemes
 var algo: String? = nil, pubkey: String? = nil
@@ -62,9 +62,10 @@ while k < args.count {
     let v = args[k + 1]
     if v.unicodeScalars.first == nil || v.unicodeScalars.first == "-" { usage() }
     if scalarEqual(flag, "--algo") {
-        guard scalarEqual(v, "sha256") || scalarEqual(v, "sha3_256") else { usage() }
+        guard algo == nil, scalarEqual(v, "sha256") || scalarEqual(v, "sha3_256") else { usage() }
         algo = v
     } else {
+        guard pubkey == nil else { usage() }
         pubkey = v
     }
     k += 2

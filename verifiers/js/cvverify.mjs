@@ -712,6 +712,7 @@ function emitReceipt(obj, code) {
 
 function main(argv) {
 if (argv[0] === "--conformance") {
+  if (argv.length > 2) { console.error("usage: node cvverify.mjs --conformance <vectors_dir>"); process.exit(2); }   // one directory: a second one was not looked at
   const r = conformance(argv[1]);
   emitReceipt(r, r.conformant ? 0 : 1);
 } else if (argv[0]) {

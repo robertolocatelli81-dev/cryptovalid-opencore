@@ -19,9 +19,31 @@ import (
 	cv "github.com/robertolocatelli81-dev/cryptovalid-opencore/verifiers/go"
 )
 
+// onceString: a value flag given twice is a usage error, exit 2 (flag keeps the last value, so the tip was signed with the
+// second key: SPEC §17 rule 9); the same as in cvverify
+type once struct {
+	v   string
+	set bool
+}
+
+func (o *once) String() string { return o.v }
+func (o *once) Set(s string) error {
+	if o.set {
+		return errors.New("given twice (a second value would silently replace the first)")
+	}
+	o.v, o.set = s, true
+	return nil
+}
+
+func onceString(name, usage string) *string {
+	o := &once{}
+	flag.Var(o, name, usage)
+	return &o.v
+}
+
 func main() {
 	signal.Ignore(syscall.SIGPIPE) // a reader that is gone is an EPIPE error, not a silent SIGPIPE death
-	tipkey := flag.String("tipkey", "", "Ed25519 seed (hex file): sign the chain tip after the append")
+	tipkey := onceString("tipkey", "Ed25519 seed (hex file): sign the chain tip after the append")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: cvappend [-tipkey seed.hex] <ledger.jsonl> [RFC3339-ts] < data.json")
 	}
