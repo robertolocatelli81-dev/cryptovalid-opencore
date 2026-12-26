@@ -37,6 +37,13 @@ v0.33.0). What their sections below describe is released for the first time here
 - `eidas_ledger_check`: a `deployment` with a member it does not have is a `ValueError`. `build_pack`: a `subject` that
   is not a string is refused (`PackInputRefused`).
 - `cryptovalid_lotl`: a cache of the lists written by an earlier version is not read; fetch the lists again.
+- Commands: write every option by its whole name; a prefix is exit 2. An option that takes a list needs a value, a number
+  with a fraction is finite, `--lotl-ms` needs `--lotl`, `cvappend` takes one JSON value and no empty `-tipkey`.
+- Library: `lotl_member_states=[]`, `load_qualified_status([])` and `x5c=[]` are a `ValueError`; `None` still means no choice.
+- `evidence_pack.build_pack` with `signer_pubkey_hex`: a ledger that is not signed has `signatures_ok: false` in the
+  manifest; with `pq_pubkey_b64` too, it is a `RuntimeError` and no manifest is written.
+- `cryptovalid_heterogeneous`: at most 8 attestations of one domain are checked in one call.
+- `dora_incident`, `refresh_regulatory`: a week date, a date without hyphens, a comma or `+01` is refused on every Python.
 - `fundcert_canonical`: a quantity that is not a finite number, a CSV without the declared columns and an N-PORT
   without its totals and an XLSX without its header row are a `ValueError`; an N-CSR row that is not one name, a quantity
   and a value is in `skipped`.
@@ -60,6 +67,10 @@ range up to 0.32.0, the last one released (on 2026-12-22 for the first row, on 2
 | An archive with an unsealed segment that cannot be opened is `ok: true` | 0.9.0 to 0.32.0 (up to 0.26.0 no unsealed segment was read at all) | 0.34.0 |
 | Cedulon: a halt that cannot be read opens no halt window | 0.17.0 to 0.32.0 | 0.34.0 |
 | Solana anchor: one endpoint given twice is two witnesses | 0.9.0 to 0.32.0 | 0.34.0 |
+| `cryptovalid_ingest verify --lotl --lotl-ms` and `cryptovalid_lotl --ms` with no value after them (an unset variable): the restriction to the member states is lifted | 0.9.0 to 0.32.0 | 0.34.0 |
+| `cryptovalid_monitor --max-silence-h`: a saved state whose time cannot be read, or a limit of NaN, leaves the monitor green | 0.10.0 to 0.32.0 | 0.34.0 |
+| `build_pack` with a pinned post-quantum key: the pack is written of a ledger that is not signed, or that has Ed25519 signatures alone and a blank first line | 0.12.0 to 0.32.0 | 0.34.0 |
+| Go `cvappend -tipkey ""`: the entry is appended, the tip is not signed, exit 0 | 0.11.0 to 0.32.0 | 0.34.0 |
 | Holdings (CSV, N-PORT, N-CSR): a row is dropped in silence; N-CSR: a value, or a total, is read as a quantity | 0.9.0 to 0.32.0 | 0.34.0 |
 
 ### Changes of 0.34.0
@@ -117,7 +128,7 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     denominator: a `PAR30` of 200 % that said `num_le_den: false` was ok. The caller's `num_le_den` or the property this
     verifier knows of the metric decides, here and in `committed_attestation.verify_metric_consistency`; the attestation
     can only add the check, and `num_le_den_established` is false when nobody but the attestation spoke against it.
-  - `test_caller_trust_20261225.py`: 15 tests.
+  - `test_caller_trust_20261225.py`: 16 tests.
 - **Security: an element that cannot be read leaves a trace (SPEC v0.23 §17 rule 8; affected versions in the table above).**
   Measured on 0.33.1, each of these was passed over and the result did not say so:
   - `cryptovalid_ingest.verify_archive`: an unsealed segment that is there and cannot be opened left the archive `ok: true`.
@@ -154,6 +165,32 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     `cryptovalid_heterogeneous.py` reports an attestation that is not an object instead of a traceback; the Rust and Swift
     verifiers, whose verdict was already FAIL, say why (`parse_errors`, `idx_failures`).
   - `test_unreadable_elements_20261225.py`: 25 tests.
+- **Security: what a command is asked for is done, or refused (SPEC v0.23 §17 rule 9; affected versions in the table above).**
+  Every option of every command (71 parsers, 175 options with a value) was given an empty value, `--opt=--` and a prefix of its name,
+  and the options of the JavaScript, Go, Rust and Java verifiers too, where each was already exit 2. Measured on the code before:
+  - `cryptovalid_ingest verify --lotl --lotl-ms $STATES` with the variable unset, and `cryptovalid_lotl --ms`, asked for some member
+    states and accepted a token qualified in any. `cryptovalid_jws sign --x5c` without a value signed without the chain.
+  - `cryptovalid_monitor --max-silence-h 1` said nothing of a state saved with a `ts` it could not read and was green;
+    which texts it could read changed with the Python (`2020-01-01T00:00:00Z`: an alert on 3.11, green on 3.9). A limit of
+    NaN was green too, and `cryptovalid_reanchor --age-days nan` was `healthy` (from 0.9.0).
+  - Go `cvappend -tipkey ""` appended and did not sign the tip, exit 0; `{"a":1}{"b":2}` on standard input appended the
+    first value and dropped the second.
+  - `evidence_pack.build_pack(…, signer_pubkey_hex=…, pq_pubkey_b64=…)`, documented to fail when the post-quantum layer of
+    a ledger does not verify, wrote the pack of a ledger not signed at all, and of one with Ed25519 signatures alone
+    and a blank first line: only the first line was asked for a signature. `verify_pack` with the same keys refused both packs.
+  - 69 of the 71 parsers took an option by a prefix of its name.
+  - `dora_incident` and `refresh_regulatory` read more forms of a date on Python 3.11 than on 3.9.
+  - `cryptovalid_pruning_probe` counted the age of an anchor in the time zone of the machine;
+    `cryptovalid_witness.add_checkpoint` raised on an answer that is not HTTP or is cut short, instead of status 0; the
+    readers of a checkpoint note and of a tile left the descriptor of a folder open.
+  - `test_silent_cli_20261226.py`: 15 tests, all red on the code before but the two that say what is walked and what the commands
+    already refused, and one test of the Go writer.
+- Tests of refusals assert the outcome beside the reason (`test_beacon_*`, `test_tsa_*`, `test_decisions_20261120.py`,
+  `test_mmr_receipts_20261123.py`). `SOURCES.json` follows pycose 1.1.0; `cbor2` stays at 5.4, since pycose 1.1.0 does not
+  decode a COSE message with cbor2 6.3.0. `.classi_ok` says why each other finding of the author's pattern check is no defect.
+- **How many attestations of one domain `cryptovalid_heterogeneous` checks is bounded: 8 (SPEC v0.23 §17 rule 7).** The
+  number was the document's, and one of `solana` can take 80 seconds with the default endpoints. Those over the bound are
+  reported as `not checked`, and the domain as `not_established` unless one of the first 8 verified.
 - **One endpoint given twice is one witness.** `cryptovalid_solana.verify_solana_anchor` (`min_witnesses`) and
   `cryptovalid_pruning_probe.probe_retention` counted a URL listed twice as two. Two URLs of one provider are still two.
 - **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 42 values, against an oracle written from

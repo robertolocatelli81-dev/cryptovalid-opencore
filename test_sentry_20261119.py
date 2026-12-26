@@ -1183,7 +1183,7 @@ class TestLotlMemberStates(_Archives):
 
     @staticmethod
     def _valid(ms):
-        return ms is None or (isinstance(ms, (list, tuple, set, frozenset))
+        return ms is None or (isinstance(ms, (list, tuple, set, frozenset)) and len(ms) > 0   # none named: refused since 0.34.0
                               and all(type(m) is str and len(m) == 2 and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" for c in m)
                                       for m in ms))
 

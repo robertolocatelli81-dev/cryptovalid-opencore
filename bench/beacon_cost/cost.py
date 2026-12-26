@@ -9,7 +9,6 @@ the complete record are measured on the conformance cases with an evidence pack 
 import json
 import os
 import platform
-import shutil
 import statistics
 import sys
 import time
@@ -19,6 +18,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "verifiers"))   # the test helpers import pack_states_bench from there
 sys.dont_write_bytecode = True
 import cryptovalid_beacon as B  # noqa: E402
+from verifier import which  # noqa: E402
 
 VB = os.path.join(ROOT, "spec", "vectors", "beacon")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 200
@@ -57,7 +57,7 @@ def main():
     m["verify_beacon_entry_whole"] = median_ms(lambda: B.verify_beacon_entry(led, 1, p3, p2, cert))
     with open(os.path.join(VB, "conformance.json"), encoding="utf-8") as f:
         cases = {x["name"]: x for x in json.load(f)["cases"]}
-    if shutil.which("openssl"):   # the conformance cases with an evidence pack: the pack's verify runs openssl twice
+    if which("openssl"):   # the conformance cases with an evidence pack: the pack's verify runs openssl twice
         from test_beacon_20261116 import conformance_run
         m["verify_with_pack_window_openssl"] = median_ms(
             lambda: conformance_run(cases["window_without_checkpoint_not_complete"]), n=max(5, N // 10))

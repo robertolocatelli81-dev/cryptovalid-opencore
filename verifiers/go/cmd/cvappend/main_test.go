@@ -253,3 +253,36 @@ func TestStdinPastALineIsRefused(t *testing.T) {
 		t.Fatalf("the ledger exists after a refusal: %v", err)
 	}
 }
+
+// SPEC §17 rule 9 (2026-12-26): `cvappend -tipkey ""` (an unset variable) appended without signing the tip, exit 0; a second
+// JSON value on stdin and a third argument were dropped. Exit 2 now, and nothing is appended.
+func TestWhatIsNotDoneIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	seed := filepath.Join(dir, "seed.hex")
+	if err := os.WriteFile(seed, []byte(strings.Repeat("11", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		args, stdin string
+		code        int
+	}{
+		{"-tipkey\n\nL", `{}`, 2}, {"-tipkey=\nL", `{}`, 2}, {"-tipkey=--\nL", `{}`, 2}, {"-tipkey\n-x\nL", `{}`, 2},
+		{"L\n2026-10-12T00:00:00Z\nx", `{}`, 2}, {"L\n", `{}`, 2}, {"L", `{"a":1}{"b":2}`, 2}, {"L", `{} x`, 2},
+		{"L", "{} \n", 0}, {"-tipkey\nS\nL", `{}`, 0},
+	} {
+		ledger := filepath.Join(dir, strconv.Itoa(i)+".jsonl")
+		cmd := exec.Command(os.Args[0], "-test.run=^$")
+		cmd.Env = append(os.Environ(), "CVAPPEND_AS_CLI=1",
+			"CVAPPEND_ARGS="+strings.NewReplacer("L", ledger, "S", seed).Replace(c.args))
+		cmd.Stdin = strings.NewReader(c.stdin)
+		_ = cmd.Run()
+		_, noLedger := os.Stat(ledger)
+		_, noTip := os.Stat(ledger + ".tip.json")
+		if code := cmd.ProcessState.ExitCode(); code != c.code || os.IsNotExist(noLedger) != (c.code == 2) {
+			t.Errorf("%q: exit %d, want %d; ledger: %v", c.args, code, c.code, noLedger)
+		}
+		if signed := strings.Contains(c.args, "S"); c.code == 0 && signed != (noTip == nil) {
+			t.Errorf("%q: tip: %v", c.args, noTip)
+		}
+	}
+}

@@ -6,13 +6,14 @@
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+from verifier import which  # noqa: E402  (never a program of the current folder)
 SWIFT = os.environ.get("CVVERIFY_SWIFT") or os.path.join(HERE, "swift", ".build", "debug", "cvverify")   # CVVERIFY_SWIFT: a binary built with --scratch-path elsewhere
 RUST = os.path.join(HERE, "rust", "target", "release", "cvverify")
 GO_SRC = os.path.join(HERE, "go")
@@ -42,9 +43,10 @@ SWIFT_SRC = os.path.join(HERE, "swift", "Sources")
 def build_swift(swift_dir):
     """`swift build --product cvverify` when a Swift toolchain is on PATH (the build system decides freshness, as cargo does
     for Rust); True when it built, False without a toolchain. A failing build is an error, never a silent old binary."""
-    if not shutil.which("swift"):
+    swift = which("swift")
+    if not swift:
         return False
-    r = subprocess.run(["swift", "build", "--product", "cvverify"], cwd=swift_dir, capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run([swift, "build", "--product", "cvverify"], cwd=swift_dir, capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         raise SystemExit("swift build failed — the Swift verifier is broken: " + (r.stderr or r.stdout).strip()[:400])
     return True
@@ -63,10 +65,11 @@ def check_fresh(name, binary, src_dir, exts, built):
 def build_go(tmp):
     """Build verifiers/go/cmd/cvverify into `tmp` when a Go toolchain is on PATH (added 15/09/2026: the Go
     reference answered "EMPTY" on an empty ledger, an undeclared divergence nobody measured). None if no Go."""
-    if not shutil.which("go"):
+    go = which("go")
+    if not go:
         return None
     out = os.path.join(tmp, "cvverify-go")
-    r = subprocess.run(["go", "build", "-o", out, "./cmd/cvverify"], cwd=GO_SRC, capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run([go, "build", "-o", out, "./cmd/cvverify"], cwd=GO_SRC, capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         # a Go toolchain is present but the verifier does not build: that IS a regression of a reference,
         # never a silent "measured without Go" (council round 4)
@@ -556,8 +559,8 @@ def build_java(tmp):
     cands = []
     if os.environ.get("JAVA_HOME"):
         cands.append(os.path.join(os.environ["JAVA_HOME"], "bin"))
-    if shutil.which("javac"):
-        cands.append(os.path.dirname(shutil.which("javac")))
+    if which("javac"):
+        cands.append(os.path.dirname(which("javac")))
     cands += sorted(glob.glob(os.path.expanduser("~/.local/jdk/jdk-*/bin")), reverse=True)
     for b in cands:
         javac, java = os.path.join(b, "javac"), os.path.join(b, "java")
@@ -593,8 +596,9 @@ def main():
         "swift": [SWIFT],
     }
     built = {"rust": False, "swift": False}
-    if shutil.which("cargo"):   # as the closed-schema bench: measure the Rust of THIS tree, not a binary left from an older one
-        r = subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=os.path.join(HERE, "rust"), capture_output=True, text=True, encoding="utf-8")
+    cargo = which("cargo")
+    if cargo:   # as the closed-schema bench: measure the Rust of THIS tree, not a binary left from an older one
+        r = subprocess.run([cargo, "build", "--release", "--quiet"], cwd=os.path.join(HERE, "rust"), capture_output=True, text=True, encoding="utf-8")
         if r.returncode != 0:
             raise SystemExit("cargo build failed — the Rust reference verifier is broken: " + r.stderr.strip()[:400])
         built["rust"] = True

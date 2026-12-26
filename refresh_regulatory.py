@@ -38,6 +38,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
         _L0210.get_code = _get_code_0210
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from typing import Dict, Optional
@@ -52,6 +53,8 @@ STALE_DAYS = 90   # after this, an entry MUST be re-verified against its primary
 
 
 def _days_since(iso_date: str, now: datetime) -> int:
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", iso_date):   # Python 3.11 reads 20261226 and 2026-W52-6 too
+        raise ValueError(f"as_of {iso_date!r}: not YYYY-MM-DD")
     d = datetime.fromisoformat(iso_date + "T00:00:00+00:00")
     return (now - d).days
 

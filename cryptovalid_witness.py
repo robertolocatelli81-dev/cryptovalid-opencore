@@ -713,7 +713,7 @@ def serve(service: WitnessService, host: str = "127.0.0.1", port: int = 0, prefi
 
 def add_checkpoint(url: str, note: bytes, old_size: int, proof_b64: List[str], timeout: float = 30.0):
     """Client side: POST to <url>/add-checkpoint → (status, body bytes). No retry, no interpretation."""
-    import urllib.request, urllib.error
+    import http.client, urllib.request, urllib.error
     import cryptovalid_net as _net
     req = urllib.request.Request(url.rstrip("/") + "/add-checkpoint", data=format_add_checkpoint_body(old_size, proof_b64, note),
                                  method="POST", headers={"Content-Type": "text/plain"})
@@ -723,8 +723,9 @@ def add_checkpoint(url: str, note: bytes, old_size: int, proof_b64: List[str], t
             return resp.status, resp.read(1 << 20)     # a hostile witness cannot make us read more than 1 MiB
     except urllib.error.HTTPError as e:
         return e.code, e.read(1 << 20)
-    except (urllib.error.URLError, OSError, ValueError) as e:   # unreachable, timeout, bad URL: status 0, never a traceback
-        return 0, f"no response: {e}".encode("utf-8")
+    # unreachable, timeout, bad URL, an answer cut short or not HTTP: status 0, never a traceback
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
+        return 0, f"no response: {type(e).__name__}: {e}".encode("utf-8")
 
 
 def submit_checkpoint(url: str, note: bytes, leaves: List[bytes], witness_vkeys: List[str], log_vkey: str,

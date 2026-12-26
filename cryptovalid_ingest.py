@@ -147,11 +147,11 @@ _MEMBER_STATE = re.compile(r"[A-Za-z]{2}")
 
 def _member_states(member_states):
     """None, or the codes upper-cased and sorted. SPEC v0.12 §20 rule 11 (19/11/2026): a list, tuple or set of strings
-    of exactly two ASCII letters; anything else is a ValueError. The codes name the cache file below: until 0.26.0
+    of exactly two ASCII letters, not empty (v0.23 §17 rule 9: [] lifted the restriction); anything else is a ValueError. The codes name the cache file below: until 0.26.0
     they were joined into its name as given, and ["X/../../../evil"] named ~/EVIL.json."""
     if member_states is None:
         return None
-    if isinstance(member_states, (str, bytes)) or not isinstance(member_states, (list, tuple, set, frozenset)) \
+    if not member_states or not isinstance(member_states, (list, tuple, set, frozenset)) \
             or not all(isinstance(m, str) and _MEMBER_STATE.fullmatch(m) for m in member_states):
         raise ValueError("lotl_member_states: a list of member-state codes of two ASCII letters (e.g. [\"ES\", \"IT\"]), "
                          "or None for every member state")
@@ -806,7 +806,7 @@ def main(argv=None) -> int:  # pragma: no cover - thin CLI
                    help="refuse a tree head or HEAD signed without sig_domain, over the bare hash (SPEC §22 rule 3)")
     v.add_argument("--lotl", action="store_true",
                    help="qualify the RFC 3161 tokens as eIDAS-qualified through the EU Trusted Lists (network)")
-    v.add_argument("--lotl-ms", nargs="*", default=None, help="restrict to these member states (e.g. ES IT)")
+    v.add_argument("--lotl-ms", nargs="+", default=None, help="with --lotl: restrict to these member states (e.g. ES IT)")
     v.add_argument("--tsa-cert", action="append", default=None, metavar="PEM", type=_T_arg.tsa_cert_arg,
                    help="pin the TSA certificate (or a CA above it), repeatable: a token counts as timestamped only "
                         "when verified against it, or with --lotl (SPEC §11)")
@@ -816,6 +816,8 @@ def main(argv=None) -> int:  # pragma: no cover - thin CLI
     if a.cmd == "verify":
         if a.pubkey is not None and (a.pubkey == "" or a.pubkey.startswith("-")):   # one grammar (verifier.py): "" is not "not given"
             p.error(f"--pubkey needs a value (got {a.pubkey!r})")
+        if a.lotl_ms and not a.lotl:
+            p.error("--lotl-ms needs --lotl")
         r = verify_archive(a.directory, a.prefix, a.pubkey,
                            lotl_check=a.lotl, lotl_member_states=a.lotl_ms, tsa_certs=a.tsa_cert,
                            require_signature_domain=a.require_signature_domain)

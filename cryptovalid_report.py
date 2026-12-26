@@ -486,6 +486,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
     if a.solana_signer and not a.solana:
         p.error("--solana-signer needs --solana")
+    if a.lotl_ms and not a.lotl:
+        p.error("--lotl-ms needs --lotl")
     if a.solana_digest:
         # a digest is printed only for a readable manifest that carries its own digest: never a memo for "" or a traceback
         try:

@@ -201,6 +201,7 @@ class SignerByKeyId(unittest.TestCase):
             # SPEC v0.11 §11 step 6: with no certificate of that key identifier in the token or the pins, the signature is
             # not evaluated (`signer_certificate_absent`; `signature_invalid` until 0.26.0)
             want = ("signer_certificate_absent",) if pins == [self.lab.j("ca.crt")] else ("signature_invalid", "not_issued_by_pinned_tsa")
+            self.assertEqual(v["status"], "invalid")
             self.assertIn(v["reason"], want, v)
 
     def test_another_tsa_key(self):

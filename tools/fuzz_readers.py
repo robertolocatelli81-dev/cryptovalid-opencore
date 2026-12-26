@@ -55,10 +55,14 @@ def _dup(pairs):
     return d
 
 
+def _no_constant(name):
+    raise ValueError(name + " is not JSON")
+
+
 def parse(b: bytes):
     """The oracle's own parser: None when the bytes are not one JSON value (UTF-8, no name twice)."""
     try:
-        return json.loads(b.decode("utf-8"), object_pairs_hook=_dup)
+        return json.loads(b.decode("utf-8"), object_pairs_hook=_dup, parse_constant=_no_constant)
     except (ValueError, RecursionError):
         return None
 
@@ -205,7 +209,7 @@ class Anchor:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split("\n")[0])
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--iterations", type=int, default=2000, help="0 = until --seconds")
     ap.add_argument("--seconds", type=float, default=0)

@@ -133,6 +133,13 @@
       "ref": "draft-mih-scitt-agent-action-capsule",
       "pinned": "07 Active",
       "why": "strict Ed25519 profile of §2, the vectors of spec/vectors/aac-cll-ed25519 (SPEC §35 rule 4)"
+    },
+    {
+      "id": "pycose",
+      "kind": "pypi",
+      "ref": "pycose",
+      "pinned": "1.1.0",
+      "why": "independent COSE implementation, the oracle of test_cryptovalid_scitt.py (verify.yml); with it cbor2 5.4, because pycose 1.1.0 does not decode a COSE message under cbor2 6.3.0 (measured on 2026-12-26)"
     }
   ]
 }

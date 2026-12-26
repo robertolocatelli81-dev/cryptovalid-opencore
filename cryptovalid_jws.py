@@ -76,9 +76,9 @@ def sign_entry(entry: Dict, keyfile: str, x5c: Optional[List[str]] = None) -> st
     sk = Ed25519PrivateKey.from_private_bytes(read_seed(keyfile))   # SPEC §5 step 0
     pk = sk.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw).hex()
     header = {"alg": "EdDSA", "typ": "JOSE", "kid": pk, "cty": "application/cryptovalid-record+json"}
-    if x5c:
-        if not isinstance(x5c, list) or not all(isinstance(c, str) for c in x5c):
-            raise ValueError("x5c: a list of base64 DER certificates")
+    if x5c is not None:
+        if not isinstance(x5c, list) or not x5c or not all(isinstance(c, str) for c in x5c):
+            raise ValueError("x5c: a list, not empty, of base64 DER certificates")
         for c in x5c:
             if private_key_shape(c.encode("utf-8")):   # SPEC §32 rule 6: the header is public
                 raise ValueError("x5c: a private key where a certificate goes")
@@ -172,7 +172,7 @@ except ImportError:   # python3 -m opencore.<module> from the parent directory
 def main(argv: Optional[List[str]] = None) -> int:
     p = Parser(prog="cryptovalid_jws", description="JWS (EdDSA, optional x5c) for a ledger record")
     sub = p.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("sign"); a.add_argument("ledger"); a.add_argument("index", type=int); a.add_argument("keyfile"); a.add_argument("--x5c", nargs="*")
+    a = sub.add_parser("sign"); a.add_argument("ledger"); a.add_argument("index", type=int); a.add_argument("keyfile"); a.add_argument("--x5c", nargs="+")
     v = sub.add_parser("verify"); v.add_argument("jws_file"); v.add_argument("trusted_pubkey_hex")
     args = p.parse_args(argv)
     if args.cmd == "sign":

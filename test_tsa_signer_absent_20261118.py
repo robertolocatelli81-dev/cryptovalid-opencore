@@ -146,7 +146,7 @@ class SignerAbsentVectors(unittest.TestCase):
 
     def test_imprint_still_comes_first(self):
         r = T.verify_token(strip_certs(self.tok("freetsa")), hashlib.sha256(b"x").digest())
-        self.assertEqual(r["reason"], "imprint_mismatch")
+        self.assertEqual((r["status"], r["reason"]), ("invalid", "imprint_mismatch"))
 
     def test_absence_is_never_presumed(self):
         tok = strip_certs(self.tok("freetsa"))
@@ -164,7 +164,7 @@ class SignerAbsentVectors(unittest.TestCase):
         tok = strip_certs(self.tok("freetsa"))
         b64 = base64.b64encode(tok).decode()
         el, chk = EP._pinned_time_anchor(b64, self.digest.hex(), [os.path.join(V, "digicert.signer.pem")])
-        self.assertEqual((el[0], el[1], chk["reason"]), ("not_evaluated", "tsa_unresolved", "signer_certificate_absent"))
+        self.assertEqual((el[0], el[1], chk["status"], chk["reason"]), ("not_evaluated", "tsa_unresolved", "invalid", "signer_certificate_absent"))
         el, _ = EP._pinned_time_anchor(base64.b64encode(alter_signature(self.tok("freetsa"))).decode(), self.digest.hex(),
                                        [os.path.join(V, "freetsa.signer.pem")])
         self.assertEqual(el[:2], ("contradicted", "token_invalid"))                 # a signature that fails stays so

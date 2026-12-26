@@ -48,6 +48,7 @@ except ImportError:   # python3 -m opencore.<module> from the parent directory
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cryptovalid_merkle as M  # noqa: E402
 import verifier as V  # noqa: E402
+from cryptovalid_tip import parse_instant  # noqa: E402
 
 
 def _now() -> str:
@@ -162,11 +163,11 @@ def run(ledger_path: str, state_path: str, keyfile: Optional[str] = None, max_si
                 alerts.append("LOG KEY CHANGED between runs (state signed by a different key)")
         if max_silence_h is not None and n2 == n1:
             try:
-                age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(prev["ts"])).total_seconds() / 3600
+                age_h = (datetime.now(timezone.utc).timestamp() - parse_instant(prev.get("ts"))[0]) / 3600
                 if age_h > max_silence_h:
                     alerts.append(f"SILENCE: no new entries for {age_h:.1f} h (> {max_silence_h} h)")
-            except (KeyError, ValueError):
-                pass
+            except ValueError as e:   # SPEC §17 rule 8: the silence asked for was not looked at, and nothing said so
+                alerts.append(f"SILENCE not checked: the ts of the saved state is not readable ({e})")
     ok = not alerts
     identity = None
     if match:                              # searched AFTER the append-only checks: a match is only meaningful on a green tree

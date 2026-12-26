@@ -55,6 +55,10 @@ class NotEstablished(Exception):
 TRUST = {"solana": ("min_witnesses", "expected_signer", "rpcs"), "rfc3161": ("tsa_certs",)}   # the caller's, by domain
 
 
+# SPEC §17 rule 7: how many attestations of one domain are checked. How many there are is the document's choice, and each
+# is minutes of waiting (solana: 2 requests to every endpoint, 20 s each) or runs of openssl (rfc3161). Attestations of one
+# domain count once; an anchor renewed as cryptovalid_reanchor says (every 60 days) makes 6 in a year
+MAX_PER_DOMAIN = 8
 TIMEOUT = 20   # seconds for one answer of an endpoint, the default of verify_solana_anchor
 
 
@@ -173,6 +177,7 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
     vmap = verifiers or DOMAIN_VERIFIERS
     not_established = set()
     per_domain = []
+    checked: Dict[str, int] = {}
     verified_domains = set()          # DOMINI distinti che hanno attestato (repliche stesso dominio = 1)
     seen_domains = set()
     for att in attestations:
@@ -185,8 +190,14 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
         if vfn is None:
             per_domain.append({"domain": dom, "ok": False, "note": "unknown domain"})
             continue
+        native = vfn is DOMAIN_VERIFIERS.get(dom)
+        checked[dom] = checked.get(dom, 0) + 1
+        if native and checked[dom] > MAX_PER_DOMAIN:
+            per_domain.append({"domain": dom, "ok": False,
+                               "note": f"not checked: over the {MAX_PER_DOMAIN} attestations of one domain that are checked"})
+            continue
         try:
-            if vfn is DOMAIN_VERIFIERS.get(dom):
+            if native:
                 ok, note = vfn(att, expected_sha3_hex, trust.get(dom, {}))
             else:
                 ok, note = bool(vfn(att, expected_sha3_hex)), ""
@@ -202,6 +213,8 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
         per_domain.append({"domain": dom, "ok": ok, "note": note})
         if ok:
             verified_domains.add(dom)   # set → due 'solana' validi contano UNA volta
+    not_established.update(d for d, n in checked.items() if n > MAX_PER_DOMAIN and d not in verified_domains
+                           and vmap[d] is DOMAIN_VERIFIERS.get(d))
     distinct = len(verified_domains)
     ok = distinct >= min_domains
     return {

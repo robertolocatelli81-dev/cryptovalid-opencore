@@ -344,9 +344,10 @@ def _read_file(path: str, limit: int = MAX_TILE_FILE):
     except OSError as e:
         raise TileError(f"{path}: {os.strerror(e.errno) if isinstance(e.errno, int) else e.strerror}") from None
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):   # before fdopen, which leaves the descriptor of a folder open
+            os.close(fd)
+            raise TileError(f"{path}: not a regular file (links are not followed)")
         with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                raise TileError(f"{path}: not a regular file (links are not followed)")
             return read_bounded(f, limit)
     except OSError as e:
         raise TileError(f"{path}: {os.strerror(e.errno) if isinstance(e.errno, int) else e.strerror}") from None

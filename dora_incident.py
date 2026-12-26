@@ -42,6 +42,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
         _L0210.get_code = _get_code_0210
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -66,9 +67,17 @@ class Phase:
     detail: Dict = field(default_factory=dict)     # rationale di classificazione, ref, ecc.
 
 
+# what fromisoformat of Python 3.9, the oldest one supported, reads (with T or a space). Python 3.11 reads more (week
+# dates, 20260101T100000, a comma, +01): the same phases had an attestation, or none, by the version of Python
+_TS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ](?:[01][0-9]|2[0-3])(?::[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{3}(?:[0-9]{3})?)?)?)?"
+                 r"(?:Z|[+-][0-9]{2}:[0-9]{2})?)?")
+
+
 def _parse(ts: str) -> datetime:
-    s = ts.strip().replace("Z", "+00:00")
-    d = datetime.fromisoformat(s)
+    s = ts.strip()
+    if not _TS.fullmatch(s):
+        raise ValueError(f"ts {s!r}: not YYYY-MM-DDThh:mm:ss[.fff|.ffffff] with Z or +hh:mm")
+    d = datetime.fromisoformat(s.replace("Z", "+00:00"))
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 

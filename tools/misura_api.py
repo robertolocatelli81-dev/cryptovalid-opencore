@@ -37,6 +37,8 @@ def _root():
 
 
 HERE = _root()
+sys.path.insert(0, HERE)
+from verifier import which  # noqa: E402  (never a program of the current folder)
 
 # The "Core" table of README.md (0.24.0): the 11 Python modules the project maintains as its core.
 CORE = ["verifier", "cryptovalid_tip", "ed25519_order", "signer", "cryptovalid_kms", "cryptovalid_tsa",
@@ -112,7 +114,7 @@ def uses_in_source(src, modules, filename="<src>"):
 
 
 def tracked_python(root=HERE):
-    r = subprocess.run(["git", "-C", root, "ls-files", "*.py"], capture_output=True, text=True, encoding="utf-8", check=True)
+    r = subprocess.run([which("git") or "git", "-C", root, "ls-files", "*.py"], capture_output=True, text=True, encoding="utf-8", check=True)
     return [f for f in r.stdout.split() if not f.startswith("proposte_governo/")]
 
 

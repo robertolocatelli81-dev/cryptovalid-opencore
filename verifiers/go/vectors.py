@@ -33,4 +33,4 @@ for c in cases:
 for t in accept_escapes:
     c = json.loads(t); canon = json.dumps(c, sort_keys=True, separators=(",", ":"))
     out.append({"input": t, "canonical": canon, "sha256": hashlib.sha256(canon.encode()).hexdigest()})
-print(json.dumps({"accept": out, "refuse": refuse}, indent=1, ensure_ascii=False))
+print(json.dumps({"accept": out, "refuse": refuse}, indent=1))

@@ -300,11 +300,13 @@ class TestTreeHeadAndHeadAreClosed(unittest.TestCase):
     def test_two_unknown_members_in_code_point_order(self):
         self._edit(self.sth, lambda doc: doc.update({"\U0001f600": 1, "\uffff": 2}))
         r = I.verify_archive(self.d)
+        self.assertFalse(r["ok"])
         self.assertIn("sth_unknown_member:\uffff,\U0001f600", [f["reason"] for f in r["failures"]])
         self.tearDown()
         self.setUp()
         self._edit(self.head, lambda doc: doc.update({"\U0001f600": 1, "￿": 2, "b": 3}))
         r = I.verify_archive(self.d)
+        self.assertFalse(r["ok"])
         self.assertIn("head_unknown_member:b,￿,\U0001f600", [f["reason"] for f in r["failures"]])
 
 
@@ -416,6 +418,7 @@ class TestSignatureDomains(unittest.TestCase):
         doc.pop("sig_domain")   # the signature stays the tagged one: over the bare hash it does not verify
         self._dump(self.sth, doc)
         r = I.verify_archive(self.arch, expected_pubkey_hex=self.pk)
+        self.assertFalse(r["ok"])
         self.assertIn("sth_signature_invalid", {f["reason"] for f in r["failures"]})
 
     def _pack(self, sign=True):

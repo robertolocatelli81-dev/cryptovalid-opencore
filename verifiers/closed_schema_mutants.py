@@ -42,7 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from differential_oracle import build_swift, check_fresh   # one copy of the stale-binary rule (oracle and bench)
+from differential_oracle import build_swift, check_fresh, which   # one copy of the stale-binary rule (oracle and bench)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TREE = os.path.dirname(HERE)
@@ -321,8 +321,8 @@ def find_java():
     cands = []
     if os.environ.get("JAVA_HOME"):
         cands.append(os.path.join(os.environ["JAVA_HOME"], "bin"))
-    if shutil.which("javac"):
-        cands.append(os.path.dirname(shutil.which("javac")))
+    if which("javac"):
+        cands.append(os.path.dirname(which("javac")))
     cands += sorted(glob.glob(os.path.expanduser("~/.local/jdk/jdk-*/bin")), reverse=True)
     best = None
     for b in cands:
@@ -344,14 +344,15 @@ def discover(tree, tmp, only=None, js_override=None):
     verifier does not build is an error (never a silent 'measured without')."""
     v = {"python": (["python3", os.path.join(tree, "verifier.py")], False),
          "js": (["node", js_override or os.path.join(tree, "verifiers", "js", "cvverify.mjs")], False)}
-    if shutil.which("go"):
+    go, cargo = which("go"), which("cargo")
+    if go:
         out = os.path.join(tmp, "cvverify-go")
-        r = subprocess.run(["go", "build", "-o", out, "./cmd/cvverify"], cwd=os.path.join(tree, "verifiers", "go"), capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run([go, "build", "-o", out, "./cmd/cvverify"], cwd=os.path.join(tree, "verifiers", "go"), capture_output=True, text=True, encoding="utf-8")
         if r.returncode != 0:
             raise SystemExit("go build failed: " + r.stderr[:400])
         v["go"] = ([out], True)
-    if shutil.which("cargo"):
-        r = subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=os.path.join(tree, "verifiers", "rust"), capture_output=True, text=True, encoding="utf-8")
+    if cargo:
+        r = subprocess.run([cargo, "build", "--release", "--quiet"], cwd=os.path.join(tree, "verifiers", "rust"), capture_output=True, text=True, encoding="utf-8")
         if r.returncode != 0:
             raise SystemExit("cargo build failed: " + r.stderr[:400])
         v["rust"] = ([os.path.join(tree, "verifiers", "rust", "target", "release", "cvverify")], False)
@@ -372,7 +373,7 @@ def discover(tree, tmp, only=None, js_override=None):
     return v
 
 
-def run_one(kind, cmd, path):
+def run_one(cmd, path):
     try:
         out = subprocess.run(cmd + [path], capture_output=True, text=True, encoding="utf-8", timeout=60)
         r = json.loads(out.stdout)
@@ -403,7 +404,7 @@ def named_in(kind, receipt, keys):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(allow_abbrev=False, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--n", type=int, default=None, help="number of mutations (default: 1500; --quick = 150)")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--seed", type=int, default=20261011)
@@ -433,7 +434,7 @@ def main(argv=None):
             p = os.path.join(tmp, "m.jsonl")
             with open(p, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
-            res = {k: run_one(k, cmd, p) for k, (cmd, _) in verifiers.items()}
+            res = {k: run_one(cmd, p) for k, (cmd, _) in verifiers.items()}
             verdicts = {k: r[0] for k, r in res.items()}
             pc = per_class.setdefault(cls if cls != "AGREE" else name.split("@")[0], {"n": 0, "bad": 0})
             pc["n"] += 1
@@ -462,7 +463,7 @@ def main(argv=None):
         summary = {"mutations": n, "sources": len(srcs), "seed": a.seed, "tree": os.path.abspath(a.tree), "verifiers": sorted(verifiers),
                    "disagreements": disagree, "out_of_class": out_of_class, "silent_pass_on_expected_fail": silent, "unnamed_unknown_key": unnamed,
                    "per_class": per_class, "agree_only_measured": agree_only, "first_failures": failures}
-        print(json.dumps({k: v for k, v in summary.items() if k != "first_failures"}, indent=1, ensure_ascii=False))
+        print(json.dumps({k: v for k, v in summary.items() if k != "first_failures"}, indent=1))
         for f_ in failures[:12]:
             print("  [BAD]", f_["mutation"], "expected", f_["expected"], f_["verdicts"], "named", f_["named"])
         if a.out:

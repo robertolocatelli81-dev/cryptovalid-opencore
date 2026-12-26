@@ -730,7 +730,7 @@ def load_qualified_status(member_states=None, cache_path=None, timeout=45, log=l
                           sequences_out=None):
     """Build the set of qualified-TSA cert fingerprints from the EU LOTL, with the history errors (fingerprint ->
     "<reason> <list url>", qtst_status_at): returns (fingerprints, coverage, errors).
-    member_states: optional iterable of 2-letter codes to restrict fetching (else all).
+    member_states: optional iterable of 2-letter codes to restrict fetching (None: all; an empty one is a ValueError).
     A cache is read only when it was built by this RULE and less than `cache_max_age_s` seconds ago (it records
     `built_at`): the set is the status in force when it was built, so an old cache would answer for an old day.
     SPEC §22 rule 6: the LOTL's XAdES signature must verify under `trusted_lotl_signers` (SHA-256 of certificates; None =
@@ -745,6 +745,10 @@ def load_qualified_status(member_states=None, cache_path=None, timeout=45, log=l
     caller can keep them and give them back as `min_sequences` next time; the cache records them too (`sequences`, read
     back only when they are {location: integer >= 1})."""
     from datetime import datetime, timezone
+    if member_states is not None:
+        member_states = list(member_states)
+        if not member_states:   # SPEC §17 rule 9: [] lifted the restriction (`--ms` without a value)
+            raise ValueError("member_states: at least one member-state code, or None for every member state")
     if min_sequences is not None:
         if not isinstance(min_sequences, dict) or not all(isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
                                                          and v >= 1 for k, v in min_sequences.items()):
@@ -908,7 +912,7 @@ def main(argv=None):
                                 description="Certify an RFC 3161 token as eIDAS-qualified via the EU LOTL.")
     p.add_argument("token_b64", help="RFC 3161 TimeStampToken, base64 (from cryptovalid_tsa)")
     p.add_argument("--cache", default=None, help="cache file for qualified fingerprints")
-    p.add_argument("--ms", nargs="*", default=None, help="restrict to member-state codes (e.g. IT DE)")
+    p.add_argument("--ms", nargs="+", default=None, help="restrict to member-state codes (e.g. IT DE)")
     a = p.parse_args(argv)
     fprs, cov, errs = load_qualified_status(a.ms, a.cache, log=lambda m: emit("  " + m))
     tok = base64.b64decode(a.token_b64)

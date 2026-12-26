@@ -561,7 +561,7 @@ class Revocation(unittest.TestCase):
         v = self.check(lab, later, [good, lab.crl()])                # two CRLs that disagree
         self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_revocation_unknown"))
         v = T.verify_token(tok, DIGEST, "sha256", [lab.j("ca.crt"), other.j("ca.crt")], [other.crl()])
-        self.assertEqual(v["reason"], "tsa_revocation_unknown")      # the other CA pinned too: still not the issuer
+        self.assertEqual((v["status"], v["reason"]), ("invalid", "tsa_revocation_unknown"))      # the other CA pinned too: still not the issuer
 
     def test_signer_not_readable_here(self):
         """the token's certificates field in BER (a certificate with a length in long form), which openssl reads and the
@@ -618,10 +618,10 @@ class Revocation(unittest.TestCase):
         tok = lab.token()
         crl = lab.crl()
         v = T.verify_token(tok, hashlib.sha256(b"other").digest(), "sha256", [lab.j("ca.crt")], [crl])
-        self.assertEqual(v["reason"], "imprint_mismatch")
+        self.assertEqual((v["status"], v["reason"]), ("invalid", "imprint_mismatch"))
         other = Lab(self.td, "other")
         v = T.verify_token(tok, DIGEST, "sha256", [other.j("ca.crt")], [other.crl()])
-        self.assertEqual(v["reason"], "not_issued_by_pinned_tsa")
+        self.assertEqual((v["status"], v["reason"]), ("invalid", "not_issued_by_pinned_tsa"))
         self.assertNotIn("revocation", v)
 
     def test_pack_with_crls(self):

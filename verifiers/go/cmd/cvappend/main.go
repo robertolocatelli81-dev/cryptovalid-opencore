@@ -26,10 +26,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: cvappend [-tipkey seed.hex] <ledger.jsonl> [RFC3339-ts] < data.json")
 	}
 	flag.Parse()
-	if flag.NArg() < 1 {
+	if flag.NArg() < 1 || flag.NArg() > 2 {
 		flag.Usage()
 		os.Exit(2)
 	}
+	flag.Visit(func(f *flag.Flag) { // SPEC §17 rule 9: -tipkey "" (an unset variable) appended without signing the tip, exit 0
+		if f.Value.String() == "" {
+			fmt.Fprintf(os.Stderr, "usage: -%s needs a value\n", f.Name)
+			os.Exit(2)
+		}
+	})
 	ts := time.Now()
 	if flag.NArg() > 1 {
 		t, err := time.Parse(time.RFC3339, flag.Arg(1))
@@ -51,6 +57,10 @@ func main() {
 	dec.UseNumber()
 	if err := dec.Decode(&data); err != nil {
 		fmt.Fprintln(os.Stderr, "data:", err)
+		os.Exit(2)
+	}
+	if _, err := dec.Token(); err != io.EOF { // `{"a":1}{"b":2}`: the second value was dropped, exit 0
+		fmt.Fprintln(os.Stderr, "data: more than one JSON value")
 		os.Exit(2)
 	}
 	var h string

@@ -914,10 +914,24 @@ def nonempty(v: str) -> str:
     return v
 
 
+def finite(v: str) -> float:
+    """argparse type of every float option: NaN and infinity are refused (exit 2). A limit that is NaN is never passed, so
+    the check it asks for was left out: `cryptovalid_monitor --max-silence-h nan`, `cryptovalid_reanchor --age-days nan`."""
+    x = float(v)
+    if x - x != 0:
+        raise argparse.ArgumentTypeError(f"a finite number is needed (got {v!r})")
+    return x
+
+
 class Parser(argparse.ArgumentParser):
     """argparse with its output through the writers above: usage and error lines (exit 2) go to stderr with a write that
     never raises (argparse's own exited 120 with stderr full, and with stderr closed it printed the usage to STDOUT);
     `--help` prints through write_all, and a help that is not written whole is exit 74."""
+
+    def __init__(self, *a, **kw):
+        """No option by its prefix, here and in every subparser (SPEC §17 rule 9): `--require-s` was an option."""
+        kw.setdefault("allow_abbrev", False)
+        super().__init__(*a, **kw)
 
     def add_argument(self, *names, **kw):
         """Closed by construction (class C34): an option that takes a free string refuses "" while parsing, here and in
@@ -926,14 +940,17 @@ class Parser(argparse.ArgumentParser):
         if (names and names[0].startswith("-") and "type" not in kw and "choices" not in kw
                 and kw.get("action", "store") in ("store", "append") and kw.get("default") != ""):
             kw["type"] = nonempty
+        elif kw.get("type") is float:
+            kw["type"] = finite
         return super().add_argument(*names, **kw)
 
     def _get_values(self, action, arg_strings):
         """CPython before 3.13 drops a value that is "--" (`--pubkey=--`): the option then read as absent, so a pin
         vanished (PASS, exit 0) and a signing key was left out; a path given as a second "--" became a list. An
-        argument that takes one value and got none is refused."""
+        argument that takes one value, and an option that takes a list of them, is refused when it got none."""
+        given = bool(arg_strings)   # before the call: it takes "--" out of this very list
         values = super()._get_values(action, arg_strings)
-        if action.nargs is None and values == []:
+        if values == [] and given and (action.nargs is None or action.option_strings):
             self.error(f"argument {argparse._get_action_name(action)}: expected one argument")
         return values
 

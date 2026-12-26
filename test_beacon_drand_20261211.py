@@ -57,7 +57,7 @@ def ledger(values):
 
 
 def run(values, pulse, previous=None, certificate=None, **kw):
-    return B.verify_beacon_entry(ledger(values), 1, pulse, previous, certificate, **kw)
+    return TB.outcome(B.verify_beacon_entry(ledger(values), 1, pulse, previous, certificate, **kw))
 
 
 def g2_mul(k, q):
@@ -351,7 +351,7 @@ class Entry(unittest.TestCase):
 
     def test_the_entry_hash_covers_the_value(self):
         led = ledger([value(REAL)]).replace(b'"round": 12040883', b'"round": 12040884')
-        self.assertEqual(B.verify_beacon_entry(led, 1, b(REAL))["reason"], "ledger_invalid")
+        self.assertEqual(TB.outcome(B.verify_beacon_entry(led, 1, b(REAL)))["reason"], "ledger_invalid")
 
     def test_files_given_for_the_values(self):
         """a count or a kind of file that does not match the entry's values is the caller's error"""
@@ -397,7 +397,7 @@ class Entry(unittest.TestCase):
             r = B.verify_beacon_entry(led, 1, b(REAL), max_window_s=TB.WIDE, **kw)
             self.assertEqual((r["status"], r["window"]["not_before"], r["window"]["not_before_operator_promise"]),
                              ("verified", T_REAL, None), r)
-            self.assertEqual(B.verify_beacon_entry(led, 1, b(REAL), max_window_s=60, **kw)["reason"], "window_too_wide")
+            self.assertEqual(TB.outcome(B.verify_beacon_entry(led, 1, b(REAL), max_window_s=60, **kw))["reason"], "window_too_wide")
 
 
 class Command(unittest.TestCase):

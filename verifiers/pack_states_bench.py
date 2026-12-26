@@ -138,7 +138,7 @@ def base_packs(td):
     p = os.path.join(td, "partial_layer")
     EP.build_pack([part], p, subject="bench")
     out.append(("partial_layer", p, {"none": (None, None, None)}))
-    if shutil.which("openssl"):
+    if verifier.which("openssl"):
         os.makedirs(os.path.join(td, "tsa"))
         tsa = LocalTsa(os.path.join(td, "tsa"))
         for name, digest_of in (("token_ok", None), ("token_other", "00" * 32)):
@@ -283,9 +283,9 @@ def _token_binds(tsr_b64, digest_hex):
         tsr, tok = os.path.join(d, "r.tsr"), os.path.join(d, "t.der")
         with open(tsr, "wb") as f:
             f.write(raw)
-        if subprocess.run(["openssl", "ts", "-reply", "-in", tsr, "-token_out", "-out", tok], capture_output=True).returncode:
+        if subprocess.run([verifier.which("openssl"), "ts", "-reply", "-in", tsr, "-token_out", "-out", tok], capture_output=True).returncode:
             return False
-        r = subprocess.run(["openssl", "ts", "-reply", "-token_in", "-in", tok, "-text"], capture_output=True, text=True,
+        r = subprocess.run([verifier.which("openssl"), "ts", "-reply", "-token_in", "-in", tok, "-text"], capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
     t = r.stdout
     if r.returncode or "Message data:" not in t:
@@ -406,7 +406,7 @@ def old_valids(old, jobs):
     return [json.loads(x) for x in r.stdout.splitlines()]
 
 
-def classify(r, m, label):
+def classify(r):
     """The SPEC §6 (v0.5) class of a valid 0.21.0 → not valid 0.22.0 difference, or None."""
     if not isinstance(r, dict):
         return None
@@ -430,7 +430,7 @@ def classify(r, m, label):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("--old", help="an opencore 0.21.0 tree: compare `valid` on the same files")
     ap.add_argument("--sabotage", choices=SABOTAGES)
     ap.add_argument("--json", help="write counts here")
@@ -481,7 +481,7 @@ def main(argv=None):
                 if isinstance(v_old, str):   # 0.21.0 raised (a traceback at the CLI): now a receipt
                     diffs["exception_0210"] += 1
                     continue
-                cls = classify(r, x, lab)
+                cls = classify(r)
                 if cls is None:
                     violations["C6"].append(f"{lab}: valid {v_old!r} → {v_new!r}, no class: {json.dumps(r.get('states') if isinstance(r, dict) else r)[:200]}")
                 else:

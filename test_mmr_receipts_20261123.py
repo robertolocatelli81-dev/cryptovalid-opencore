@@ -191,7 +191,7 @@ class Kat39(unittest.TestCase):
             if r["expect"]["reason"] == "signature_malleable":
                 self.assertTrue(out["ok"], out)     # declared divergence: RFC 9053 §2.1 has no low-s rule (SPEC §28)
                 continue
-            self.assertEqual(out["stage"], want[r["expect"]["reason"]], (r["name"], out))
+            self.assertEqual((out["ok"], out["stage"]), (False, want[r["expect"]["reason"]]), (r["name"], out))
 
     def test_receipt_chains(self):
         pem = es256_pem()
@@ -203,7 +203,7 @@ class Kat39(unittest.TestCase):
                 self.assertTrue(out["ok"], out)
                 self.assertEqual(out["tree_size_2"], r["expect"]["tree_size_2"])
             else:
-                self.assertEqual(out["stage"], want[r["expect"]["reason"]], (r["name"], out))
+                self.assertEqual((out["ok"], out["stage"]), (False, want[r["expect"]["reason"]]), (r["name"], out))
 
     def test_protected_header_rows(self):
         agree = 0

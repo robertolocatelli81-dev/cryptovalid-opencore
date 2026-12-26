@@ -13,9 +13,13 @@ contributions on every commit"): a commit passes when one of its Signed-off-by t
 and its email equals the author's or the committer's email (case-insensitive). Merge commits are not checked: they
 carry no change of their own. Standard library and the `git` command only; no external service.
 """
+import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from verifier import which  # noqa: E402  (never a program of the current folder)
 
 SOB = re.compile(r"^(?P<name>[^<>\n]*\S)\s+<(?P<email>[^<>\s]+@[^<>\s]+)>$")
 SEP = "\x1e"
@@ -23,7 +27,7 @@ SEP = "\x1e"
 
 def commits(rev_range, repo="."):
     fmt = "%H%x00%ae%x00%ce%x00%s%x00%(trailers:key=Signed-off-by,valueonly,unfold)" + "%x1e"
-    r = subprocess.run(["git", "-C", repo, "log", "--no-merges", "--format=" + fmt, rev_range],
+    r = subprocess.run([which("git") or "git", "-C", repo, "log", "--no-merges", "--format=" + fmt, rev_range],
                        capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         raise ValueError(r.stderr.strip() or "git log failed")

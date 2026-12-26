@@ -246,6 +246,7 @@ class TestSignedSth(unittest.TestCase):
         doc["signature"] = ("0" if first != "0" else "1") + doc["signature"][1:]
         json.dump(doc, open(sc, "w", encoding="utf-8", newline=""))
         r2 = ing.verify_archive(self.d, expected_pubkey_hex=self.pub)
+        self.assertFalse(r2["ok"])
         self.assertIn("sth_signature_invalid", [f["reason"] for f in r2["failures"]])
 
     def test_forged_tail_extension_detected_with_pinned_key(self):

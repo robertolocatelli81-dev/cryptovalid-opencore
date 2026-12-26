@@ -151,9 +151,15 @@ def write(td, name, b):
     return path
 
 
+def outcome(r):
+    """every outcome the tests read by its reason: a reason exactly when it is not verified"""
+    assert (r["reason"] is None) == (r["status"] == "verified") == (r["valid"] is True), (r["status"], r["reason"], r["valid"])
+    return r
+
+
 def run(ledger, entry=1, p=2030303, prev=2030302, cert=CERT, **kw):
-    return B.verify_beacon_entry(ledger, entry, raw(p) if isinstance(p, int) else p,
-                                 raw(prev) if isinstance(prev, int) else prev, cert, **kw)
+    return outcome(B.verify_beacon_entry(ledger, entry, raw(p) if isinstance(p, int) else p,
+                                         raw(prev) if isinstance(prev, int) else prev, cert, **kw))
 
 
 def draft_message(p):
@@ -1828,7 +1834,7 @@ class EntryProof(unittest.TestCase):
         a = dict(pack_dir=self.pk, tsa_certs=[self.lab.j("ca.crt")], max_window_s=WIDE, checkpoint=self.note,
                  log_vkeys=[self.keys["example.org/payments"][1]], witness_vkeys=[self.keys["witness.example/a"][1]])
         a.update(kw)
-        return B.verify_beacon_entry_proof(entry or self.entry, proof or self.proof, raw(2030303), raw(2030302), CERT, **a)
+        return outcome(B.verify_beacon_entry_proof(entry or self.entry, proof or self.proof, raw(2030303), raw(2030302), CERT, **a))
 
     def test_verified_and_nothing_of_the_others(self):
         r = self.v(tsa_crls=[self.lab.crl()])

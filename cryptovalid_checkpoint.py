@@ -217,10 +217,11 @@ def read_note_file(path: str, limit: int = MAX_NOTE_FILE) -> bytes:
     # opened once without blocking, judged on the open descriptor (until 0.26.0 os.stat then open: a FIFO put there in
     # between was waited on)
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0))
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):   # before fdopen, which leaves the descriptor of a folder open
+        os.close(fd)
+        raise NoteError(f"{path}: not a regular file")
     with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode):
-            raise NoteError(f"{path}: not a regular file")
         if st.st_size > limit:
             raise NoteError(f"{path}: {st.st_size} bytes, more than the {limit} of a note file")
         b = f.read(limit + 1)

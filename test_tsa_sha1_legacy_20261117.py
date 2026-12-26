@@ -87,12 +87,12 @@ class Sha1Legacy(unittest.TestCase):
 
     def test_null_unless_step_7_passed(self):
         for form, v in self.outcomes(self.leaf1, [self.plain.j("ca.crt")]).items():   # another TSA's pin
-            self.assertEqual((v["reason"], v["sha1_signature_legacy"]), ("not_issued_by_pinned_tsa", None), (form, v))
+            self.assertEqual((v["status"], v["reason"], v["sha1_signature_legacy"]), ("invalid", "not_issued_by_pinned_tsa", None), (form, v))
         for form, tok in self.toks[self.leaf1].items():
             v = T.verify_token(tok, K.DIGEST, "sha256")                                 # nothing pinned
             self.assertEqual((v["status"], v["sha1_signature_legacy"]), ("signature_only", None), (form, v))
             v = T.verify_token(tok, b"\0" * 32, "sha256", [self.leaf1.j("ca.crt")])    # another digest
-            self.assertEqual((v["reason"], v["sha1_signature_legacy"]), ("imprint_mismatch", None), (form, v))
+            self.assertEqual((v["status"], v["reason"], v["sha1_signature_legacy"]), ("invalid", "imprint_mismatch", None), (form, v))
 
     def test_two_certificates_with_the_issuer_name(self):
         """the path is read by names: a pinned SHA-1 certificate with the CA's name makes it True (more, never less)"""

@@ -73,7 +73,7 @@ for name, e in mutations():
     count(name, e)
 last_row_deletions = [m for m in miss if m == f"delete-row {N-1}"]
 print(json.dumps({"righe": N, "manomissioni_totali": tot, "rilevate_dal_verifier": det, "non_rilevate": len(miss),
-                  "non_rilevate_elenco": miss[:10]}, ensure_ascii=False))
+                  "non_rilevate_elenco": miss[:10]}))
 # la coda: verifier da solo non può vedere una riga in coda cancellata (catena ancora valida) → monitor + STH
 k = os.path.join(tmp, "log.key"); pk = signer.keygen(k)["public_key_hex"]
 st = os.path.join(tmp, "state.json"); assert MON.run(led, st, keyfile=k)["ok"]
@@ -85,9 +85,10 @@ bad_r = R.verify_receipt(rc, pk, leaf_canonical=M.canonical(dict(base[123], data
 print(json.dumps({"ricevuta_riga_123_verifica_offline": ok_r, "ricevuta_su_riga_alterata": bad_r}))
 # verificatore JS indipendente sugli stessi file (baseline + 3 mutanti)
 js = os.path.join(ROOT, "verifiers", "js", "cvverify.mjs")
-if os.path.exists(js) and subprocess.run(["which", "node"], capture_output=True).returncode == 0:
+NODE, GO = V.which("node"), V.which("go")
+if os.path.exists(js) and NODE:
     def jsv(entries):
-        write(work, entries); r = subprocess.run(["node", js, work], capture_output=True, text=True, encoding="utf-8"); return r.returncode
+        write(work, entries); r = subprocess.run([NODE, js, work], capture_output=True, text=True, encoding="utf-8"); return r.returncode
     e1 = copy.deepcopy(base); e1[50]["data"]["status_code"] += 1
     e2 = copy.deepcopy(base); del e2[100]
     e3 = copy.deepcopy(base); e3[10], e3[11] = e3[11], e3[10]
@@ -95,7 +96,7 @@ if os.path.exists(js) and subprocess.run(["which", "node"], capture_output=True)
 else:
     print(json.dumps({"js": "verificatore JS non trovato (file o node)"}))
 # sweep completo anche col JS (indipendente da Python): stessi 6003 casi
-if os.path.exists(js):
+if os.path.exists(js) and NODE:
     jt = jd = 0; jmiss = []
     def jcount(name, entries):
         global jt, jd
@@ -114,7 +115,7 @@ if os.path.exists(js):
 gosrc = os.path.join(ROOT, "verifiers", "go")
 gobin = os.path.join(tmp, "cvverify-go")
 env = dict(os.environ)
-if subprocess.run(["go", "build", "-o", gobin, "./cmd/cvverify"], cwd=gosrc, env=env, capture_output=True).returncode == 0:
+if GO and subprocess.run([GO, "build", "-o", gobin, "./cmd/cvverify"], cwd=gosrc, env=env, capture_output=True).returncode == 0:
     def gov(entries):
         write(work, entries); return subprocess.run([gobin, work], capture_output=True, text=True, encoding="utf-8").returncode
     gt = gd = 0; gmiss = []

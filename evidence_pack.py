@@ -93,14 +93,6 @@ def _is_text(v) -> bool:
         return False
 
 
-def _first_entry(path: str) -> Dict:
-    try:
-        with os.fdopen(verifier.open_regular(path), encoding="utf-8") as f:   # SPEC §5 step 0
-            return json_loads(f.readline() or "{}")
-    except Exception:  # noqa: BLE001
-        return {}
-
-
 def _entries_and_head(path: str):
     """Ritorna (numero_entry, self_hash dell'ultima entry). Serve a rilevare il TRONCAMENTO: una catena
     append-only troncata resta valida da sola, ma non combacia con conteggio+testa impegnati nel manifest."""
@@ -357,7 +349,9 @@ def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance
         n_entries, head = _entries_and_head(dst)
         entry = {"file": name, "entries": n_entries, "head_self_hash": head,   # commit vs TRONCAMENTO
                  "hash_verdict": rec.get("verdict"), "chain_integrity": rec.get("chain_integrity")}
-        if _first_entry(dst).get("signature"):
+        # a pinned signer opens the layer of every ledger (SPEC §17 rule 9). Until 0.34.0 the first LINE alone was asked: a
+        # hybrid pack was written of a ledger not signed at all, or whose first line is blank
+        if signer_pubkey_hex or _has_signature_field(dst):
             sv = signer.verify_file(dst, signer_pubkey_hex, pq_pubkey_b64)
             if pq_pubkey_b64 and sv.get("pq_protected") is not True:
                 raise RuntimeError(f"{name}: the pinned post-quantum layer does not verify ({sv.get('pq_status')}): "

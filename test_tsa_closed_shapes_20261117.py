@@ -179,7 +179,7 @@ class ClosedShapes(unittest.TestCase):
         finally:
             restore()
         v = T.verify_token(self.ski, K.DIGEST, "sha256", [self.other.j("ca.crt")])   # a real refusal stays one
-        self.assertEqual(v["reason"], "not_issued_by_pinned_tsa")
+        self.assertEqual((v["status"], v["reason"]), ("invalid", "not_issued_by_pinned_tsa"))
 
 
 if __name__ == "__main__":

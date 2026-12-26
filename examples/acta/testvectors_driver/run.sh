@@ -8,7 +8,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 OUT="$REPO_ROOT/receipts/cryptovalid-opencore"
-rm -rf "$OUT" && mkdir -p "$OUT"
+rm -rf "${OUT:?}" && mkdir -p "$OUT"
 command -v python3 >/dev/null 2>&1 || { echo "skip: python3 required"; exit 77; }
 VENV="${CRYPTOVALID_VENV:-$SCRIPT_DIR/.venv}"
 if [ ! -x "$VENV/bin/python" ]; then

@@ -1,0 +1,135 @@
+# Findings of classi_ripetute.py looked at one by one: class, file and line, why it is not a defect here.
+C76 cldma_confidential.py:160 public signature, kept: the prover opens the totals from its own secret; verify_total_opening checks them against the attestation
+C9 cryptovalid_acta.py:449 no cryptography here: the verification then answers that the signature is not verifiable
+C116 cryptovalid_acta.py:1130 tries PEM, then DER; a key neither reads goes on unchanged to the material check, which refuses it
+C111 cryptovalid_beacon.py:680 os.fdopen on a descriptor this function just made on a regular file: it fails only without memory
+C9 cryptovalid_checkpoint.py:411 None = no ML-DSA here: every caller refuses, or reports the layer as not verifiable
+C9 cryptovalid_checkpoint.py:415 None = no ML-DSA here: every caller refuses, or reports the layer as not verifiable
+C9 cryptovalid_cose_receipts.py:511 routing only: the path taken on None refuses the receipt with its own stage
+C9 cryptovalid_kms.py:852 the text added to an HTTP error that is raised anyway
+C72 cryptovalid_kms.py:201 verifier.open_regular, on the line before, refuses a FIFO, a device and a folder
+C9 cryptovalid_lotl.py:106 None is a ValueError in _certs; among the pointers it only leaves out a signer, never adds one
+C9 cryptovalid_mcp.py:85 no provenance hash: the reply says null
+C9 cryptovalid_merkle.py:430 the tile is absent: the caller asks for the full one, then refuses
+C9 cryptovalid_tsa.py:509 None or an empty list is refused by every caller, or adds no certificate to those pinned
+C9 cryptovalid_tsa.py:559 None or an empty list is refused by every caller, or adds no certificate to those pinned
+C113 cryptovalid_tsa.py:1029 the OIDs of RSA signatures with MD2, MD4 and MD5; every other algorithm is judged by openssl, which refuses one it does not know, and by rule 6 of the core
+C113 cryptovalid_tsa.py:1037 the OIDs of RSA signatures with MD2, MD4 and MD5; every other algorithm is judged by openssl, which refuses one it does not know, and by rule 6 of the core
+C116 cryptovalid_tsa.py:1106 openssl made no file: the lines that follow refuse, or use the certificates of the token alone
+C116 cryptovalid_tsa.py:1319 openssl made no file: the lines that follow refuse, or use the certificates of the token alone
+C116 cryptovalid_witness.py:114 the fsync of a folder, after the state is written whole; some systems do not have it
+C112 cryptovalid_worm.py:70 write-once, not private: 0400 makes the object read-only; write_new also gives it to the owner alone on Windows
+C112 signer.py:143 write_new puts an access list of the owner alone before the first byte on Windows (test_keygen_pq_is_0600_and_refuses_overwrite)
+C112 signer.py:160 write_new puts an access list of the owner alone before the first byte on Windows (test_keygen_pq_is_0600_and_refuses_overwrite)
+C112 signer.py:231 write_new puts an access list of the owner alone before the first byte on Windows (test_keygen_pq_is_0600_and_refuses_overwrite)
+C115 test_beacon_20261116.py:468 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1044 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1087 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1496 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1498 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1522 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1569 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1570 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1573 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1577 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1579 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1582 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1585 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1586 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1587 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1588 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1664 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1705 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1707 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1883 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1886 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1889 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1916 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1919 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1921 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1929 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:1958 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:2094 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:2096 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:2105 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:2108 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:2110 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_20261116.py:2114 run, u and v pass every answer through outcome(): a reason exactly when it is not verified; the command lines assert the exit code
+C115 test_beacon_drand_20261211.py:354 run passes every answer through outcome(): a reason exactly when it is not verified
+C115 test_beacon_drand_20261211.py:379 run passes every answer through outcome(): a reason exactly when it is not verified
+C115 test_beacon_drand_20261211.py:380 run passes every answer through outcome(): a reason exactly when it is not verified
+C115 test_beacon_drand_20261211.py:381 run passes every answer through outcome(): a reason exactly when it is not verified
+C115 test_beacon_drand_20261211.py:400 run passes every answer through outcome(): a reason exactly when it is not verified
+C20 test_every_reader_no_block_20261118.py:29 a comment; this file reads no peak of memory
+C50 test_ingest.py:329 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C115 test_ingest.py:433 `ok` is asserted false two lines above
+C50 test_ledger_evidence.py:512 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C115 test_pack_states_20261019.py:442 `ok` is asserted false two lines above
+C81 test_platforms_20261124.py:270 our own child, not waited for yet: its /proc entry stays until wait()
+C50 test_real_tokens_and_failure_classes_20261118.py:238 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C50 test_receipt_design_20261013.py:494 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C9 test_sentry_20261119.py:98 the test's own reading of an IPv4 name: None = not an address, compared as such
+C50 test_stamp_tsa_locale.py:27 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C50 test_tsa_ess_cert_ids_20261118.py:105 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C50 test_tsa_revocation_20261116.py:65 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C50 test_tsa_signer_absent_20261118.py:284 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C50 test_tsa_signer_key_id_20261116.py:88 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C50 test_tsa_token_review_20261113.py:331 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C9 test_verifier_readers_no_block_20261118.py:59 the command ran out of time: the test asserts that it did not
+C59 verifier.py:1697 a float is refused before this line; idx 0.0, -0, false and 0e0 are FAIL in Python, JavaScript and Go (measured 2026-12-26)
+C39 verifier.py:1239 read_bounded asks for the size of the file, not for the bound
+C109 verifier.py:615 decides only whether 64 hex digits count as a key when an output would replace the file; no file is trusted for it
+C112 verifier.py:822 a lock file without content, or a temporary file in the temporary folder, which on Windows is the user's own
+C112 verifier.py:495 a lock file without content, or a temporary file in the temporary folder, which on Windows is the user's own
+C112 verifier.py:497 a lock file without content, or a temporary file in the temporary folder, which on Windows is the user's own
+C96 .github/workflows/verify.yml:371 the declared minimum on purpose (pyproject.toml; test_dependency_versions.py keeps them in step)
+C96 .github/workflows/verify.yml:446 the last series pycose 1.1.0, in SOURCES.json, works with (measured 2026-12-26)
+C50 spec/vectors/rfc3161/make_negatives.py:38 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C50 verifiers/pack_states_bench.py:70 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
+C155 tools/fuzz_readers.py:66 the fuzzer's own oracle: no answer from it is a line the comparison skips; the readers under test have their own depth
+C159 cryptovalid_checkpoint.py:609 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:612 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:616 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:619 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:622 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_receipt.py:535 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_receipt.py:536 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_receipt.py:540 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_receipt.py:541 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_tip.py:398 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_tip.py:404 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C147 test_platforms_20261124.py:1316 the test plants a program and shows, as its control, that shutil.which takes it
+C146 cryptovalid_acta.py:609 strict_problem of ed25519_order.py is called a few lines above
+C146 cryptovalid_aps.py:256 strict_problem of ed25519_order.py is called a few lines above
+C146 cryptovalid_cedulon.py:327 strict_problem of ed25519_order.py is called just above
+C146 cryptovalid_composite.py:99 strict_problem of ed25519_order.py is called before the verification
+C146 cryptovalid_jws.py:146 strict_problem of ed25519_order.py is called a few lines above
+C146 cryptovalid_kms.py:1161 self-test: the key is that of the caller's own backend, asked a moment before
+C146 cryptovalid_receipt.py:229 _order_problem, which calls ed25519_order.py, is called before the verification
+C146 cryptovalid_receipt.py:482 _order_problem, which calls ed25519_order.py, is called before the verification
+C146 signer.py:309 the signer reads back its own signature with its own key
+C135 cryptovalid_tsa.py:479 a pin with a block labelled otherwise is refused (SPEC §11, test_tsa_key_refused_20261223.py); such a block is never dropped in silence
+C135 cryptovalid_tsa.py:507 a pin with a block labelled otherwise is refused (SPEC §11, test_tsa_key_refused_20261223.py); such a block is never dropped in silence
+C135 cryptovalid_tsa.py:1048 a pin with a block labelled otherwise is refused (SPEC §11, test_tsa_key_refused_20261223.py); such a block is never dropped in silence
+C135 cryptovalid_tsa.py:1065 a pin with a block labelled otherwise is refused (SPEC §11, test_tsa_key_refused_20261223.py); such a block is never dropped in silence
+C123 test_kms.py:507 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_kms.py:517 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_kms.py:510 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_openssl_no_verdict_20261211.py:45 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1176 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1266 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1267 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1270 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1880 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1500 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1320 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_platforms_20261124.py:1507 the replaced function is called with the arguments the lambda takes; the test runs it
+C123 test_tsa_verify_with_openssl_rule_20261115.py:34 the replaced function is called with the arguments the lambda takes; the test runs it
+C41 SPEC_EVIDENCE_FORMAT.md:470 history: the core of that version
+C41 cryptovalid_tsa.py:390 names the core release that brought the function
+C41 ed25519_order.py:7 names the core release the rule came from
+C41 test_tsa_key_refused_20261223.py:309 names the core release that had the defect
+C49 spec/vectors/beacon/make_conformance.py:364 names the SPEC version of the sections it generates, not the current one
+C132 test_cli_c2sp_commands_20261115.py:251 the command was printed with shlex.quote, and is read back as a POSIX shell reads it
+C132 test_cli_c2sp_commands_20261115.py:257 the command was printed with shlex.quote, and is read back as a POSIX shell reads it
+C25 .github/reproducible_sdist.py:41 dist/ of the release job, made in that job: no other program writes there

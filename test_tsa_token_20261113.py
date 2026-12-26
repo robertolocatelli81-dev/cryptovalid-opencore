@@ -389,8 +389,10 @@ class TestParserClosedGenerative(unittest.TestCase):
             self.assertEqual((r["status"], r["counts_as_timestamp"]), ("invalid", False))
             self.assertIn(r["reason"], CLOSED)
         for bad in (None, "text", 7, b""):
-            self.assertEqual(T.verify_token(bad, DIGEST)["reason"], "malformed")
-        self.assertEqual(T.verify_token(self.tok, "not bytes")["reason"], "imprint_mismatch")
+            r = T.verify_token(bad, DIGEST)
+            self.assertEqual((r["status"], r["reason"]), ("invalid", "malformed"))
+        r = T.verify_token(self.tok, "not bytes")
+        self.assertEqual((r["status"], r["reason"]), ("invalid", "imprint_mismatch"))
 
 
 if __name__ == "__main__":

@@ -503,7 +503,9 @@ is not `valid` (§24 rule 4), and an attestation counts in `cryptovalid_heteroge
 endpoints and the certificates of the caller (its `token_der` may be base64, so the command can check a timestamp:
 additive); an archive with an unsealed segment that cannot be opened is not `ok`, a
 Cedulon ledger whose `control` is neither halt nor resume is `INVALID`, a token of a trusted-list service that cannot be
-read is `indeterminate` instead of `not_qualified`. The ledger format (§2–§5) and its vectors do not change.
+read is `indeterminate` instead of `not_qualified`; and what a command is asked for is done or refused (§17 rule 9): an
+option by a prefix of its name, a list or a limit without a usable value are usage errors. The ledger format (§2–§5) and
+its vectors do not change.
 
 ## 7. Conformance (normative)
 
@@ -1370,6 +1372,13 @@ of this section.
      The `timeout` of the attestation is a number of seconds above 0 and shortens the 20 seconds given to an endpoint,
      never lengthens them. In `trust`, `expected_signer` is a string, `rpcs` a list of strings, `tsa_certs` a list of paths
      or octets, none empty; `attestations` is a list (`ValueError`).
+     How many attestations there are is the document's choice too, and so was the time their check takes: one of `solana`
+     makes 2 requests to every endpoint, at most 20 seconds each, one of `rfc3161` runs openssl. The first 8 of each
+     domain are checked (640 seconds at most with the 2 default endpoints, none of which answers). Every one after them is
+     in `per_domain` with `ok: false` and the note `not checked`, and the domain is in `not_established` unless one of the
+     first 8 verified. Attestations of one domain count once, so 8 take nothing from a file that holds one for each domain;
+     an anchor renewed every 60 days, as `cryptovalid_reanchor` advises, makes 6 in a year. A domain with more is checked by giving
+     fewer at a time. A verifier of the caller's own has no such bound.
      In JSON the `token_der` and the `digest_data` of an `rfc3161` attestation are strings of base64 (RFC 4648 §4: the
      standard alphabet, padded, no other character, the unused bits zero), the one form that encodes the octets; the
      library takes the octets too, any other value is an error of that attestation. `token_der` is a TimeStampToken or a
@@ -1398,12 +1407,35 @@ of this section.
      `payment_id_uniqueness` is not proved.
    - `cryptovalid_witness`: a refusal without proof says in `evidenza.history_lines_unreadable` how many lines of the
      witness's own history, in the part read, are not a JSON object, when there is one.
+   - `cryptovalid_monitor` with `--max-silence-h`: a saved state whose `ts` is absent or is not an instant of the profile
+     of `spec/CONFORMANCE.md` is an alert, `SILENCE not checked`. The monitor was green.
    - `cryptovalid_heterogeneous`: an attestation that is not an object with a string `domain` is an entry of
      `per_domain` with `ok: false` (it was a traceback).
    - The Rust and Swift verifiers count in `parse_errors` the lines that are not a JSON object and list in `idx_failures`
      the positions of the entries whose `idx` is not that position; both are written only when there is one. Such a
      ledger was and is FAIL, without the reason until v0.22.
    - `fundcert_canonical`: a row dropped by a reader of holdings is in `skipped` (`spec/SPEC_FUNDCERT_CANONICAL.md`).
+9. **What a command is asked for is done, or refused** (v0.23, 2026-12-26), exit 2 with the reason and nothing written.
+   This holds for every command of the reference and for the Go writer `cvappend`.
+   - An option is given by its whole name. A prefix (`--pref` for `--prefix`) was taken, and what it means changes when a
+     command gains an option.
+   - An option that takes a list needs one value at least: `--lotl-ms` of `cryptovalid_ingest verify`, `--ms` of
+     `cryptovalid_lotl`, `--x5c` of `cryptovalid_jws sign`. `--lotl-ms` followed by an unset variable lifted the
+     restriction to the member states; `--opt=--`, which argparse before Python 3.13 reads as no value, did the same. In the
+     library an empty collection of member states and an empty `x5c` are a `ValueError`.
+   - A number with a fraction is finite. A limit that is NaN is never passed: `--max-silence-h nan` of
+     `cryptovalid_monitor` and `--age-days nan` of `cryptovalid_reanchor` were exit 0.
+   - `--lotl-ms` without `--lotl` is refused: nothing was looked up.
+   - `cvappend -tipkey ""` is refused, as every empty value is (rule 4): the entry was appended and its tip not signed. So
+     are more than one JSON value on standard input and a third argument.
+   - `build_pack` with `signer_pubkey_hex` checks the signatures of every ledger, and with `pq_pubkey_b64` writes no pack of
+     one whose post-quantum layer does not verify. Only the first line of a ledger was asked for a signature: a pack was
+     written under both keys of a ledger not signed at all, or with Ed25519 signatures alone and a blank first line. Without a pin, a
+     signature field on any entry opens the layer, as in `verify_pack`.
+   - An instant or a date read from a document has one grammar on every Python. `dora_incident` reads
+     `YYYY-MM-DDThh:mm:ss`, with a fraction of 3 or 6 digits, `Z` or `+hh:mm`, a space for the `T`, or cut after the day, the hour or
+     the minute (without a zone: UTC); `refresh_regulatory` reads `YYYY-MM-DD`. Python 3.11 and later also read week dates, dates without
+     hyphens, a comma and `+01`: the same file had an attestation on one Python and an error on another.
 
 Not changed by this section: a trusted log key (`--trusted-pubkey`) given without a tip file. It is the key a tip is
 checked with when there is one; the tip is required only with `--require-tip` (or rule 2, or a trusted post-quantum

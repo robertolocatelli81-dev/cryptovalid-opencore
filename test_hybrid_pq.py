@@ -463,6 +463,29 @@ class TestHybridPack(unittest.TestCase):
         json.dump(man, open(mp, "w", encoding="utf-8", newline=""), indent=1, sort_keys=True, ensure_ascii=False)
         v = P.verify_pack(out, manifest_signer_hex=self.mpk); self.assertFalse(v["valid"])
 
+    def test_the_layer_asked_for_is_looked_at_on_every_ledger(self):
+        """until 0.34.0 a ledger not signed at all, or signed with a blank first line, made a pack under the pinned keys"""
+        import evidence_pack as P
+        def blank(name, src):
+            p = os.path.join(self.tmp, name)
+            with open(src, encoding="utf-8") as f, open(p, "w", encoding="utf-8", newline="") as g:
+                g.write("\n" + f.read())
+            return p
+        ed = os.path.join(self.tmp, "ed.jsonl"); signer.sign_ledger(self.led, ed, self.k)
+        pins = {"signer_pubkey_hex": self.pk, "pq_pubkey_b64": self.pq_pk}
+        for i, bad in enumerate((self.led, ed, blank("be.jsonl", ed))):
+            with self.assertRaisesRegex(RuntimeError, "refusing to write a hybrid pack"):
+                P.build_pack([bad], os.path.join(self.tmp, f"no{i}"), **pins)
+            self.assertFalse(os.path.exists(os.path.join(self.tmp, f"no{i}", "MANIFEST.json")))
+        for i, (led, kw, ok, pq) in enumerate(((blank("bs.jsonl", self.signed), pins, True, True),
+                                               (blank("bt.jsonl", self.signed), {}, True, None),
+                                               (self.led, {"signer_pubkey_hex": self.pk}, False, False))):
+            out = os.path.join(self.tmp, f"p{i}"); P.build_pack([led], out, **kw)
+            with open(os.path.join(out, "MANIFEST.json"), encoding="utf-8") as f:
+                lm = json.load(f)["ledgers"][0]
+            self.assertEqual((lm["signatures_ok"], lm["pq_protected"]), (ok, pq), i)
+            self.assertEqual(P.verify_pack(out, **kw)["valid"], ok, i)
+
     def test_hybrid_build_with_broken_layer_fails_loudly(self):
         import evidence_pack as P
         ed = os.path.join(self.tmp, "ed.jsonl"); signer.sign_ledger(self.led, ed, self.k)
