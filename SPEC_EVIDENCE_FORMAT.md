@@ -1367,12 +1367,18 @@ of this section.
      machine that verifies; those an attestation names are not used, and its `note` says so. An `expected_signer` of
      the attestation that differs from the caller's fails; alone it is applied, and the `note` says that the attestation
      named it. `min_domains` is an integer of at least 1 (`ValueError`; 0 was ok with nothing verified).
+     The `timeout` of the attestation is a number of seconds above 0 and shortens the 20 seconds given to an endpoint,
+     never lengthens them. In `trust`, `expected_signer` is a string, `rpcs` a list of strings, `tsa_certs` a list of paths
+     or octets, none empty; `attestations` is a list (`ValueError`).
      In JSON the `token_der` and the `digest_data` of an `rfc3161` attestation are strings of base64 (RFC 4648 §4: the
      standard alphabet, padded, no other character, the unused bits zero), the one form that encodes the octets; the
      library takes the octets too, any other value is an error of that attestation. `token_der` is a TimeStampToken or a
      granted TimeStampResp in DER, as in §11. The command gives the caller's part of `trust` with `--min-witnesses`,
      `--signer`, `--rpc` and `--tsa-cert` (PEM, repeatable). Until v0.22 the command had no form for the token: the
      string was given to the check as it was, and no `rfc3161` attestation verified there.
+   - `cryptovalid_report`: the `expected_signer` of the pack's SOLANA_ANCHOR.json is checked, and the `note` and the page say
+     that the pack named it and no identity is confirmed. The caller's signer is `solana_signer` (`--solana-signer`); a
+     pack that names another is a failed anchor.
    - `omega-slhdsa-anchor-v2`: §24 rule 4.
    - The experimental CLDMA attestations: whether the numerator is bounded by the denominator (`num_le_den`) is the
      caller's argument or the property the verifier knows of the metric; the attestation's own `num_le_den: true` adds

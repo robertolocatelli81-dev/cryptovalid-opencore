@@ -34,6 +34,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
 import json
+import os
 from typing import Callable, Dict, List, Optional, Tuple
 try:   # SPEC §30: one nesting bound for every JSON text, on every Python
     from verifier import json_loads_bounded as json_loads
@@ -54,6 +55,9 @@ class NotEstablished(Exception):
 TRUST = {"solana": ("min_witnesses", "expected_signer", "rpcs"), "rfc3161": ("tsa_certs",)}   # the caller's, by domain
 
 
+TIMEOUT = 20   # seconds for one answer of an endpoint, the default of verify_solana_anchor
+
+
 def _threshold(v, whose: str) -> int:
     if type(v) is not int or v < 1:
         raise ValueError(f"min_witnesses of {whose}: an integer of at least 1")
@@ -67,29 +71,35 @@ def _check_trust(trust) -> Dict:
         raise ValueError(f"trust: an object with the members {TRUST}")
     if "min_witnesses" in trust.get("solana", {}):
         _threshold(trust["solana"]["min_witnesses"], "the caller")
-    for d, name in (("solana", "expected_signer"), ("solana", "rpcs"), ("rfc3161", "tsa_certs")):
-        if name in trust.get(d, {}) and not trust[d][name]:   # SPEC §17 rule 4: an empty pin is not "no pin"
-            raise ValueError(f"trust: {name} is empty")
+    signer = trust.get("solana", {}).get("expected_signer", "x")
+    if not isinstance(signer, str) or not signer:   # SPEC §17 rule 4: an empty pin is not "no pin"
+        raise ValueError("trust: expected_signer is a string that is not empty")
+    for d, name, types, what in (("solana", "rpcs", str, "strings"), ("rfc3161", "tsa_certs", (str, bytes, os.PathLike), "paths or bytes")):
+        v = trust.get(d, {}).get(name, ["x"])   # a string in the place of the list was read one character at a time
+        if not isinstance(v, (list, tuple)) or not v or not all(isinstance(x, types) and x for x in v):
+            raise ValueError(f"trust: {name} is a list, not empty, of {what}, none empty")
     return trust
+
+
+def _timeout(v) -> float:
+    """seconds: the attestation can shorten the wait for an endpoint, never lengthen it (SPEC §17 rule 7)"""
+    if type(v) not in (int, float) or not v > 0:   # NaN is not > 0
+        raise ValueError("timeout of the attestation: a number of seconds above 0")
+    return min(v, TIMEOUT)
 
 
 def _verify_solana(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]:
     _closed(att, ("signature", "rpcs", "timeout", "expected_signer", "min_witnesses"))
-    from cryptovalid_solana import verify_solana_anchor, DEFAULT_RPCS
+    from cryptovalid_solana import verify_solana_anchor, signer_to_check, DEFAULT_RPCS
     if "min_witnesses" not in trust:
         raise NotEstablished("the caller gave no min_witnesses")
-    notes = []
-    named, signer = att.get("expected_signer"), trust.get("expected_signer")
-    if signer is None and named is not None:
-        signer = named
-        notes.append("the signer was named by the attestation, not by the caller")
-    elif named not in (None, signer):
-        return False, "the attestation names another signer than the caller's"
+    signer, note = signer_to_check(trust.get("expected_signer"), att.get("expected_signer"), "the attestation")
+    notes = [note] if note else []
     if "rpcs" in att:
         notes.append("the endpoints named by the attestation were not used")
     r = verify_solana_anchor(att["signature"], digest_hex,
                              rpcs=trust.get("rpcs", DEFAULT_RPCS),
-                             timeout=att.get("timeout", 20),
+                             timeout=_timeout(att.get("timeout", TIMEOUT)),
                              expected_signer=signer,
                              min_witnesses=max(trust["min_witnesses"],
                                                _threshold(att.get("min_witnesses", 1), "the attestation")))
@@ -119,7 +129,6 @@ def _verify_rfc3161(att: Dict, digest_hex: str, trust: Dict) -> Tuple[bool, str]
     `digest_data`, its hash under the token's algorithm must also be the digest. openssl that cannot be run here raises
     CheckNotRun, which the loop below lets through (exit 74), never a domain reported as failed."""
     import hashlib
-    import os
     from cryptovalid_tsa import verify_token
     _closed(att, ("token_der", "tsa_certs", "digest_data"))
     token = _octets(att, "token_der")
@@ -158,6 +167,8 @@ def verify_heterogeneous_anchor(expected_sha3_hex: str, attestations: List[Dict]
     `verifiers` is called as (attestation, digest) -> bool: `trust` does not reach it."""
     if type(min_domains) is not int or min_domains < 1:
         raise ValueError("min_domains: an integer of at least 1")
+    if not isinstance(attestations, (list, tuple)):
+        raise ValueError("attestations: a list of objects")
     trust = _check_trust(trust)
     vmap = verifiers or DOMAIN_VERIFIERS
     not_established = set()
@@ -240,7 +251,10 @@ def main(argv=None):
     except ValueError as e:
         p.error(str(e))
     atts = json_loads(read_text_regular(a.attestations_json))   # SPEC §5 step 0: opened once without blocking
-    r = verify_heterogeneous_anchor(a.digest_sha3_hex, atts, min_domains=a.min_domains, trust=trust)
+    try:
+        r = verify_heterogeneous_anchor(a.digest_sha3_hex, atts, min_domains=a.min_domains, trust=trust)
+    except ValueError as e:   # the file is not a list: not verified, exit 1 with the reason
+        r = {"ok": False, "error": str(e)}
     emit(json.dumps(r, ensure_ascii=False, indent=1))
     return 0 if r.get("ok") else 1
 

@@ -20,6 +20,9 @@ v0.33.0). What their sections below describe is released for the first time here
 - `cryptovalid_heterogeneous`, domain `solana`: give `min_witnesses` (`trust={"solana": {"min_witnesses": N}}`, command
   `--min-witnesses N`); without it the domain does not count. Endpoints, signer and TSA certificates are yours too
   (`trust`; `--rpc`, `--signer`, `--tsa-cert`), not the attestation's.
+  An attestation with a member outside those of its domain is not verified; `min_domains` under 1, a member of `trust`
+  of another type and attestations that are not a list are a `ValueError`. The `timeout` of an attestation is used up to
+  20 seconds.
 - `cryptovalid_slhdsa.verify_anchor`: give `pub`; without it the answer is `valid: false`, code `not_pinned`.
 - JavaScript `verifyLedger(text, options)`: an option it does not have is a `TypeError`; it was dropped.
 - Pack manifest: a member that is absent or has another form, and NaN or Infinity in any JSON text, are refused. A pack
@@ -31,26 +34,30 @@ v0.33.0). What their sections below describe is released for the first time here
   certificate and the signer of a trusted list are judged by the same rule.
 - Ed25519: a trusted key of small or mixed order, or not decodable, is refused wherever the caller gives one. A DSSE
   envelope of more than 100 signatures is refused.
-- `fundcert_canonical`: a CSV without the declared columns and an N-PORT without its totals are a `ValueError`; an N-CSR
-  row that is not one name, a quantity and a value is in `skipped`.
+- `eidas_ledger_check`: a `deployment` with a member it does not have is a `ValueError`. `build_pack`: a `subject` that
+  is not a string is refused (`PackInputRefused`).
+- `cryptovalid_lotl`: a cache of the lists written by an earlier version is not read; fetch the lists again.
+- `fundcert_canonical`: a quantity that is not a finite number, a CSV without the declared columns and an N-PORT
+  without its totals and an XLSX without its header row are a `ValueError`; an N-CSR row that is not one name, a quantity
+  and a value is in `skipped`.
 
 **Security defects of 0.32.0 closed here.** The versions are the release tags on which each was measured, every tag of the
 range up to 0.32.0, the last one released (on 2026-12-22 for the first row, on 2026-12-25 and 26 for the others).
 
 | Defect | Affected | Section |
 |---|---|---|
-| A signature anyone can make is accepted under a trusted Ed25519 key of small or mixed order, or with an R of small order | JWS from 0.10.0, SCITT and checkpoint from 0.14.0, Acta from 0.15.0, COSE receipts, APS and Cedulon from 0.17.0, DSSE and composite from 0.29.0, to 0.32.0 | 0.33.0 |
+| Under a trusted Ed25519 key of small order a signature anyone can make is accepted; a trusted key of mixed order and an R of small order, which SPEC §35 refuses, are accepted too | JWS from 0.10.0, SCITT and checkpoint from 0.14.0, Acta from 0.15.0, COSE receipts, APS and Cedulon from 0.17.0, DSSE and composite from 0.29.0, to 0.32.0 | 0.33.0 |
 | RFC 3161: a chain under a pinned CA whose key anyone signs under (Ed25519 key of small order, prime RSA modulus) is `verified` | 0.23.0 to 0.32.0 | 0.33.0 |
 | RFC 3161: a CRL forged under a pinned CA with a prime RSA modulus gives `not_revoked` | 0.26.0 to 0.32.0 | 0.33.0 |
 | RFC 3161: a path through an RSA-1024 key is `verified` | 0.23.0 to 0.32.0 | 0.33.0 |
 | A pinned beacon certificate, or the signer of a trusted list, with a prime RSA modulus is taken | beacon from 0.26.0, list from 0.28.0, to 0.32.0 | 0.33.1 |
 | Pack manifest: NaN, a value of another type or an absent member is `valid: true` | 0.9.0 to 0.32.0 | 0.34.0 |
-| JavaScript `verifyLedger`: a misspelt option is dropped, `trustedPubkey` included | 0.9.0 to 0.32.0 | 0.34.0 |
+| JavaScript `verifyLedger`: a misspelt option is dropped, `trustedPubkey` included | 0.9.0 to 0.32.0 (`trustedPubkey` from 0.11.0) | 0.34.0 |
 | The log, or one key under two names, counts as independent witnesses | 0.14.0 to 0.32.0 | 0.34.0 |
 | Heterogeneous anchor: the attestation chooses its threshold and its endpoints, a misspelt `expected_signer` is dropped; it chooses its TSA certificate | from 0.9.0, TSA certificate from 0.23.0, to 0.32.0 | 0.34.0 |
 | An SLH-DSA anchor is valid under the key it carries | 0.29.0 to 0.32.0 | 0.34.0 |
 | CLDMA: the attestation switches off the bound of its own metric | 0.9.0 to 0.32.0 | 0.34.0 |
-| An archive with an unsealed segment that cannot be opened is `ok: true` | 0.27.0 to 0.32.0 | 0.34.0 |
+| An archive with an unsealed segment that cannot be opened is `ok: true` | 0.9.0 to 0.32.0 (up to 0.26.0 no unsealed segment was read at all) | 0.34.0 |
 | Cedulon: a halt that cannot be read opens no halt window | 0.17.0 to 0.32.0 | 0.34.0 |
 | Solana anchor: one endpoint given twice is two witnesses | 0.9.0 to 0.32.0 | 0.34.0 |
 | Holdings (CSV, N-PORT, N-CSR): a row is dropped in silence; N-CSR: a value, or a total, is read as a quantity | 0.9.0 to 0.32.0 | 0.34.0 |
@@ -93,7 +100,13 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     counted as a verified domain. They come from the new argument `trust` (command: `--min-witnesses`, `--signer`, `--rpc`)
     or from the defaults of the machine that verifies; the attestation can raise the threshold and restrict the signer.
     **A caller of the `solana` domain must now give `min_witnesses`**: without it the domain is in `not_established` and
-    does not count. `min_domains` 0 (ok with nothing verified) is a `ValueError`.
+    does not count. `min_domains` 0 (ok with nothing verified) is a `ValueError`. The attestation also chose how long to
+    wait for an endpoint, without a limit: its `timeout` can only shorten the 20 seconds. `trust` checks the types of its
+    members: a string given for `rpcs` or `tsa_certs` was read one character at a time. A file of attestations that is not
+    a list gives the reason and exit 1; the reason was a TypeError.
+  - `cryptovalid_report.py --solana` checked the signer the pack names and did not say who had named it. `--solana-signer`
+    (library: `solana_signer`) gives the caller's; a pack that names another fails, and where only the pack names one the
+    `note` and the page say that no identity is confirmed.
   - The command `cryptovalid_heterogeneous.py` can check a timestamp: `token_der` and `digest_data` of an `rfc3161`
     attestation are strict base64 in JSON, and `--tsa-cert` gives the caller's certificates. Until 0.33.1 the string was
     passed on as it was and that domain never verified from the command. Tested with the tokens of freetsa.org and
@@ -104,7 +117,7 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     denominator: a `PAR30` of 200 % that said `num_le_den: false` was ok. The caller's `num_le_den` or the property this
     verifier knows of the metric decides, here and in `committed_attestation.verify_metric_consistency`; the attestation
     can only add the check, and `num_le_den_established` is false when nobody but the attestation spoke against it.
-  - `test_caller_trust_20261225.py`: 14 tests.
+  - `test_caller_trust_20261225.py`: 15 tests.
 - **Security: an element that cannot be read leaves a trace (SPEC v0.23 §17 rule 8; affected versions in the table above).**
   Measured on 0.33.1, each of these was passed over and the result did not say so:
   - `cryptovalid_ingest.verify_archive`: an unsealed segment that is there and cannot be opened left the archive `ok: true`.
@@ -119,26 +132,44 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
     did not say it. It is in `payment_id_not_compared`, and `payment_id_uniqueness` moves to what the result does not prove.
   - `fundcert_canonical.py`: the CSV, N-PORT and N-CSR readers dropped a row without an identifier or with a quantity that is
     not a number, without `skipped`; two files that differ in such a row gave "SAME DIGEST" and no alert. A CSV without the
-    declared columns, and an N-PORT without its totals (the identity 0 - 0 = 0 held), are a `ValueError`.
+    declared columns, and an N-PORT without its totals (the identity 0 - 0 = 0 held), are a `ValueError`; so is an XLSX of
+    SSGA without a row with Name, Identifier and Shares Held, which was an empty basket. A quantity of that reader that is
+    not a number is in `skipped`, and a row shorter than the header is no longer an IndexError.
   - `fundcert_canonical.parse_ncsr_soi` took as the quantity the first integer after the last cell with letters: 300 of
     `Beta | 1,234.5 | 300`, where 300 is the value, and the value of every row of totals. A row is a position now only when
     it has one reading (one name, then a quantity and a value; a coupon and a maturity may stand between); any other is in
-    `skipped`, with an alert when it holds a number. Measured on 2026-12-26 on three reports of Vanguard funds from SEC EDGAR
+    `skipped` with a `reason`. Measured on 2026-12-26 on three reports of Vanguard funds from SEC EDGAR
     (22 funds, accession numbers in `spec/SPEC_FUNDCERT_CANONICAL.md`): of the 48490 positions 0.33.1 reads, 209 are not
     holdings (76 totals, 133 rows of futures, swaps and other derivatives) and 4 have `Perpetual` for a name; they are
-    gone, and 181 holdings that 0.33.1 dropped or misnamed are read (companies with "Market" or "Value" in the name, and
-    those 4). The rows left out raise the alert on each of the 22 funds: it says that a row was not read as a holding, not
-    that a holding is missing.
+    gone, and 189 holdings that 0.33.1 dropped or misnamed are read (companies with "Market" or "Value" in the name, the 8
+    rows of `RH`, a name of two letters, and those 4).
+  - `fundcert_canonical.audit_skips` counts the skipped rows by reason (`by_reason`) and lists every material one, not the
+    first ten. Of the 2026 rows skipped in the 22 funds 1481 are headings and notes, 381 totals and 164 rows of a table of
+    futures, swaps or options: these three reasons raise no alert, a row that was not understood (`not_read`) does, and
+    there is none in those reports. A row of totals with two numbers is `not_read`, never a position.
+  - `parse_ncsr_soi` takes time linear in the text: 16000 `<tr>` without `</tr>` took 8.0 s, and 14.7 s with a `<td>` each,
+    against 0.02 s and 0.05 s (measured on 2026-12-26, Python 3.11; affected: every earlier version). A row or a cell that
+    is not closed, which HTML allows, ends where the next one starts.
   - `cryptovalid_witness.py` counts the unreadable lines of its own history in a refusal without proof;
     `cryptovalid_heterogeneous.py` reports an attestation that is not an object instead of a traceback; the Rust and Swift
     verifiers, whose verdict was already FAIL, say why (`parse_errors`, `idx_failures`).
-  - `test_unreadable_elements_20261225.py`: 19 tests.
+  - `test_unreadable_elements_20261225.py`: 25 tests.
 - **One endpoint given twice is one witness.** `cryptovalid_solana.verify_solana_anchor` (`min_witnesses`) and
   `cryptovalid_pruning_probe.probe_retention` counted a URL listed twice as two. Two URLs of one provider are still two.
-- **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 40 values, against an oracle written from
-  the SPEC; all of its 15 tests fail on 0.33.1. `verifiers/js/test.mjs` has 15 more checks, 13 of them red on 0.33.1.
+- **Tests.** `test_closed_inputs_20261225.py`: every member of the table against 42 values, against an oracle written from
+  the SPEC; all of its 15 tests fail on 0.33.1. `verifiers/js/test.mjs` has 17 more checks, 15 of them red on 0.33.1.
   The generative test of the witness roles (`test_witness_mldsa_log_20261115.py`) has the log's name, the log's key and one
   key under two names in its lists.
+- **The Java and JavaScript verifiers keep the answer for at most 4096 signer keys**, as the Python reference has since
+  0.33.1; a process that stays up kept one for every key it had ever seen. No verdict changes.
+- **Still open: the RS256 key of `cryptovalid_vaara_receipt` (experimental).** A receipt under a key with a prime modulus,
+  signed without the private key, and one under an RSA-1024 key are `ok` (measured on 2026-12-26). It is the only RSA
+  key of this tree that is used outside a certificate. The check belongs to the common core, whose 0.9.1 has no public
+  function for it; `test_vaara_receipt.RsaKey` has the cases and runs from core 0.10.0.
+- **Not changed: `signer.py` without a pinned key** checks each distinct key of a ledger once, 1.6 ms each. The time grows
+  with the number of entries, never faster (5000 entries with a key each, 2.5 MB: 8.6 s, measured on 2026-12-25), and
+  nothing is kept after the call. A limit on the number of keys would refuse ledgers that are valid today; with a pinned
+  key there is one check.
 - **Not checked, as before:** whether what these members say is true. A manifest may say `signatures_ok: true` of an unsigned
   ledger; the states of the receipt come from the files.
 
@@ -219,7 +250,7 @@ on 2026-12-25, Python 3.11). Everything 0.33.0 lists below is in 0.33.1.
   outside a certificate, and it must have one first. The ledger signature check of `signer.py` without a pinned key
   checks each distinct key once per call, and a ledger whose every entry has its own key takes 1.6 ms of key check
   per entry (5000 entries, 2.5 MB: 8.6 s, measured on 2026-12-25): not changed here; the same holds for the key
-  caches of the Java and JavaScript verifiers, which have no bound.
+  caches of the Java and JavaScript verifiers, which have no bound (they have one in 0.34.0, above).
 
 ## 0.33.0 (2026-12-25, tagged, never released: in 0.34.0): security, verdicts change — every Ed25519 verification under a key the caller gives refuses a key of small or mixed order and an R of small order (SPEC v0.20 §35); an RFC 3161 chain gives openssl no certificate whose key anyone signs under, and no CRL is read under one, and a token established only through a key outside the sizes of rule 6 on the day of the check is refused (SPEC v0.21 §11)
 

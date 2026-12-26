@@ -11,7 +11,7 @@ node cvverify.mjs ledger.jsonl                 # verify a hash-chained ledger
 node cvverify.mjs ledger.signed.jsonl --pubkey <hex>   # + pin the Ed25519 signer: a signature that does not verify -> verdict FAIL, exit 1
 node cvverify.mjs ledger.jsonl --composite-pubkey <b64> --require-composite   # the composite layer (SPEC §34) on every entry
 node cvverify.mjs --conformance <vectors_dir>  # run the normative vector suite
-npm test                                        # 236 checks on Node 22 incl. cross-oracle vs Python (233 when its python3 has no cryptography)
+npm test                                        # 238 checks on Node 22 incl. cross-oracle vs Python (235 when its python3 has no cryptography)
 ```
 
 Verifies: canonical hash-chain (self_hash recompute, prev_hash linkage, sequential

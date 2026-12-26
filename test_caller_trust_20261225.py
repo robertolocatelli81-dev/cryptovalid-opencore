@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import os
+import pathlib
 import shutil
 import sys
 import tempfile
@@ -73,6 +74,19 @@ class Heterogeneous(unittest.TestCase):
             self.assertFalse(r["ok"], bad)
             self.assertIn("min_witnesses of the attestation", d["note"])
 
+    def test_the_attestation_can_only_shorten_the_wait(self):
+        """seconds for one endpoint: until 0.34.0 was prepared the attestation's value was used as it was"""
+        for theirs, used in ((None, 20), (5, 5), (0.5, 0.5), (20, 20), (21, 20), (10 ** 400, 20), (float("inf"), 20)):
+            seen = []
+            with mock.patch.object(S, "_fetch_one", side_effect=lambda rpc, sig, t: seen.append(t) or {"rpc": rpc, "reachable": False}):
+                H.verify_heterogeneous_anchor(DIG, [{"domain": "solana", "signature": "s", **({} if theirs is None else {"timeout": theirs})}],
+                                              1, trust={"solana": {"min_witnesses": 1}})
+            self.assertEqual(seen, [used] * len(S.DEFAULT_RPCS), theirs)
+        for bad in (0, -1, float("nan"), True, "20", None, [20]):
+            r, d = solana({"timeout": bad}, min_witnesses=1)
+            self.assertFalse(r["ok"], bad)
+            self.assertIn("error: timeout of the attestation", d["note"])
+
     def test_the_endpoints_are_the_callers(self):
         for trust, want in (({}, list(S.DEFAULT_RPCS)), ({"rpcs": ["https://mine.example"]}, ["https://mine.example"])):
             asked = []
@@ -125,12 +139,21 @@ class Heterogeneous(unittest.TestCase):
     def test_the_callers_own_arguments_are_closed(self):
         for bad in ([], "x", {"solana": 1}, {"bitcoin": {}}, {"solana": {"minWitnesses": 1}}, {"rfc3161": {"min_witnesses": 1}},
                     {"solana": {"rpcs": []}}, {"solana": {"expected_signer": ""}}, {"rfc3161": {"tsa_certs": []}},
-                    {"rfc3161": {"tsa_certs": None}}):
+                    {"rfc3161": {"tsa_certs": None}}, {"solana": {"expected_signer": 5}}, {"solana": {"expected_signer": None}},
+                    {"solana": {"expected_signer": ["anyone"]}}, {"solana": {"rpcs": "https://mine.example"}},
+                    {"solana": {"rpcs": ["https://mine.example", ""]}}, {"solana": {"rpcs": [5]}}, {"solana": {"rpcs": {"a": 1}}},
+                    {"solana": {"rpcs": [b"https://mine.example"]}}, {"rfc3161": {"tsa_certs": "/tmp/ca.pem"}},
+                    {"rfc3161": {"tsa_certs": b"mine"}}, {"rfc3161": {"tsa_certs": [5]}}, {"rfc3161": {"tsa_certs": [b""]}}):
             with self.assertRaisesRegex(ValueError, "^trust: "):
                 H.verify_heterogeneous_anchor(DIG, [], 1, trust=bad)
+        for good in ({"solana": {"rpcs": ("https://mine.example",)}}, {"rfc3161": {"tsa_certs": ["a.pem", b"b", pathlib.Path("c")]}}):
+            self.assertFalse(H.verify_heterogeneous_anchor(DIG, [], 1, trust=good)["ok"])
         for bad in (0, -1, True, 1.0, "1", None):
             with self.assertRaisesRegex(ValueError, "min_domains"):
                 H.verify_heterogeneous_anchor(DIG, [], bad)
+        for bad in (None, 5, "x", {"domain": "solana"}):
+            with self.assertRaisesRegex(ValueError, "^attestations: a list of objects$"):
+                H.verify_heterogeneous_anchor(DIG, bad, 1)
 
     def test_command(self):
         def run(*args):
@@ -152,6 +175,11 @@ class Heterogeneous(unittest.TestCase):
             self.assertEqual(run(*one, "--min-witnesses", "2", "--rpc", "https://a.example")[0], 1)
             self.assertEqual(run(*one, "--min-witnesses", "1", "--signer", "anyone")[0], 0)
             self.assertEqual(run(*one, "--min-witnesses", "1", "--signer", "other")[0], 1)
+            for bad in ("null", "5", '"x"', '{"domain": "solana"}'):   # a file that is not a list: the reason, not a TypeError
+                with open(path, "w", encoding="utf-8", newline="") as f:
+                    f.write(bad)
+                code, out = run(*one)
+                self.assertEqual((code, json.loads(out)), (1, {"ok": False, "error": "attestations: a list of objects"}))
             for usage in (("--min-domains", "0"), (*one, "--min-witnesses", "0"), (*one, "--signer", "")):
                 self.assertEqual(run(*usage), (2, ""), usage)
 

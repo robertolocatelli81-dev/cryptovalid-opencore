@@ -5,6 +5,8 @@
 """Standalone test of the auditor report: the bench proves it can FAIL first
 (tampered pack -> RED report), then the positive path, PDF when WeasyPrint exists,
 HTML injection safety, and the no-renderer-verdict invariant."""
+import contextlib
+import io
 import json
 import os
 import sys
@@ -284,6 +286,37 @@ class TestSolanaAnchor(_Base):
         self.assertEqual((r["solana"]["checked"], r["solana"]["verified"]), (True, None))
         with open(r["html"], encoding="utf-8") as f:
             self.assertIn("INCONCLUSIVE", f.read())
+
+    def test_the_signer_is_the_callers(self):
+        """SPEC v0.23 §17 rule 7: the signer the pack names is checked, and never read as an identity confirmed"""
+        import cryptovalid_solana as sol
+        d = report.solana_anchor_digest(self._manifest())
+        said = "the signer was named by the pack, not by the caller: no identity is confirmed"
+
+        def paid_by_s1(sig, exp, expected_signer=None):
+            return {"ok": expected_signer in (None, "S1"), "checks": [{"check": "fee-payer", "ok": expected_signer in (None, "S1")}],
+                    "onchain": {"slot": 7, "witnesses": 2}}
+        for pack, mine, verified, note in ((None, None, True, None), ("S1", None, True, said), ("S2", None, False, "fee-payer"),
+                                           (None, "S1", True, None), (None, "S2", False, "fee-payer"), ("S1", "S1", True, None),
+                                           ("S2", "S1", False, "the pack names another signer than the caller's"),
+                                           ("S1", "S2", False, "the pack names another signer than the caller's"), (5, None, False, "fee-payer")):
+            with open(os.path.join(self.pack, "SOLANA_ANCHOR.json"), "w", encoding="utf-8", newline="") as f:
+                json.dump({"tx_signature": "5" * 64, "digest_sha3_hex": d, **({} if pack is None else {"expected_signer": pack})}, f)
+            orig, sol.verify_solana_anchor = sol.verify_solana_anchor, paid_by_s1
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    report.main([self.pack, "--html-only", "--solana", *(["--solana-signer", mine] if mine else [])])
+            finally:
+                sol.verify_solana_anchor = orig
+            r = json.loads(out.getvalue())
+            self.assertEqual((r["solana"]["verified"], r["solana"].get("note")), (verified, note), (pack, mine))
+            with open(r["html"], encoding="utf-8") as f:
+                self.assertEqual(f"Not established: {said}." in f.read(), note == said)
+        for usage in (["--solana-signer", "S1"], ["--solana", "--solana-signer", ""]):
+            with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
+                report.main([self.pack, "--html-only", *usage])
+            self.assertEqual(e.exception.code, 2)
 
     def test_malformed_anchor_is_a_failure_never_a_traceback(self):
         d = report.solana_anchor_digest(self._manifest())

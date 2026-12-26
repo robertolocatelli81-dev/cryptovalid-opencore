@@ -122,6 +122,7 @@ export function ed25519RProblem(sig) {
 const ED_KEY_CACHE = new Map();
 function edStrict(pkBuf, msg, sigBuf) {   // null when it verifies, else the reason
   const hx = pkBuf.toString("hex");
+  if (ED_KEY_CACHE.size >= 4096 && !ED_KEY_CACHE.has(hx)) ED_KEY_CACHE.clear();   // bounded for a process that stays up
   if (!ED_KEY_CACHE.has(hx)) ED_KEY_CACHE.set(hx, ed25519KeyProblem(pkBuf));
   const kp = ED_KEY_CACHE.get(hx); if (kp) return kp;
   const rp = ed25519RProblem(sigBuf); if (rp) return rp;
@@ -534,6 +535,8 @@ function knownOptions(opts, known) {
   if (opts === null || typeof opts !== "object") throw new TypeError("the options are an object");
   const names = Reflect.ownKeys(opts);
   for (const k in opts) names.push(k);
+  // a getter of a class is inherited and not enumerable: the prototypes are read too, their `constructor` aside
+  for (let o = Object.getPrototypeOf(opts); o !== null && o !== Object.prototype && o !== Array.prototype && o !== Function.prototype; o = Object.getPrototypeOf(o)) names.push(...Reflect.ownKeys(o).filter((k) => k !== "constructor"));
   for (const k of names) if (!known.includes(k)) throw new TypeError(`unknown option ${JSON.stringify(String(k).slice(0, 80))} (this verifier takes: ${known.join(", ")})`);
 }
 

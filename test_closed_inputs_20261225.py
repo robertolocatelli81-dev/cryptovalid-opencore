@@ -41,7 +41,7 @@ KEY = "ab" * 32
 PQ = base64.b64encode(bytes(signer.PQ_PK_LEN)).decode()
 NAN, INF, NINF = float("nan"), float("inf"), float("-inf")   # json.dumps writes NaN, Infinity, -Infinity
 VALUES = [None, True, False, 0, 1, -1, 1.5, "", "x", "\ud800", [], [1], [None], ["x"], [KEY], [KEY.upper()], [KEY, 5], [int("1" * 64)], [PQ],
-          [PQ[:-4]], {}, {"a": 1}, NAN, INF, NINF, [NAN], {"a": [NINF]}, "PASS", "pass", "LINKED", "protected", KEY,
+          [KEY[:-1]], [KEY + "a"], [PQ[:-4]], {}, {"a": 1}, NAN, INF, NINF, [NAN], {"a": [NINF]}, "PASS", "pass", "LINKED", "protected", KEY,
           "2026-12-25T10:00:00Z", "2026-02-30T10:00:00Z", "2026-12-25T24:00:00Z", "2026-12-25 10:00:00Z", "2026-12-25T1:02:03Z",
           "2026-12-25T10:00:00Z\n", "2026-12-25T10:00:00+00:00", "٢٠٢٦-12-25T10:00:00Z"]
 

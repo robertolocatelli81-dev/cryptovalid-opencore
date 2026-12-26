@@ -294,6 +294,7 @@ public class CvVerify {
     static final Map<String, String> ED_KEY_CACHE = new HashMap<>();
     static String edStrict(byte[] pk, byte[] msg, byte[] sig) {   // null when it verifies, else the reason
         String h = toHex(pk);
+        if (ED_KEY_CACHE.size() >= 4096 && !ED_KEY_CACHE.containsKey(h)) ED_KEY_CACHE.clear();   // bounded for a process that stays up
         if (!ED_KEY_CACHE.containsKey(h)) ED_KEY_CACHE.put(h, edKeyProblem(pk));
         String kp = ED_KEY_CACHE.get(h); if (kp != null) return kp;
         String rp = edRProblem(sig); if (rp != null) return rp;

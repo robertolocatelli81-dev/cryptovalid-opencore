@@ -133,6 +133,16 @@ def _tx_signer(tx):
     return first.get("pubkey") if isinstance(first, dict) else first
 
 
+def signer_to_check(callers, named, by):
+    """(expected_signer, note), SPEC §17 rule 7: the signer is the caller's; one named by the document `by` is checked too,
+    and the note says that it confirms nobody's identity. ValueError when the two differ."""
+    if callers is None and named is not None:
+        return named, f"the signer was named by {by}, not by the caller: no identity is confirmed"
+    if named is not None and named != callers:
+        raise ValueError(f"{by} names another signer than the caller's")
+    return callers, ""
+
+
 def verify_solana_anchor(signature, expected_sha3_hex, rpcs=DEFAULT_RPCS, timeout=20,
                          expected_signer=None, min_witnesses=1):
     """Verify that `expected_sha3_hex` is anchored on Solana mainnet by tx `signature`.

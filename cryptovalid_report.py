@@ -29,7 +29,7 @@ Design rules (they ARE the security model of this layer):
 
 Usage:
   python3 cryptovalid_report.py <pack_dir> [--out report.pdf] [--html-only]
-                                [--lotl] [--lotl-ms ES,IT] [--solana] [--title "..."]
+                                [--lotl] [--lotl-ms ES,IT] [--solana [--solana-signer KEY]] [--title "..."]
   python3 cryptovalid_report.py <pack_dir> --solana-digest   # digest to anchor on-chain
 
 Second anchor (opt-in): a SOLANA_ANCHOR.json in the pack ({tx_signature, digest_sha3_hex,
@@ -120,8 +120,8 @@ def solana_anchor_digest(manifest: Dict) -> str:
     return hashlib.sha3_256((manifest.get("manifest_digest_sha256") or "").encode()).hexdigest()
 
 
-def solana_status(pack_dir: str, manifest: Dict, check: bool = False) -> Dict:
-    """Opt-in second anchor: a SOLANA_ANCHOR.json in the pack
+def solana_status(pack_dir: str, manifest: Dict, check: bool = False, signer: Optional[str] = None) -> Dict:
+    """`signer`: the public key the caller expects to have paid for the transaction (SPEC §17 rule 7). Opt-in second anchor: a SOLANA_ANCHOR.json in the pack
     ({tx_signature, digest_sha3_hex, expected_signer?}) declares a mainnet spl-memo tx.
     Four honest states: absent / recorded-not-checked (default, network is opt-in) /
     verified / failed. Binding first: a declared digest that does not derive from THIS
@@ -157,10 +157,15 @@ def solana_status(pack_dir: str, manifest: Dict, check: bool = False) -> Dict:
                 "note": "anchor recorded; on-chain verification is a network check (--solana)"}
     try:
         import cryptovalid_solana as sol
-        r = sol.verify_solana_anchor(sig, expected,
-                                     expected_signer=a.get("expected_signer"))
+        try:
+            who, note = sol.signer_to_check(signer, a.get("expected_signer"), "the pack")
+        except ValueError as e:
+            return {"present": True, "checked": True, "verified": False, "tx_signature": sig, "note": str(e)}
+        r = sol.verify_solana_anchor(sig, expected, expected_signer=who)
         out = {"present": True, "checked": True, "verified": bool(r.get("ok")),
                "tx_signature": sig, "onchain": r.get("onchain")}
+        if note:
+            out["note"] = note
         if not r.get("ok"):
             out["note"] = "; ".join(c["check"] for c in r.get("checks", [])
                                     if c.get("ok") is False) or "on-chain verification failed"
@@ -329,7 +334,8 @@ def render_html(manifest: Dict, verification: Dict, lotl: Dict,
         sol_badge = _badge(True, yes="VERIFIED")
         sol_note = (f"Mainnet tx {_short(sol.get('tx_signature'), 20)} finalized, memo digest bound to "
                     f"this manifest (slot {oc.get('slot')}, witnesses {oc.get('witnesses')}). "
-                    "Proves existence+timestamp on a public chain, not the truth of the facts.")
+                    "Proves existence+timestamp on a public chain, not the truth of the facts."
+                    + (f" Not established: {sol['note']}." if sol.get("note") else ""))
     elif sol.get("verified") is False:
         sol_badge, sol_note = _badge(False, no="VERIFICATION FAILED"), \
             sol.get("note", "on-chain verification failed")
@@ -413,7 +419,7 @@ re-verify with nothing but the open-source repository:</p>
 def generate_report(pack_dir: str, out: Optional[str] = None, html_only: bool = False,
                     lotl: bool = False, lotl_ms: Optional[List[str]] = None,
                     solana: bool = False,
-                    title: str = "Compliance Evidence — Audit Report") -> Dict:
+                    title: str = "Compliance Evidence — Audit Report", solana_signer: Optional[str] = None) -> Dict:
     """Verify the pack independently, render HTML (always), then PDF if WeasyPrint
     is importable and not html_only. Returns paths + the UNMODIFIED verdict."""
     try:   # SPEC §5 step 0: opened once without blocking (a FIFO here waited, 18/11/2026)
@@ -427,7 +433,7 @@ def generate_report(pack_dir: str, out: Optional[str] = None, html_only: bool = 
     verification = evidence_pack.verify_pack(pack_dir)           # the ONLY verdict source
     lres = lotl_status(manifest, member_states=lotl_ms) if lotl else \
         {"checked": False, "qualified": None}
-    sres = solana_status(pack_dir, manifest, check=solana)
+    sres = solana_status(pack_dir, manifest, check=solana, signer=solana_signer)
 
     doc = render_html(manifest, verification, lres, title=title,
                       pack_dir=os.path.abspath(pack_dir), solana=sres)
@@ -470,11 +476,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--lotl-ms", type=nonempty, help="comma-separated member states (e.g. ES,IT)")
     p.add_argument("--solana", action="store_true",
                    help="opt-in NETWORK check: verify the pack's SOLANA_ANCHOR.json on mainnet")
+    p.add_argument("--solana-signer", type=nonempty, metavar="KEY",
+                   help="with --solana: the public key that must have paid for the transaction (the one the pack names "
+                        "confirms no identity)")
     p.add_argument("--solana-digest", action="store_true",
                    help="print the sha3 digest to anchor on-chain for THIS pack, then exit "
                         "(memo format: sha3:<digest>)")
     p.add_argument("--title", default="Compliance Evidence — Audit Report")
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
+    if a.solana_signer and not a.solana:
+        p.error("--solana-signer needs --solana")
     if a.solana_digest:
         # a digest is printed only for a readable manifest that carries its own digest: never a memo for "" or a traceback
         try:
@@ -491,7 +502,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     r = generate_report(a.pack_dir, out=a.out, html_only=a.html_only, lotl=a.lotl,
                         lotl_ms=[s.strip() for s in a.lotl_ms.split(",")] if a.lotl_ms else None,  # classe-ok: C34 type=nonempty refuses the empty value at parse time
-                        solana=a.solana, title=a.title)
+                        solana=a.solana, title=a.title, solana_signer=a.solana_signer)
     emit(json.dumps(r, indent=1))
     return 0 if r["valid"] else 1
 

@@ -471,10 +471,18 @@ for (const g of ["", "not json\n{}", "{}\n", "null\n", "[1,2]\n"]) {
   ok(`options: ${typos.size} other names are TypeErrors`, passed.length === 0, JSON.stringify(passed));
   refused("a __proto__ member of a parsed text", JSON.parse('{"__proto__": 1}'));
   refused("an inherited name", Object.create({ trustedPubKey: "x" }));
+  refused("an inherited name that is not enumerable (a getter of a class)", new (class { get trustedPubKey() { return "x"; } })());
   refused("a symbol", { [Symbol("s")]: 1 });
   refused("a non-enumerable name", Object.defineProperty({}, "trustedPubKey", { value: "x" }));
   for (const o of [null, "sha256", 1, true, [], ["sha256"], () => 1]) refused(`${JSON.stringify(o) ?? "a function"} in the place of the options`, o);
   ok("options: the message names the option and the ones there are", /"trustedPubKey".*trustedPubkey/.test(String(thrown({ trustedPubKey: "SECRET" }))) && !/SECRET/.test(String(thrown({ trustedPubKey: "SECRET" }))));
+}
+{ // 0.34.0: the kept answers about the signer keys are bounded: a process that stays up kept one per key ever seen
+  const set = Map.prototype.set; let max = 0;
+  Map.prototype.set = function (k, v) { const out = set.call(this, k, v); if (/^[0-9a-f]{64}$/.test(k)) max = Math.max(max, this.size); return out; };
+  const line = (i) => JSON.stringify({ idx: i, ts: "t", data: {}, prev_hash: "0".repeat(64), self_hash: "0".repeat(64), signature: Buffer.alloc(64).toString("base64"), signer: "02" + i.toString(16).padStart(60, "0") + "00" });
+  let r; try { r = verifyLedger(Array.from({ length: 4200 }, (_, i) => line(i)).join("\n") + "\n"); } finally { Map.prototype.set = set; }
+  ok("signer keys: 4200 distinct ones, at most 4096 kept", r.verdict === "FAIL" && max === 4096, String(max));
 }
 console.log(`\ncvverify test: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -31,6 +31,7 @@ import hashlib
 import html as _html
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal, ROUND_HALF_EVEN, InvalidOperation
 from typing import Dict, List, Optional
@@ -79,9 +80,12 @@ class Valuation:
     source: str = ""
 
 
-def _skip(name, identifier, quantity) -> Dict:
-    """Voce di `Holdings.skipped`: `has_quantity` = la fonte dava una quantità, anche illeggibile."""
-    return {"name": (name or "")[:60], "identifier": identifier or "", "has_quantity": str(quantity or "").strip() not in ("", "-")}
+def _skip(name, identifier, quantity, reason: str = "") -> Dict:
+    """Voce di `Holdings.skipped`: `has_quantity` = la fonte dava una quantità, anche illeggibile; `reason` = perché la
+    riga non è una posizione (spec/SPEC_FUNDCERT_CANONICAL.md)."""
+    has = str(quantity or "").strip() not in ("", "-")
+    return {"name": (name or "")[:60], "identifier": identifier or "", "has_quantity": has,
+            "reason": reason or ("no_quantity" if not has else "quantity_not_read" if identifier else "no_identifier")}
 
 
 def _countable(quantity) -> bool:
@@ -94,12 +98,13 @@ def _countable(quantity) -> bool:
 
 def audit_skips(h: "Holdings") -> Dict:
     """Trasparenza dei drop: separa footer/non-holding (benigno) da posizioni MATERIALI perse (quantità
-    presente ma senza identifier: cash/futures droppati = basket incompleto). `material>0` è un ALERT."""
-    material = [s for s in h.skipped if s.get("has_quantity")]
-    benign = [s for s in h.skipped if not s.get("has_quantity")]
+    presente ma riga non letta: basket incompleto). `material>0` è un ALERT. Un derivato riconosciuto dalla sua tabella
+    (motivo "derivative") ha contratti, non titoli: non è fra le materiali, e `by_reason` lo conta come ogni riga saltata."""
+    material = [s for s in h.skipped if s.get("has_quantity") and s.get("reason") != "derivative"]
     return {"n_positions": len(h.positions), "n_skipped": len(h.skipped),
-            "material_dropped": len(material), "benign_skipped": len(benign),
-            "alert": len(material) > 0, "material": material[:10]}
+            "material_dropped": len(material), "benign_skipped": len(h.skipped) - len(material),
+            "alert": len(material) > 0, "material": material,
+            "by_reason": dict(sorted(Counter(s.get("reason", "not_said") for s in h.skipped).items()))}
 
 
 def _canon_quantity(raw) -> str:
@@ -645,24 +650,18 @@ def parse_ssga_xlsx(path: str) -> Holdings:
             hdr_idx = i
             break
     positions, skipped = [], []
-    if hdr_idx is not None:
-        hdr = rows[hdr_idx]
-        col = {h: hdr.index(h) for h in hdr if h}
-        for r in rows[hdr_idx + 1:]:
-            if not r or not any(r):
-                continue
-            ident = (r[col.get("Identifier", -1)] if col.get("Identifier") is not None else "") or ""
-            shares = r[col.get("Shares Held", -1)] if col.get("Shares Held") is not None else None
-            name = str(r[col.get("Name", 0)] or "")
-            if not str(ident).strip() or shares is None:
-                # NON silenzioso: registro il drop. has_quantity=True → posizione materiale persa (ALERT),
-                # altrimenti riga di footer/disclaimer (benigna).
-                skipped.append({"name": name[:60], "identifier": str(ident).strip(),
-                                "has_quantity": shares is not None and str(shares).strip() not in ("", "-")})
-                continue
-            positions.append(Position(
-                identifier=str(ident), id_scheme="CUSIP", quantity=str(shares),
-                name=name, weight=str(r[col.get("Weight", "")] or "")))
+    if hdr_idx is None or "Shares Held" not in rows[hdr_idx]:   # come il CSV: un paniere vuoto non è una lettura
+        raise ValueError("XLSX header not found: a row with Name, Identifier and Shares Held")
+    col = {h: i for i, h in enumerate(rows[hdr_idx]) if h}
+    for r in rows[hdr_idx + 1:]:
+        if not any(r):
+            continue
+        ident, shares, name, weight = ((r[col[c]] if c in col and col[c] < len(r) else None) or ""
+                                       for c in ("Identifier", "Shares Held", "Name", "Weight"))
+        if not ident.strip() or not _countable(shares):   # in `skipped`: il piè di pagina, o una posizione persa (ALERT)
+            skipped.append(_skip(name, ident.strip(), shares))
+            continue
+        positions.append(Position(identifier=ident, id_scheme="CUSIP", quantity=shares, name=name, weight=weight))
     return Holdings(fund_id=fund_id, as_of=as_of, source="ssga", positions=positions, skipped=skipped)
 
 
@@ -762,7 +761,7 @@ def _ncsr_soi_sections(raw: str) -> List[tuple]:
     secs = []
     for m in re.finditer(r"Schedule of Investments", raw):
         i = m.start()
-        ctx = _html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw[max(0, i - 1500):i])))
+        ctx = _html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^<>]+>", " ", raw[max(0, i - 1500):i])))
         mm = list(re.finditer(r"([A-Z][A-Za-z0-9&\-/ ]{3,45}? Fund)\s+Financial Statements", ctx))
         if mm:
             secs.append((mm[-1].group(1).strip(), i))
@@ -771,24 +770,40 @@ def _ncsr_soi_sections(raw: str) -> List[tuple]:
 
 _NCSR_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
 _NCSR_DATE = r"[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4}"
+_NCSR_NOTE = r"[^\w\s]{0,4}(?:(?:[0-9]{1,2}|[a-z])(?:,(?:[0-9]{1,2}|[a-z]))*)?[^\w\s]{0,4}"   # '*', '*,1', '3,4', 'a': una nota
+_NCSR_TOTAL = r"Total\s.*|Other Assets and Liabilities.*|Net Assets.*"
+_NCSR_DERIVATIVES = re.compile(r"(?:[A-Za-z-]+ ){0,5}(?:Contracts|Swaps|Swaptions|Options(?: (?:Purchased|Written))?)(?: \([0-9.-]+%\))?")
+_NCSR_HEADER_NOTE = re.compile(r"\((?:\$?0+|[A-Za-z ]+)\)\s*[0-9]?")   # '($000)', '(000)1', '(Paid)1': non un numero
 
 
-def _ncsr_parse_row(cells: List[str]):
-    """(nome, quantità) solo di una riga che ha UNA lettura: una sola cella di nome, poi quantità e valore ('—' = valore
-    sotto l'unità di conto). Prima del nome le note ('*,1'); fra nome e quantità la cedola ('4.250%') e la scadenza delle
-    obbligazioni. Ogni altra riga è None, e il lettore la mette in `skipped`: un totale ha solo il valore, un future ha
-    contratti, nozionale e valore, e fino alla 0.33.1 il primo intero dopo l'ultima cella con lettere era la quantità."""
+def _ncsr_parse_row(cells: List[str], derivatives: bool = False):
+    """(nome, quantità, None) solo di una riga che ha UNA lettura: una sola cella di nome, poi quantità e valore ('—' =
+    valore sotto l'unità di conto). Prima del nome le note ('*,1'); fra nome e quantità la cedola ('4.250%') e la scadenza
+    delle obbligazioni. Ogni altra riga è (nome, quantità o "", motivo), e il lettore la mette in `skipped`:
+    "heading" = nessun numero (intestazioni, settori, note a piè di tabella); "total" = il valore da solo, di una riga di
+    totale o senza nome; "derivative" = più numeri in una tabella di future, swap o opzioni (`derivatives`);
+    "not_read" = tutto il resto, cioè ciò che non è stato capito. Fino alla 0.33.1 il primo intero dopo l'ultima cella con
+    lettere era la quantità."""
+    text = " ".join(cells)
     cells = [c for c in cells if not re.fullmatch(rf"\$|[0-9.]+%|Perpetual|{_NCSR_DATE}([–-]{_NCSR_DATE})?", c)]
-    names = [i for i, c in enumerate(cells) if re.search(r"[A-Za-z]", c) and len(c) > 2]
-    if not names:
-        return None
-    name = cells[names[0]]   # una seconda cella con lettere finisce fra quelle dopo, che devono essere due numeri
-    if name.endswith(("%)", ":")) or re.fullmatch(r"Shares|(Market\s+)?Value\W*(\(\$000\))?", name):
-        return None
-    rest = cells[names[0] + 1:]
-    if len(rest) != 2 or not re.fullmatch(_NCSR_NUMBER, rest[0]) or not re.fullmatch(rf"\$?\s*{_NCSR_NUMBER}|[—–-]", rest[1]):
-        return None
-    return name, rest[0].replace(",", "")
+    after = next((i for i, c in enumerate(cells) if not re.fullmatch(_NCSR_NOTE, c)), 0)
+    if re.search("[A-Za-z]", "".join(cells[after:])):
+        cells = cells[after:]
+    if not cells or not re.search("[A-Za-z]", cells[0]):
+        name, rest = "", cells
+    else:
+        name, rest = cells[0], cells[1:]
+    numbers = [c for c in rest if re.search(r"[0-9]|^[—–-]$", _NCSR_HEADER_NOTE.sub("", c))]
+    if not numbers:
+        return text, "", "heading"
+    if len(rest) == 1 and re.fullmatch(rf"\$?\s*{_NCSR_NUMBER}|\({_NCSR_NUMBER}\s*\)|[—–-]", rest[0]) and re.fullmatch(_NCSR_TOTAL, name or "Total "):
+        return text, "", "total"
+    if derivatives and len(rest) > 1 and (not name or len(rest) > 2):
+        return text, numbers[0], "derivative"
+    if (derivatives or not name or name.endswith(("%)", ":")) or re.fullmatch(rf"Shares|(Market\s+)?Value\W*(\(\$000\))?|{_NCSR_TOTAL}", name)
+            or len(rest) != 2 or not re.fullmatch(_NCSR_NUMBER, rest[0]) or not re.fullmatch(rf"\$?\s*{_NCSR_NUMBER}|[—–-]", rest[1])):
+        return text, "?", "not_read"
+    return name, rest[0].replace(",", ""), None
 
 
 def parse_ncsr_soi(html_text: str, fund_name: str) -> Holdings:
@@ -808,16 +823,22 @@ def parse_ncsr_soi(html_text: str, fund_name: str) -> Holdings:
     sa = html_text.find("Statement of Assets", start)
     end = min([x for x in ([sa] + later) if x > start] or [start + 3_000_000])
     seg = html_text[start:end]
-    positions, skipped = [], []
-    for r in re.findall(r"<tr[^>]*>(.*?)</tr>", seg, re.S):
-        cells = [_html.unescape(re.sub(r"<[^>]+>", "", x)).strip().replace("\n", " ")
-                 for x in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, re.S)]
+    positions, skipped, derivatives = [], [], False
+    # si divide sul tag: tempo lineare anche senza chiusure (`<tr>(.*?)</tr>` era quadratico). Una riga o una cella senza
+    # chiusura, che HTML ammette, finisce dove comincia la successiva
+    for r in re.split(r"(?i)<tr\b[^<>]*>", seg)[1:]:
+        cells = [_html.unescape(re.sub(r"<[^<>]+>", "", re.split(r"(?i)</t[dh]>", x, maxsplit=1)[0])).strip().replace("\n", " ")
+                 for x in re.split(r"(?i)<t[dh]\b[^<>]*>", re.split(r"(?i)</tr>", r, maxsplit=1)[0])[1:]]
         cells = [y for y in cells if y != ""]
-        row = _ncsr_parse_row(cells)
-        if row:
-            positions.append(Position(identifier="", id_scheme="NAME", quantity=row[1], name=row[0]))
-        elif cells:   # intestazioni e settori non hanno un numero dopo il nome
-            named = next((i for i, c in enumerate(cells) if re.search("[A-Za-z]", c)), len(cells))
-            number = next((c for c in cells[named + 1:] if re.search("[0-9]", c.replace("$000", ""))), None)
-            skipped.append(_skip(" ".join(cells), "", number))
+        if not cells:
+            continue
+        name, quantity, reason = _ncsr_parse_row(cells, derivatives)
+        if reason is None:
+            positions.append(Position(identifier="", id_scheme="NAME", quantity=quantity, name=name))
+            continue
+        if reason == "heading" and len(cells) == 1 and _NCSR_DERIVATIVES.fullmatch(cells[0]):
+            derivatives = True    # la tabella che comincia qui; il suo totale la chiude
+        elif reason == "total" and name.startswith("Total"):
+            derivatives = False
+        skipped.append(_skip(name, "", quantity, reason))
     return Holdings(fund_id=fund_name, as_of="", source="ncsr", positions=positions, skipped=skipped)

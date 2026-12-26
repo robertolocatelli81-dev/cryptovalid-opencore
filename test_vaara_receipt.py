@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """cryptovalid_vaara_receipt on receipts built HERE (fresh ES256 / RS256 / HS256 / ML-DSA-65 keys)."""
+import base64
 import hashlib
 import hmac
+import json
 import os
 import sys
 import unittest
@@ -27,7 +29,7 @@ RESULT = {"deleted": True, "path": "/a"}
 
 
 def keys():
-    es, rs, ml = ec.generate_private_key(ec.SECP256R1()), rsa.generate_private_key(65537, 2048), mldsa.MLDSA65PrivateKey.generate()
+    es, rs, ml = ec.generate_private_key(ec.SECP256R1()), rsa.generate_private_key(65537, 3072), mldsa.MLDSA65PrivateKey.generate()
     pem = lambda k: k.public_key().public_bytes(ser.Encoding.PEM, ser.PublicFormat.SubjectPublicKeyInfo)  # noqa: E731
     def sign(alg, data):
         if alg == "ES256":
@@ -197,6 +199,55 @@ class TestAlgorithmBinding(unittest.TestCase):
         for v in (1.0, True, "1"):
             out = V.verify_receipt(dict(self.r, version=v), self.pem, predecessor=self.pred, alg="ES256")
             self.assertFalse(out["ok"], v); self.assertIn("version", out["why"])
+
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cvo_nucleo", "NUCLEO_MANIFEST.json"), encoding="utf-8") as _f:
+    CORE = tuple(int(x) for x in json.load(_f)["nucleo_version"].split("."))
+# the 2048-bit prime of RFC 3526 §3: 2^2048 - 2^1984 - 1 + 2^64 * (floor(2^1918 pi) + 124476)
+RFC3526_2048 = int("""FFFFFFFF FFFFFFFF C90FDAA2 2168C234 C4C6628B 80DC1CD1 29024E08 8A67CC74 020BBEA6 3B139B22 514A0879 8E3404DD
+    EF9519B3 CD3A431B 302B0A6D F25F1437 4FE1356D 6D51C245 E485B576 625E7EC6 F44C42E9 A637ED6B 0BFF5CB6 F406B7ED EE386BFB 5A899FA5
+    AE9F2411 7C4B1FE6 49286651 ECE45B3D C2007CB8 A163BF05 98DA4836 1C55D39A 69163FA8 FD24CF5F 83655D23 DCA3AD96 1C62F356 208552BB
+    9ED52907 7096966D 670C354E 4ABC9804 F1746C08 CA18217C 32905E46 2E36CE3B E39E772C 180E8603 9B2783A2 EC07A28F B5C55DF0 6F4C52C9
+    DE2BCBF6 95581718 3995497C EA956AE5 15D22618 98FA0510 15728E5A 8AACAA68 FFFFFFFF FFFFFFFF""".replace(" ", "").replace("\n", ""), 16)
+
+
+@NEEDS_CRYPTO
+@unittest.skipUnless(CORE >= (0, 10, 0), "the common core of this tree has no public function that judges an RSA key outside a certificate (0.10.0)")
+class RsaKey(unittest.TestCase):
+    """rule 6 of the common core for the RS256 key of the relying party: under a prime modulus anyone who reads the key
+    signs, and on 0.33.1 such a receipt was `ok` (measured on 2026-12-25)"""
+
+    @staticmethod
+    def forms(n, e):
+        raw = lambda x: base64.urlsafe_b64encode(x.to_bytes((x.bit_length() + 7) // 8, "big")).rstrip(b"=").decode()  # noqa: E731
+        yield {"kty": "RSA", "n": raw(n), "e": raw(e)}
+        try:
+            yield rsa.RSAPublicNumbers(e, n).public_key().public_bytes(ser.Encoding.PEM, ser.PublicFormat.SubjectPublicKeyInfo)
+        except ValueError:      # e = 1: `cryptography` writes no such key
+            pass
+
+    @staticmethod
+    def signer(n, d):
+        """RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 §8.2.1) by hand: `cryptography` does not load these private keys"""
+        def sign(alg, data):
+            t = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(data).digest()
+            k = (n.bit_length() + 7) // 8
+            em = b"\0\1" + b"\xff" * (k - len(t) - 3) + b"\0" + t
+            return pow(int.from_bytes(em, "big"), d, n).to_bytes(k, "big").hex()
+        return sign
+
+    def test_the_key(self):
+        def numbers(bits):
+            k = rsa.generate_private_key(65537, bits).private_numbers()
+            return k.public_numbers.n, 65537, k.d
+        good, short, p = numbers(3072), numbers(1024), RFC3526_2048
+        for name, (n, e, d), ok in (("RSA-3072", good, True), ("RSA-1024", short, False), ("e = 1", (good[0], 1, 1), False),
+                                    ("a prime modulus", (p, 65537, pow(65537, -1, p - 1)), False)):
+            receipt = execution(self.signer(n, d), "RS256")
+            for key in self.forms(n, e):
+                with self.subTest(name, form=type(key).__name__):
+                    r = V.verify_receipt(receipt, key, alg="RS256")
+                    self.assertEqual((r["ok"], r["signature_ok"]), (ok, ok), r)
 
 
 if __name__ == "__main__":
