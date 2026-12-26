@@ -41,9 +41,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from cryptovalid_acta import jcs
+from cvo_nucleo import openssl as _nucleo
 
 KINDS = {"decision": ("decisionDerived", "issuerAsserted"), "execution": ("outcomeDerived", "receiptAsserted")}
 ALGS = ("ES256", "RS256", "HS256", "ML-DSA-65")
@@ -56,6 +58,14 @@ def sha256_jcs(obj: Any) -> str:
 
 def _b64u(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _rsa_admitted(n: int, e: int) -> None:
+    """0.34.0, rule 6 of the common core (SPEC §11 step 7) on the day of the check, before the key is used: under a prime
+    modulus anyone who reads the key signs, and such a receipt was `ok`"""
+    bad = _nucleo.rsa_key_problem(n, e, at=datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    if bad:
+        raise ValueError(f"RS256 key refused, {bad[0]}: {bad[1]}")
 
 
 def load_key(alg: str, key):
@@ -74,7 +84,9 @@ def load_key(alg: str, key):
             return ec.EllipticCurvePublicNumbers(int.from_bytes(_b64u(key["x"]), "big"), int.from_bytes(_b64u(key["y"]), "big"),
                                                  ec.SECP256R1()).public_key()
         if alg == "RS256" and key.get("kty") == "RSA":
-            return rsa.RSAPublicNumbers(int.from_bytes(_b64u(key["e"]), "big"), int.from_bytes(_b64u(key["n"]), "big")).public_key()
+            n, e = (int.from_bytes(_b64u(key[x]), "big") for x in ("n", "e"))
+            _rsa_admitted(n, e)
+            return rsa.RSAPublicNumbers(e, n).public_key()
         if alg == "ML-DSA-65" and key.get("kty") == "AKP" and key.get("alg") == "ML-DSA-65":
             return _b64u(key["pub"])
         raise ValueError(f"JWK does not fit alg {alg}")
@@ -87,6 +99,10 @@ def load_key(alg: str, key):
     if alg == "ES256" and not (isinstance(pub, ec.EllipticCurvePublicKey) and pub.curve.name == "secp256r1"):
         raise ValueError("ES256 needs a P-256 key (RFC 7518 §3.1), the key is "
                          + (f"on {pub.curve.name}" if isinstance(pub, ec.EllipticCurvePublicKey) else type(pub).__name__))
+    if alg == "RS256":
+        if not isinstance(pub, rsa.RSAPublicKey):
+            raise ValueError(f"RS256 needs an RSA key, the key is {type(pub).__name__}")
+        _rsa_admitted(pub.public_numbers().n, pub.public_numbers().e)
     return pub
 
 
@@ -175,8 +191,8 @@ def verify_receipt(r: Any, key, *, alg: str, predecessor: Any = None, runtime_re
             raise ValueError(f"alg {r['alg']!r} is not the expected {alg!r}")
         payload = signed_payload(r)
         kind = out["kind"] = receipt_kind(r)
-        if alg == "ES256":
-            load_key(alg, key)   # a key on another curve is named here, before the signature (SPEC v0.13 §21 rule 4)
+        if alg in ("ES256", "RS256"):
+            load_key(alg, key)   # a key on another curve, or refused by rule 6, is named here, before the signature (SPEC §21 rule 4)
         out["signature_ok"] = verify_signature(r["alg"], key, payload, r.get("signature"))
         bl = r["backLink"]
         if not isinstance(bl, dict) or not isinstance(bl.get("attestationDigest"), str):

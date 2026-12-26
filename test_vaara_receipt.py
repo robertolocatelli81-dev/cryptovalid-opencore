@@ -4,10 +4,11 @@
 import base64
 import hashlib
 import hmac
-import json
 import os
 import sys
 import unittest
+from datetime import datetime
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cryptovalid_vaara_receipt as V  # noqa: E402
@@ -201,8 +202,6 @@ class TestAlgorithmBinding(unittest.TestCase):
             self.assertFalse(out["ok"], v); self.assertIn("version", out["why"])
 
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cvo_nucleo", "NUCLEO_MANIFEST.json"), encoding="utf-8") as _f:
-    CORE = tuple(int(x) for x in json.load(_f)["nucleo_version"].split("."))
 # the 2048-bit prime of RFC 3526 §3: 2^2048 - 2^1984 - 1 + 2^64 * (floor(2^1918 pi) + 124476)
 RFC3526_2048 = int("""FFFFFFFF FFFFFFFF C90FDAA2 2168C234 C4C6628B 80DC1CD1 29024E08 8A67CC74 020BBEA6 3B139B22 514A0879 8E3404DD
     EF9519B3 CD3A431B 302B0A6D F25F1437 4FE1356D 6D51C245 E485B576 625E7EC6 F44C42E9 A637ED6B 0BFF5CB6 F406B7ED EE386BFB 5A899FA5
@@ -212,7 +211,6 @@ RFC3526_2048 = int("""FFFFFFFF FFFFFFFF C90FDAA2 2168C234 C4C6628B 80DC1CD1 2902
 
 
 @NEEDS_CRYPTO
-@unittest.skipUnless(CORE >= (0, 10, 0), "the common core of this tree has no public function that judges an RSA key outside a certificate (0.10.0)")
 class RsaKey(unittest.TestCase):
     """rule 6 of the common core for the RS256 key of the relying party: under a prime modulus anyone who reads the key
     signs, and on 0.33.1 such a receipt was `ok` (measured on 2026-12-25)"""
@@ -241,13 +239,31 @@ class RsaKey(unittest.TestCase):
             k = rsa.generate_private_key(65537, bits).private_numbers()
             return k.public_numbers.n, 65537, k.d
         good, short, p = numbers(3072), numbers(1024), RFC3526_2048
-        for name, (n, e, d), ok in (("RSA-3072", good, True), ("RSA-1024", short, False), ("e = 1", (good[0], 1, 1), False),
-                                    ("a prime modulus", (p, 65537, pow(65537, -1, p - 1)), False)):
+        for name, (n, e, d), ok, why in (("RSA-3072", good, True, "verified"), ("RSA-1024", short, False, "weak_key"), ("e = 1", (good[0], 1, 1), False, "exponent"),
+                                    ("a prime modulus", (p, 65537, pow(65537, -1, p - 1)), False, "modulus_not_composite")):
             receipt = execution(self.signer(n, d), "RS256")
             for key in self.forms(n, e):
                 with self.subTest(name, form=type(key).__name__):
                     r = V.verify_receipt(receipt, key, alg="RS256")
                     self.assertEqual((r["ok"], r["signature_ok"]), (ok, ok), r)
+                    self.assertIn(why, r["why"])
+                    self.assertIs(V.verify_signature("RS256", key, V.signed_payload(receipt), receipt["signature"]), ok)
+
+    def test_the_day_of_the_check(self):
+        """RSA-2048 is admitted until 2028-12-31 (rule 6), RSA-3072 after it too"""
+        for bits, day, ok in ((2048, 2028, True), (2048, 2029, False), (3072, 2029, True)):
+            k = rsa.generate_private_key(65537, bits).private_numbers()
+            n = k.public_numbers.n
+            with mock.patch.object(V, "datetime", mock.Mock(now=lambda tz, y=day: datetime(y, 1, 1, tzinfo=tz))):
+                for key in self.forms(n, 65537):
+                    r = V.verify_receipt(execution(self.signer(n, k.d), "RS256"), key, alg="RS256")
+                    self.assertIs(r["ok"], ok, (bits, day, r))
+
+    def test_a_key_that_is_not_rsa(self):
+        pem = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(ser.Encoding.PEM, ser.PublicFormat.SubjectPublicKeyInfo)
+        r = V.verify_receipt(execution(self.signer(RFC3526_2048, 3), "RS256"), pem, alg="RS256")
+        self.assertFalse(r["ok"])
+        self.assertIn("RS256 needs an RSA key", r["why"])
 
 
 if __name__ == "__main__":

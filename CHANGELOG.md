@@ -36,6 +36,7 @@ v0.33.0). What their sections below describe is released for the first time here
   envelope of more than 100 signatures is refused.
 - `eidas_ledger_check`: a `deployment` with a member it does not have is a `ValueError`. `build_pack`: a `subject` that
   is not a string is refused (`PackInputRefused`).
+- `cryptovalid_vaara_receipt`, RS256: a key with a prime modulus, e = 1 or fewer than 1900 bits (3000 from 2029-01-01) is refused.
 - `cryptovalid_lotl`: a cache of the lists written by an earlier version is not read; fetch the lists again.
 - Commands: write every option by its whole name; a prefix is exit 2. An option that takes one value or one list is given
   once (exit 2; the last value won); the 25 that make a list by being repeated are as before. An option that takes a
@@ -77,6 +78,7 @@ range up to 0.32.0, the last one released (on 2026-12-22 for the first row, on 2
 | `cryptovalid_ingest verify --lotl --lotl-ms` and `cryptovalid_lotl --ms` with no value after them (an unset variable): the restriction to the member states is lifted | 0.9.0 to 0.32.0 | 0.34.0 |
 | `cryptovalid_monitor --max-silence-h`: a saved state whose time cannot be read, or a limit of NaN, leaves the monitor green | 0.10.0 to 0.32.0 | 0.34.0 |
 | `build_pack` with a pinned post-quantum key: the pack is written of a ledger that is not signed, or that has Ed25519 signatures alone and a blank first line | 0.12.0 to 0.32.0 | 0.34.0 |
+| Vaara receipts, RS256 (experimental): a receipt under a key with a prime modulus, signed without the private key, or under an RSA-1024 key, is `ok` | 0.17.0 to 0.32.0 | 0.34.0 |
 | Go `cvappend -tipkey ""`: the entry is appended, the tip is not signed, exit 0 | 0.11.0 to 0.32.0 | 0.34.0 |
 | An option given twice keeps one value and drops the other: 127 options of the Python commands, `--algo` in Rust, `--algo` and `--pubkey` in Swift, `-tipkey` of Go `cvappend` | 0.9.0 to 0.32.0 (`cvappend` from 0.11.0) | 0.34.0 |
 | Holdings (CSV, N-PORT, N-CSR): a row is dropped in silence; N-CSR: a value, or a total, is read as a quantity | 0.9.0 to 0.32.0 | 0.34.0 |
@@ -216,10 +218,15 @@ refused. The verdicts below were measured on 2026-12-25 on every release tag fro
   key under two names in its lists.
 - **The Java and JavaScript verifiers keep the answer for at most 4096 signer keys**, as the Python reference has since
   0.33.1; a process that stays up kept one for every key it had ever seen. No verdict changes.
-- **Still open: the RS256 key of `cryptovalid_vaara_receipt` (experimental).** A receipt under a key with a prime modulus,
-  signed without the private key, and one under an RSA-1024 key are `ok` (measured on 2026-12-26). It is the only RSA
-  key of this tree that is used outside a certificate. The check belongs to the common core, whose 0.9.1 has no public
-  function for it; `test_vaara_receipt.RsaKey` has the cases and runs from core 0.10.0.
+- **Security: the RS256 key of `cryptovalid_vaara_receipt` (experimental) is judged by rule 6 of the common core (SPEC v0.23
+  §21 rule 4).** A receipt under a key with a prime modulus, signed without the private key, and one under an RSA-1024 key
+  were `ok` from 0.17.0, the first release with the module (measured on 2026-12-26 on every tag since). The key is judged by
+  `rsa_key_problem` on the day of the check, as a JWK and as a PEM. It was the only RSA key of this repository used outside a
+  certificate; the JavaScript, Go, Java, Rust and Swift verifiers read no RS256. Tests: `test_vaara_receipt.RsaKey`.
+- **The common core is omega-nucleo-comune 0.10.0.** `cvo_nucleo/` is its commit 4794457, copied unmodified by its `nucleo_sync.py`;
+  `verify.yml` checks it against the signed tag v0.10.0, `SOURCES.json` pins it. It adds `rsa_key_problem`, and reads at most
+  65536 DER elements at one level and 128 octets of an object identifier: a token filled with small elements took
+  595 MiB with 0.9.1 (measured by the core, its CHANGELOG 0.10.0). Verdicts change for such bytes alone.
 - **Not changed: `signer.py` without a pinned key** checks each distinct key of a ledger once, 1.6 ms each. The time grows
   with the number of entries, never faster (5000 entries with a key each, 2.5 MB: 8.6 s, measured on 2026-12-25), and
   nothing is kept after the call. A limit on the number of keys would refuse ledgers that are valid today; with a pinned
@@ -299,7 +306,7 @@ on 2026-12-25, Python 3.11). Everything 0.33.0 lists below is in 0.33.1.
 - **CCTV.** The 36 cases of C2SP/CCTV `ed25519vectors.json` flagged `non_canonical_A` that
   `cryptovalid_cose_receipts._verify_sig` accepted on 0.32.0 (RFC 8032 §5.1.3) are refused since 0.33.0: 0 on 3e238a6
   and on 0.33.1, 36 on v0.32.0 and 36 for `cryptography` alone, the control (measured on 2026-12-25).
-- **Not in this release:** the RS256 key of `cryptovalid_vaara_receipt` is not judged by rule 6 (a prime modulus is
+- **Not in this release (closed in 0.34.0, above):** the RS256 key of `cryptovalid_vaara_receipt` is not judged by rule 6 (a prime modulus is
   accepted there, measured on 3e238a6 on 2026-12-25): the core has no public function that judges a bare RSA key
   outside a certificate, and it must have one first. The ledger signature check of `signer.py` without a pinned key
   checks each distinct key once per call, and a ledger whose every entry has its own key takes 1.6 ms of key check

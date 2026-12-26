@@ -126,6 +126,7 @@ C123 test_platforms_20261124.py:1320 the replaced function is called with the ar
 C123 test_platforms_20261124.py:1507 the replaced function is called with the arguments the lambda takes; the test runs it
 C123 test_tsa_verify_with_openssl_rule_20261115.py:34 the replaced function is called with the arguments the lambda takes; the test runs it
 C41 SPEC_EVIDENCE_FORMAT.md:470 history: the core of that version
+C41 SPEC_EVIDENCE_FORMAT.md:481 history: the core of that version
 C41 cryptovalid_tsa.py:390 names the core release that brought the function
 C41 ed25519_order.py:7 names the core release the rule came from
 C41 test_tsa_key_refused_20261223.py:309 names the core release that had the defect

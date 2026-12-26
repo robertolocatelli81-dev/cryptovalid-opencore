@@ -103,8 +103,8 @@
       "id": "omega-nucleo-comune",
       "kind": "github-release",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune",
-      "pinned": "v0.9.1",
-      "why": "the copy in cvo_nucleo/ (verify.yml checks it is v0.9.1 unmodified)"
+      "pinned": "v0.10.0",
+      "why": "the copy in cvo_nucleo/ (verify.yml checks it is v0.10.0 unmodified)"
     },
     {
       "id": "omega-nucleo-fonti",
