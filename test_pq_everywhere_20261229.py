@@ -852,6 +852,81 @@ class TestSurvivorsOfTheMutants(Keys):
             r = R.verify_receipt({"kind": "x"}, self.ed_pk, b"", trusted_pq_pubkey_b64=pin)
             self.assertEqual((r["ok"], r["pq_outcome"]), (False, outcome))
 
+    def test_the_bytes_that_are_signed(self):
+        """written from SPEC §36 rules 2 and 6, not from the code: signer and verifier share the function that makes them"""
+        for form, head in (("1.1", b""), ("1.2", b"cryptovalid-pack-manifest/2:"), ("1.3", b"cryptovalid-pack-manifest/3:")):
+            self.assertEqual(EP.manifest_signed_message("cryptovalid-evidence-pack/" + form, "ab"), head + b"ab")
+        sth = R.signed_tree_head(R.M.leaves_from_ledger(self.plain), self.ed, signer.FilePQBackend(self.pq))
+        body = {k: v for k, v in sth.items() if k not in ("signature_hex", "signature_pq_hex", "log_pubkey_hex")}
+        self.assertEqual(body["log_pq_pubkey_b64"], self.pq_pk)
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+        mldsa.MLDSA65PublicKey.from_public_bytes(base64.b64decode(self.pq_pk)).verify(
+            bytes.fromhex(sth["signature_pq_hex"]), json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
+
+    def test_an_ed25519_jws_has_no_layer_and_the_kid_is_read(self):
+        be = signer.FilePQBackend(self.pq)
+        self.assertEqual(J.verify(J.sign_entry({"idx": 0}, self.ed), self.ed_pk)["pq_outcome"], "none")
+        d = json.loads(J.sign_entry({"idx": 0}, self.ed, pq_backend=be)); a, b = d["signatures"]
+        h = json.loads(J._b64u_dec(b["protected"])); h["kid"] = J.pq_kid(self.pq2_pk)
+        p = J._b64u(json.dumps(h).encode())
+        other = {"protected": p, "signature": J._b64u(be.sign(f"{p}.{d['payload']}".encode()))}
+        r = J.verify(json.dumps(dict(d, signatures=[a, other])), self.ed_pk, self.pq_pk)
+        self.assertEqual((r["ok"], r["why"]), (False, "ML-DSA-65 signature: pq_signer_mismatch"))
+        ed_only = J.sign_entry({"idx": 0}, self.ed).split(".")        # its header names no ML-DSA key; the second signature does
+        r = J.verify(json.dumps(dict(d, signatures=[{"protected": ed_only[0], "signature": ed_only[2]}, b])), self.ed_pk, self.pq_pk)
+        self.assertEqual((r["ok"], r["pq_outcome"]), (True, "protected"))
+
+    def test_the_tip_layer(self):
+        for doc in ({"signature_pq_hex": ""}, {"log_pq_pubkey_b64": None}):      # half a layer is carried, not absent
+            self.assertEqual(V._tip_pq_layer(doc, {"ok": True}, False), "not_checked")
+            self.assertEqual(V._tip_pq_layer(doc, {"error": "post-quantum: pq_unverifiable"}, True), "not_checked")
+            self.assertEqual(V._tip_pq_layer(doc, {"error": "post-quantum: bad"}, True), "failed")
+            self.assertEqual(V._tip_pq_layer(doc, {"error": "stale"}, True), "not_checked")
+        self.assertEqual((V._tip_pq_layer({}, None, False), V._tip_pq_layer({}, None, True)), (None, "failed"))
+
+    def test_an_entry_refused_before_its_ml_dsa_check(self):
+        with open(self.hybrid, encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f]
+        for off in ("signature_pq", "signer_pq"):
+            es = [{k: v for k, v in e.items() if k not in (off, "signature")} for e in rows]
+            r = signer.verify_ledger_signatures(es, self.ed_pk)
+            self.assertEqual((r["ok"], r["pq_outcome"]), (False, "not_checked"), (off, r["pq_status"]))
+
+    def test_a_pack_that_promises_a_layer_its_ledger_has_not(self):
+        p = os.path.join(self.d, "p")
+        EP.build_pack([self.edonly], p)
+        m = read(os.path.join(p, "MANIFEST.json"))
+        self.assertIsNot(m["ledgers"][0].get("pq_protected"), True)
+        self.assertEqual(EP.verify_pack(p)["pq_outcome"], "none")
+        m["ledgers"][0]["pq_protected"] = True
+        TestPack13.redigest(self, m)
+        write(os.path.join(p, "MANIFEST.json"), m)
+        r = EP.verify_pack(p)
+        self.assertEqual((r["valid"], r["pq_outcome"]), (False, "failed"), r)
+        with unittest.mock.patch.object(signer, "verify_ledger_signatures", side_effect=RuntimeError("no cryptography")):
+            self.assertEqual(EP.verify_pack(p)["pq_outcome"], "not_checked")
+
+    def test_the_auditor_takes_the_head_the_writer_published(self):
+        import cryptovalid_monitor as MO
+        writer, mine = os.path.join(self.d, "w.json"), os.path.join(self.d, "a.json")
+        self.assertEqual(run(MO.main, self.plain, writer, "--keyfile", self.ed, "--pq-key", self.pq)[0], 0)
+        audit = (self.plain, mine, "--trusted-pubkey", self.ed_pk, "--trusted-pq-pubkey", self.pq_pk, "--sth-file")
+        code, doc, _ = run(MO.main, *audit, writer)
+        self.assertNotIn("baseline_non_avanzata", doc)
+        self.assertEqual((code, read(mine)["sth"]["signature_pq_hex"]), (0, read(writer)["sth"]["signature_pq_hex"]))
+        for field in ("tree_size", "root_sha256"):                    # signed by the writer, of another tree
+            sth = R.signed_tree_head(R.M.leaves_from_ledger(self.plain)[:1], self.ed, signer.FilePQBackend(self.pq))
+            other = os.path.join(self.d, "o.json"); write(other, sth)
+            code, doc, _ = run(MO.main, self.plain, os.path.join(self.d, field), *audit[2:], other)
+            self.assertIn("baseline_non_avanzata", doc)
+
+    def test_a_receipt_of_another_vds(self):
+        cose, rs = TestCoseAndJose.ts(self, False, False)
+        def vds(p):
+            h = R.cbor_decode(p[0]); h[SC.L_VDS] = 9; p[0] = R.cbor_encode(h)
+        r = SC.verify_transparent_statement(SC.transparent_statement(cose, [self.edit(rs[0], vds)]), self.ed_pk, self.ed2_pk)
+        self.assertEqual((r["ok"], r["receipts"][0]["why"]), (False, "unsupported alg/vds"))
+
     def test_a_cose_receipt_of_another_log_or_order(self):
         rc = R.inclusion_receipt(self.plain, 1, self.ed)
         good, lh = R.to_cose(rc, self.ed), R.M.leaf_hash(R.M.leaves_from_ledger(self.plain)[1]).hex()
