@@ -792,6 +792,80 @@ class TestCoseAndJose(Keys):
 
 
 @NEEDS_PQ
+class TestSurvivorsOfTheMutants(Keys):
+    """the refusals that a changed operator left unseen (2026-12-29)"""
+    statement, edit, CTY = TestCoseAndJose.statement, TestCoseAndJose.edit, TestCoseAndJose.CTY
+
+    def test_where_ml_dsa_cannot_be_checked_the_outcome_says_it(self):
+        be = signer.FilePQBackend(self.pq)
+        jws = J.sign_entry({"idx": 0}, self.ed, pq_backend=be)
+        st, sth = self.statement(), R.signed_tree_head(R.M.leaves_from_ledger(self.plain), self.ed, be)
+        ing = I.Ingestor(self.d, prefix="g", batch_size=1, fsync=False, backend=_Ed(self.ed), pq_backend=be)
+        ing.append({"a": 1}); ing.close()
+        checks = {"jws": lambda: J.verify(jws, self.ed_pk, self.pq_pk),
+                  "statement": lambda: SC.verify_signed_statement(st, self.ed_pk, issuer_pq_pubkey_b64=self.pq_pk),
+                  "tree head": lambda: R.verify_sth(sth, self.ed_pk, self.pq_pk),
+                  "archive": lambda: I.verify_archive(self.d, prefix="g", expected_pubkey_hex=self.ed_pk, expected_pq_pubkey_b64=self.pq_pk)}
+        for name, check in checks.items():
+            r = check()
+            self.assertEqual((r["ok"], r["pq_outcome"]), (True, "protected"), (name, r))
+            with unittest.mock.patch.object(signer, "pq_problem", return_value="pq_unverifiable"):
+                r = check()
+            self.assertEqual((r["ok"], r["pq_outcome"]), (False, "not_checked"), (name, r))
+
+    def test_jws_forms(self):
+        d = json.loads(J.sign_entry({"idx": 0}, self.ed, pq_backend=signer.FilePQBackend(self.pq)))
+        a, b = d["signatures"]
+        def why(doc, pq=self.pq_pk):
+            r = J.verify(doc if isinstance(doc, str) else json.dumps(doc), self.ed_pk, pq)
+            self.assertEqual((r["ok"], r["pq_outcome"]), (False, "failed" if pq else "none"), doc)
+            return r["why"].split(":")[0]
+        def head(raw):
+            return dict(a, protected=J._b64u(raw))
+        for doc in (dict(d, payload=1), {"signatures": [a, b]}, {"payload": d["payload"]}, dict(d, signatures={}), dict(d, signatures=[1]),
+                    dict(d, signatures=[dict(a, protected=1), b]), dict(d, signatures=[dict(a, signature=None), b])):
+            self.assertEqual((why(doc), why(doc, None)), ("jws_json_malformed",) * 2)
+        for raw, reason in ((b'{"alg":"EdDSA","alg":"EdDSA"}', "header_duplicate_key"), (b'[1]', "header_not_an_object"),
+                            (b'{"alg":"EdDSA","crit":[]}', "crit_malformed"), (b'{"alg":"EdDSA","crit":["b","b"]}', "crit_malformed"),
+                            (b'{"alg":"EdDSA","crit":{"b":1}}', "crit_malformed"), (b'{"alg":"EdDSA","crit":[1]}', "crit_malformed"),
+                            (b'{"alg":"EdDSA","crit":["zz"]}', "crit_unsupported")):
+            self.assertEqual((why(dict(d, signatures=[head(raw), b])), why(dict(d, signatures=[head(raw), b]), None)), (reason,) * 2)
+            r = J.verify(f"{J._b64u(raw)}.{d['payload']}.{a['signature']}", self.ed_pk)
+            self.assertEqual((r["ok"], r["why"].split(":")[0]), (False, reason))
+
+    def test_the_declaration_of_a_statement_is_a_thumbprint(self):
+        for bad in ("x" * 32, b"x" * 31, 1, None):
+            def fn(p):
+                h = R.cbor_decode(p[0]); h[SC.L_PQ_KID] = bad; p[0] = R.cbor_encode(h)
+            why, outcome = SC._check_countersignature(b"", {SC.L_PQ_KID: bad}, {}, b"", b"", None)
+            self.assertEqual((why.split(":")[0], outcome), ("pq_layer_malformed", "failed"))
+            self.assertFalse(SC.verify_signed_statement(self.edit(self.statement(), fn), self.ed_pk)["ok"])
+
+    def test_a_countersignature_with_a_critical_label(self):
+        def crit(p):
+            sp = R.cbor_decode(p[1][11][0]); sp[2] = [99]; p[1][11][0] = R.cbor_encode(sp)
+        r = SC.verify_signed_statement(self.edit(self.statement(), crit), self.ed_pk)
+        self.assertEqual((r["ok"], r["pq_outcome"], r["why"].split(":")[0]), (False, "failed", "pq_layer_malformed"))
+
+    def test_a_receipt_refused_before_its_tree_head(self):
+        for pin, outcome in ((None, "none"), (self.pq_pk, "failed")):
+            r = R.verify_receipt({"kind": "x"}, self.ed_pk, b"", trusted_pq_pubkey_b64=pin)
+            self.assertEqual((r["ok"], r["pq_outcome"]), (False, outcome))
+
+    def test_a_cose_receipt_of_another_log_or_order(self):
+        rc = R.inclusion_receipt(self.plain, 1, self.ed)
+        good, lh = R.to_cose(rc, self.ed), R.M.leaf_hash(R.M.leaves_from_ledger(self.plain)[1]).hex()
+        self.assertTrue(R.verify_cose(good, self.ed_pk, lh)["ok"])
+        for cose, key, why in ((good, self.ed2_pk, "kid differs"), (good, None, "kid differs"),
+                               (self.edit(good, lambda p: p.__setitem__(3, bytes([1]) + bytes(63))), self.ed_pk, "signature invalid")):
+            r = R.verify_cose(cose, key, lh)
+            self.assertEqual((r["ok"], r["why"][:len(why)]), (False, why))
+        def vds(p):
+            h = R.cbor_decode(p[0]); h[R.LABEL_VDS] = 9; p[0] = R.cbor_encode(h)
+        self.assertEqual(R.verify_cose(self.edit(good, vds), self.ed_pk, lh)["why"], "unsupported alg/vds")
+
+
+@NEEDS_PQ
 @unittest.skipUnless(shutil.which("go"), "needs go")
 class TestGoTip(Keys):
     """SPEC §36 rule 8: `cvappend -pq-tipkey` signs the tip with the file `signer.py keygen --pq` writes"""
