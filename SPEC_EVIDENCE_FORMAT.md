@@ -3457,7 +3457,8 @@ NIST IR 8547 deprecates EdDSA after 2030 and disallows it after 2035, and eviden
 4. **Checkpoint.** `cryptovalid_checkpoint.py sign --mldsa44-key SEED` appends a C2SP cosignature line of type 0x06
    (tlog-cosignature, ML-DSA-44) made by the log under its own name: the specification lets the operator of a log be a
    cosigner. The signed-note format has no place inside the signed text to declare that line: a note without it looks like a
-   note that never had it, and `verify --strict-pq` (§37) is what requires it.
+   note that never had it, and `verify --strict-pq` (§37) is what requires it. ML-DSA-44 signs the origin, the size and
+   the root, not the extension lines of a checkpoint (tlog-cosignature): a checkpoint with extension lines is `partial`.
 5. **SCITT.** A Signed Statement carries a full version 2 countersignature (RFC 9338, header label 11) with alg -49
    (ML-DSA-65, RFC 9964) and, as `kid`, the COSE Key Thumbprint of the AKP key (RFC 9679, RFC 9964 §6). Its protected header
    names the same thumbprint under the text label `cryptovalid.pq-kid`. RFC 9943 lets a Transparency Service empty the
@@ -3491,13 +3492,15 @@ the receipt, told it from a ledger whose layer had been checked.
    | `failed` | a post-quantum layer was checked and does not hold, or one that the caller pinned is absent |
    | `not_checked` | a layer is carried or declared and was not verified under a key the caller pinned: no key given, a key that only the document carries, no ML-DSA in this program |
    | `protected` | every layer carried is verified under a pinned key, and together they cover the whole object |
-   | `partial` | packs, archives, transparent statements: as `protected`, for a part of the object only |
+   | `partial` | packs, archives, transparent statements, checkpoints with extension lines: as `protected`, for a part of the object only |
    | `none` | no post-quantum layer is carried nor declared. A layer taken off with its declaration looks the same: only a pinned key tells them apart |
 
    For an archive the layers are those of its tree heads and of its HEAD; entries that no tree head covers make a
    `protected` one `partial`; tips are documents of their own. For a signed note the `vkeys` are the keys admitted, not lines
    required: `protected` when a trusted ML-DSA-44 line verifies, `not_checked` when the note carries one and no trusted
-   key could check it, `none` without any, whatever keys were given.
+   key could check it, `none` without any, whatever keys were given. When the line verifies and the checkpoint has
+   extension lines the outcome is `partial`: who holds the Ed25519 key alone can write other extension lines and keep
+   the ML-DSA-44 line (measured on 2026-12-29).
    A ledger has up to three layers (`signature_pq`, `signature_composite` of §34, the tip); a layer on some entries only is
    `not_checked` without a pin. The receipt of a ledger names `pq_outcome` when an entry carries a signature field or the
    file has a tip; otherwise the receipt is the one of v0.23, and the outcome is `none`.
@@ -3520,7 +3523,9 @@ as in C2SP/C2SP at commit `09f3e519fe79bcbdccadcf821182e3b488a14d71` (2026-11-11
 
 1. **Form, closed.** Lines end with LF. `c2sp.org/tlog-proof@v1`; at most one line `extra <base64>`; `index <decimal>`, ASCII digits,
    no leading zero, below 2^63; zero or more lines of base64 of 32 bytes; an empty line; the checkpoint, verbatim. Base64 is
-   the canonical one of RFC 4648 §3.5 with padding. Anything else is `malformed`. The file holds at most 1 MiB.
+   the canonical one of RFC 4648 §3.5 with padding. Anything else is `malformed`. The file holds at most 1 MiB. An `extra`
+   line without data is read, as `filippo.io/torchwood` v0.11.0 reads it (the oracle test asks it);
+   `transparency-dev/formats` (commit `eb86d9b04f9f`, 2026-12-21) refuses it.
 2. **What the caller gives.** The leaf, as its bytes (hashed as RFC 6962 §2.1, `SHA-256(0x00 || leaf)`) or as its leaf hash; the
    log's keys; the origin, when it is not the name of those keys; the witnesses' keys and how many must have cosigned (all
    the names given, when not said). Nothing of these is taken from the proof.

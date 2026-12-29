@@ -211,6 +211,9 @@ class TestReading(unittest.TestCase):
         # an extension line that only the ML-DSA-44 signature accompanies is signed by nobody (SPEC §16 rule 5)
         ext = C.cosign_v1_mldsa44(note(leaves, extensions=["ext"]), ORIGIN, seed, 1_798_000_000)
         self.refused(ask(proof(leaves, 1, ext), leaves[1], log=[pq]), "extension lines")
+        # with the Ed25519 signature too the proof holds, and the extension line is under Ed25519 alone: `partial`
+        r = ask(proof(leaves, 1, ext), leaves[1], log=[log_key(), pq])
+        self.assertEqual((r["stato"], r["pq_outcome"]), ("OK", "partial"))
 
 
 @unittest.skipUnless(HAVE_ED, "signatures need cryptography")
@@ -294,7 +297,8 @@ class TestOracle(unittest.TestCase):
             signed, cosigned = note(leaves), note(leaves, ("w1.example",))
             for i in {0, n // 2, n - 1}:
                 path = M.inclusion_proof(i, leaves)
-                cases = [(proof(leaves, i, signed), None), (proof(leaves, i, signed, extra=b"e"), None), (proof(leaves, i, cosigned), w),
+                cases = [(proof(leaves, i, signed), None), (proof(leaves, i, signed, extra=b"e"), None), (proof(leaves, i, signed, extra=b""), None),   # an `extra` line without data: read by both
+                         (proof(leaves, i, cosigned), w),
                          (proof(leaves, i, signed), w), (proof(leaves, i, signed, index=i + 1), None), (proof(leaves, i, signed, index=n), None),
                          (proof(leaves, i, signed, path=path + [bytes(32)]), None), (proof(leaves, i, signed, path=path[1:]), None),
                          (proof(leaves, i, signed).replace(b"@v1", b"@v2"), None),

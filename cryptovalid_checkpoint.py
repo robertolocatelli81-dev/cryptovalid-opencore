@@ -470,8 +470,9 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
     Returns {stato: OK | NON_VALIDA | NON_VERIFICATA, text, verified: [{name, type, timestamp? | timestamp_ms?}] (one entry per
     distinct verified line, so a witness may appear twice with two timestamps), ignored: n, ignored_vkeys: n, motivo,
     pq_outcome}. `pq_outcome` (SPEC §37): `protected` when a trusted ML-DSA-44 line verified, `not_checked` when the note
-    carries one that no trusted key could check, `none` without any. `vkeys` is the set of keys admitted, not a list of
-    lines required: a trusted ML-DSA-44 key whose line is not there gives `none`."""
+    carries one that no trusted key could check, `none` without any; `partial` when the line verified and the checkpoint has
+    extension lines, which ML-DSA-44 does not sign. `vkeys` is the set of keys admitted, not a list of lines required: a
+    trusted ML-DSA-44 key whose line is not there gives `none`."""
     out = {"stato": "NON_VALIDA", "text": None, "verified": [], "ignored": 0, "ignored_vkeys": 0, "motivo": None,
            "pq_outcome": "none"}
     known = {}
@@ -570,7 +571,9 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
         out["motivo"] = "no signature from a known key"; return out
     out["stato"] = "OK"
     if any(v["type"] == TYPE_MLDSA44 for v in out["verified"]):
-        out["pq_outcome"] = "protected"
+        # tlog-cosignature: ML-DSA-44 signs origin, size and root, not the extension lines. Who holds the Ed25519 key alone
+        # rewrites them and keeps the ML-DSA-44 line: a part of the note is covered, not the whole (SPEC §37 rule 1)
+        out["pq_outcome"] = "partial" if parse_checkpoint(text)["extensions"] else "protected"
     return out
 
 

@@ -12,7 +12,8 @@ run by the same author, not by a third party.
 **What a caller must know.**
 
 - **A verdict changes.** An entry whose `signature_pq` or `signer_pq` is present and is `null`, `""` or `0` is a broken layer in
-  `signer.py`: `ok: false`. 0.34.0 took it as absent, `ok: true`; Go and Java already refused it.
+  `signer.py`: `ok: false`. 0.12.0 to 0.34.0 took it as absent, `ok: true`: the answer they give, as this version does, to
+  a layer taken off whole, and with `--pq-pubkey` they refused both. Go and Java already refused it.
 - **`pq_outcome`** (SPEC §37), a new member of the receipt of a signed object: `failed`, `not_checked`, `protected`,
   `partial` or `none`. On 0.34.0 a hybrid ledger verified without its ML-DSA key gave `ok: true` and exit 0, and only
   `pq_protected: null` deep in the receipt told. It is now `not_checked`, with a line on stderr.
@@ -29,7 +30,8 @@ the form of 0.34.0.
 - Pack manifest: format 1.3, `evidence_pack.py build --pq-sign-key` / `--pq-sign-kms`, `verify --manifest-pq-signer`.
 - Ingestion: tree heads `cryptovalid-sth/3` and heads `cryptovalid-head/3`, `verify_archive(expected_pq_pubkey_b64=…)`,
   `--pq-pubkey`; the MCP server reads `CRYPTOVALID_PQ_KEY` or `CRYPTOVALID_PQ_KMS`.
-- Checkpoints: `cryptovalid_checkpoint.py sign --mldsa44-key`, a C2SP `tlog-cosignature` line (ML-DSA-44).
+- Checkpoints: `cryptovalid_checkpoint.py sign --mldsa44-key`, a C2SP `tlog-cosignature` line (ML-DSA-44). That line signs
+  the origin, the size and the root: a checkpoint with extension lines is `partial`, not `protected`.
 - SCITT: an RFC 9338 version 2 countersignature on the Signed Statement and a second Receipt with alg -49 (RFC 9964).
 - `cryptovalid_receipt`, `cryptovalid_monitor`: tree head `cryptovalid_sth/2`; a second COSE Receipt.
 - JWS: general JSON serialization of RFC 7515 with two signatures. ACTA: a receipt signed with `ML-DSA-65`.

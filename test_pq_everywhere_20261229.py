@@ -527,6 +527,30 @@ class TestFrontEnd(Keys):
             f.write(("\n".join(lines[:-1] + [lines[-1].rsplit(" ", 1)[0] + " " + base64.b64encode(raw).decode()]) + "\n").encode())
         self.assertEqual(check(ed, pq), (1, "NON_VALIDA", "failed"))
 
+    def test_extension_lines_are_not_under_the_ml_dsa_44_line(self):
+        """ML-DSA-44 signs origin, size and root (tlog-cosignature). Who holds the Ed25519 key alone writes other extension
+        lines and keeps the ML-DSA-44 line: the outcome is `partial`, and --strict-pq does not pass it (SPEC §37 rule 1)."""
+        name, ed, pq, root = "example.org/log", bytes(range(32)), bytes(range(1, 33)), bytes(32)
+        keys = [C.vkey(name, C.TYPE_ED25519, C.pubkey_from_seed(ed)), C.vkey(name, C.TYPE_MLDSA44, C.mldsa44_pubkey_from_seed(pq))]
+        def hybrid(extensions):
+            return C.cosign_v1_mldsa44(C.sign_note(C.checkpoint_text(name, 5, root, extensions), name, ed), name, pq, 1_800_000_000)
+        def check(note_bytes):
+            p = os.path.join(self.d, "ext")
+            with open(p, "wb") as f:
+                f.write(note_bytes)
+            code, doc, _ = run(C.main, "verify", p, "--vkey", keys[0], "--vkey", keys[1], "--strict-pq")
+            return code, doc["stato"], doc["pq_outcome"]
+        plain, extended = hybrid(None), hybrid(["as the log wrote it"])
+        self.assertEqual(check(plain), (0, "OK", "protected"))
+        self.assertEqual(check(extended), (3, "OK", "partial"))
+        pq_line = plain.split(b"\n")[-2] + b"\n"
+        for forged in (["as the holder of the Ed25519 key wrote it"], ["one", "two"]):
+            note_bytes = C.sign_note(C.checkpoint_text(name, 5, root, forged), name, ed) + pq_line
+            self.assertEqual(check(note_bytes), (3, "OK", "partial"), forged)
+            self.assertEqual(C.verify_note(note_bytes, keys)["pq_outcome"], "partial")
+        # the control: the root rewritten in the same way is refused by the ML-DSA-44 line
+        self.assertEqual(check(C.sign_note(C.checkpoint_text(name, 5, b"\x01" * 32), name, ed) + pq_line), (1, "NON_VALIDA", "failed"))
+
     def test_mcp(self):
         import cryptovalid_mcp as M
         d = os.path.join(self.d, "m")
