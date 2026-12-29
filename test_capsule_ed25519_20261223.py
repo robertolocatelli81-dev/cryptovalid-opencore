@@ -4,7 +4,7 @@
 Ed25519 verifications of this repository.
 
 spec/vectors/aac-cll-ed25519/cll-ed25519-vectors.json is vectors/cross-language/cll-ed25519-vectors.json of
-action-state-group/agent-action-capsule at commit 58be735 (BSD-3-Clause, LICENSE and NOTICE beside it), checked against
+action-state-group/agent-action-capsule at commit 8309b81 (BSD-3-Clause, LICENSE and NOTICE beside it), checked against
 SHA256SUMS before any case is used: 54 raw (key, message, signature) triples of RFC 8032 §5.1.7 "strict" and 14 COSE_Sign1
 statements whose kid is the key. Each verification here answers as the file says on every case but one, `mixed-order A`,
 which the file calls valid and SPEC §35 refuses (a key of mixed order: a declared divergence, asserted here by name).
@@ -47,7 +47,7 @@ class Files(unittest.TestCase):
             with open(os.path.join(DIR, name), "rb") as f:
                 self.assertEqual(hashlib.sha256(f.read()).hexdigest(), want, name)
         self.assertEqual(sums["./cll-ed25519-vectors.json"],
-                         "2394c8ab93291f3945166624181ba5be34df3d89c80768b8b5f15604692503f3")   # commit 58be735
+                         "d0b9ae714dfdbde618280f430ed2c9c012aa7ff89a54e40129dd3e526362b272")   # commit 8309b81
 
 
 def _cases():

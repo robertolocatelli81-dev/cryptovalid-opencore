@@ -124,8 +124,8 @@
       "id": "aac-cll-ed25519-vectors",
       "kind": "github-commit",
       "ref": "action-state-group/agent-action-capsule@main:vectors/cross-language/cll-ed25519-vectors.json",
-      "pinned": "92b8f214bea356b71fc1dbcadc8a0a96531733c8",
-      "why": "spec/vectors/aac-cll-ed25519/ (the last commit that changed the file; copied at 58be735, SHA256SUMS)"
+      "pinned": "8309b81753fc3507f1ab6094842724a5aece4880",
+      "why": "spec/vectors/aac-cll-ed25519/ (the last commit that changed the file, and the one it is copied at; SHA256SUMS)"
     },
     {
       "id": "d-mih-scitt-agent-action-capsule",

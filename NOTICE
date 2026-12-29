@@ -38,7 +38,7 @@ vectors/cll-material/cases.json of action-state-group/agent-action-capsule
 text in spec/vectors/aac-cll-mmr/LICENSE, the project's notice in
 spec/vectors/aac-cll-mmr/NOTICE). spec/vectors/aac-cll-ed25519/ holds
 vectors/cross-language/cll-ed25519-vectors.json of the same repository (commit
-58be735, BSD-3-Clause, Copyright (c) 2026 Action State Group, Inc.; full text in
+8309b81, BSD-3-Clause, Copyright (c) 2026 Action State Group, Inc.; full text in
 spec/vectors/aac-cll-ed25519/LICENSE, the project's notice in
 spec/vectors/aac-cll-ed25519/NOTICE). spec/vectors/cctv-ed25519/ holds
 ed25519/ed25519vectors.json of C2SP/CCTV (commit b88c4b2, BSD-3-Clause,

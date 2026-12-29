@@ -3385,7 +3385,7 @@ written before the code.
    signed by who knows its scalar; a sound key with R the neutral point. `cryptography` accepts the four, which the test
    asserts first.
 4. **Vectors of a third party, and the divergence (2026-12-23).** `spec/vectors/aac-cll-ed25519/` holds the Ed25519
-   vectors of draft-mih-scitt-agent-action-capsule-07 (action-state-group/agent-action-capsule, commit 58be735,
+   vectors of draft-mih-scitt-agent-action-capsule-07 (action-state-group/agent-action-capsule, commit 8309b81 since 2026-12-29, 58be735 before,
    BSD-3-Clause): 54 raw cases and 14 COSE_Sign1 statements of the draft's "strict" profile (§2: A and R canonical and
    not of small order, S < L, the cofactorless equation). `test_capsule_ed25519_20261223.py` runs them through
    `cryptovalid_cose_receipts` (`_verify_sig`, and `verify_statement` in both profiles with the key of the kid),
@@ -3397,7 +3397,9 @@ written before the code.
    here the cofactorless equation refuses it (rule 1 leaves such an R to the equation). Measured on 2026-12-23 on
    v0.32.0 (03f3ff3, `cryptography` 51.0.1): `_verify_sig` and `cryptovalid_acta` answered as OpenSSL alone, wrong on
    13 raw cases (R the neutral point and the keys of small order), and `verify_statement` accepted the 12 statements
-   under a key of small order (`ok: true`).
+   under a key of small order (`ok: true`). The file of 8309b81 differs in the bytes of the 14 statements alone (their
+   `commitment` is a byte string, it was an array of one); the outcomes above are the same on it, v0.32.0 included
+   (measured on 2026-12-29).
    `spec/vectors/cctv-ed25519/` holds the 914 Ed25519 edge cases of C2SP/CCTV (commit b88c4b2, BSD-3-Clause), which
    carry flags and no verdict: `test_cctv_ed25519_20261223.py` asserts RFC 8032 §5.1.3 and §5.1.7 (`non_canonical_A`
    and `non_canonical_R` refused) and rule 1 (`low_order_A`, `low_order_R`, `low_order_component_A` and
