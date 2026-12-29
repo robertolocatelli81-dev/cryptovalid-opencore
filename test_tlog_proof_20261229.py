@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """SPEC §38, C2SP tlog-proof (c2sp.org/tlog-proof@v1, C2SP commit 09f3e519, 2026-11-11).
 
 The expected answers come from the specification; `TestOracle` asks the same questions to filippo.io/torchwood VerifyProof

@@ -920,6 +920,16 @@ class TestSurvivorsOfTheMutants(Keys):
             code, doc, _ = run(MO.main, self.plain, os.path.join(self.d, field), *audit[2:], other)
             self.assertIn("baseline_non_avanzata", doc)
 
+    def test_what_is_not_a_receipt_and_a_composite_layer_without_ml_dsa(self):
+        r = R.verify_cose(b"x", self.ed_pk, "00" * 32)
+        self.assertEqual((r["ok"], r["pq_outcome"]), (False, "none"))
+        with open(self.edonly, encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f]
+        for why, outcome in (("composite_unverifiable", "not_checked"), ("composite_bad", "failed")):
+            with unittest.mock.patch.object(signer, "_composite_problem", return_value=why):
+                r = signer.verify_ledger_signatures(rows, self.ed_pk, expected_composite_pubkey_b64=base64.b64encode(bytes(2049)).decode())
+            self.assertEqual((r["ok"], r["pq_outcome"]), (False, outcome), r["composite_failures"])
+
     def test_a_receipt_of_another_vds(self):
         cose, rs = TestCoseAndJose.ts(self, False, False)
         def vds(p):
