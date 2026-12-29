@@ -62,6 +62,7 @@ def verify_pack(
     tsa_certs: Optional[Sequence[Union[str, bytes]]] = None,
     tsa_crls: Optional[Sequence[Union[str, bytes]]] = None,
     require_signature_domain: bool = False,
+    manifest_pq_signer_b64: Optional[str] = None,
 ) -> Dict[str, Any]: ...
 def verify_ledger_signatures(
     entries: List[Dict[str, Any]],

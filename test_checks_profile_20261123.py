@@ -453,7 +453,7 @@ class TestProfileOutcomes(unittest.TestCase):
     def test_requirements_met_do_not_rescue_a_failed_base(self):
         """rule 3: valid needs (a) valid, whatever the requirements say"""
         prof = VE.load_profile(self.prof({"ledger": {"ledger_id": self.id}}))
-        with mock.patch.object(VE, "_run_state", lambda k, p, pins: ("met", "")):
+        with mock.patch.object(VE, "_run_state", lambda k, p, pins: ("met", "", None)):
             r = VE.apply_profile(VE.verify_ledger(self.tampered), self.tampered, prof, VE.evidence_fingerprint(self.tampered))
         self.assertEqual((r["valid"], r["profile"]["outcome"]), (False, "met"))
 
@@ -461,7 +461,7 @@ class TestProfileOutcomes(unittest.TestCase):
         r = self.verify("ledger", self.ledger, {"ledger": {"log_key": self.key, "ledger_id": self.id}})
         self.assertEqual((r["valid"], r["profile"]["together"]), (True, "met"))
         real = VE._run_state
-        with mock.patch.object(VE, "_run_state", lambda k, p, pins: ("not_met", "x") if len(pins) > 1 else real(k, p, pins)):
+        with mock.patch.object(VE, "_run_state", lambda k, p, pins: ("not_met", "x", None) if len(pins) > 1 else real(k, p, pins)):
             r = VE.apply_profile(VE.verify_ledger(self.ledger), self.ledger, VE.load_profile(
                 self.prof({"ledger": {"log_key": self.key, "ledger_id": self.id}})), VE.evidence_fingerprint(self.ledger))
         self.assertEqual((r["valid"], r["profile"]["together"], r["profile"]["outcome"]), (False, "not_met", "not_met"))
@@ -561,7 +561,7 @@ class TestReviewClosed(Tmp):
                              (("met", "not_evaluated", "met"), "not_evaluated"), (("met", "met", "not_evaluated"), "not_evaluated"),
                              (("met", "met", "not_met"), "not_met"), (("met", "met", "met"), "met")):
             it = iter(states)
-            with mock.patch.object(VE, "_run_state", lambda k, p, pins: (next(it), "")):
+            with mock.patch.object(VE, "_run_state", lambda k, p, pins: (next(it), "", None)):
                 r = VE.apply_profile(VE.verify_ledger(SAMPLE), SAMPLE, prof, VE.evidence_fingerprint(SAMPLE))
             self.assertEqual((r["profile"]["outcome"], r["valid"]), (want, want == "met"), states)
             self.assertEqual([x["id"] for x in r["profile"]["requirements"]], ["ledger.require.log_key", "ledger.require.ledger_id"])

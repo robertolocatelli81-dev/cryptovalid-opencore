@@ -17,7 +17,7 @@ and exports exactly the names of its `__all__`:
 | `verify_ledger(path, algo=None, tip=None, trusted_pubkey_hex=None, require_tip=False, tip_not_before=None, expect_ledger_id=None, trusted_pq_pubkey_b64=None) -> LedgerReceipt` | the reference check of a hash-chained ledger (SPEC §5) |
 | `LedgerReceipt` | `TypedDict` of the receipt of `verify_ledger` (`cryptovalid.receipts`) |
 | `canonical_payload(entry) -> bytes`, `hash_with(algo, payload) -> str` | canonical JSON of an entry and its hash (SPEC §3) |
-| `verify_pack(pack_dir, pq_pubkey_b64=None, signer_pubkey_hex=None, manifest_signer_hex=None, tsa_certs=None, tsa_crls=None, require_signature_domain=False) -> dict` | check of an evidence pack (SPEC §10; `tsa_certs`, the pinned TSA certificates, since SPEC v0.8; `tsa_crls`, the pinned CRLs of the TSA, since SPEC v0.10; `require_signature_domain`, admit only format 1.2, since SPEC v0.14 §22) |
+| `verify_pack(pack_dir, pq_pubkey_b64=None, signer_pubkey_hex=None, manifest_signer_hex=None, tsa_certs=None, tsa_crls=None, require_signature_domain=False, manifest_pq_signer_b64=None) -> dict` | check of an evidence pack (SPEC §10; `tsa_certs`, the pinned TSA certificates, since SPEC v0.8; `tsa_crls`, the pinned CRLs of the TSA, since SPEC v0.10; `require_signature_domain`, admit only formats 1.2 and 1.3, since SPEC v0.14 §22; `manifest_pq_signer_b64`, the ML-DSA-65 key of the manifest, since SPEC v0.24 §36) |
 | `verify_ledger_signatures(entries, expected_pubkey_hex=None, expected_pq_pubkey_b64=None, require_pq=False, expected_composite_pubkey_b64=None, require_composite=False) -> dict` | per-entry signatures, and the composite layer of SPEC §34 since 0.31.0 (needs the `sign` extra) |
 | `verify_note(note, vkeys) -> dict`, `parse_checkpoint(text) -> dict`, `NoteError` | C2SP signed notes and checkpoints (SPEC §13) |
 | `verify_inclusion(m, n, leaf_data, proof, root) -> bool`, `verify_consistency(m, n, proof, old_root, new_root) -> bool` | RFC 6962 proofs (SPEC §9) |
@@ -44,6 +44,12 @@ Before 1.0 the code of the core moves into the package and the flat core modules
   `python3 evidence_pack.py`, `python3 cryptovalid_tip.py`, `python3 conformance.py`.
 - **Exit status: `0` the evidence is valid for what could be checked here, `1` it is not, `2` usage error, `74` the
   receipt was not written whole or a required check could not be run.** These meanings do not change.
+- **Exit status `3`, since 0.35.0, only with `--strict-pq`:** every check holds, and the post-quantum outcome of the
+  receipt (`pq_outcome`, SPEC §37) is not `protected`. A program that does not pass the option never sees it.
+- **Announced change of a default (SPEC §37 rule 4).** 0.35.0 writes one line on stderr when a post-quantum layer is carried
+  and was not verified under a key the caller trusts (`pq_outcome: not_checked`), and exits 0 as 0.34.0 did. From the
+  first minor release that is neither before 0.37.0 nor before 2027-03-31 that case exits 3 without the option too. What to
+  do: give the ML-DSA key; or read `pq_outcome`; or accept 3 where today's exit 0 on such evidence is wanted.
 - An option is not removed or given another meaning without the deprecation period. New options and new
   sub-commands may be added in a minor release.
 - The wording of messages for people (stderr, help text) is not part of the API. What is written to stdout as JSON
@@ -56,7 +62,8 @@ Before 1.0 the code of the core moves into the package and the flat core modules
 - A closed vocabulary (a verdict, a `reason`) may gain a value in a minor release, announced in `CHANGELOG.md`; a
   value is not removed or redefined without the deprecation period.
 - The receipt of `verify_ledger` is declared key by key in `cryptovalid/receipts.py` and a test compares it with the
-  code that builds it. 0.27.0 adds `failure_classes` (present on a FAIL of a file that was read, zero entries
+  code that builds it. 0.35.0 adds `pq_outcome` (present when an entry carries a signature field or
+  the ledger has a tip; closed vocabulary `failed`, `not_checked`, `protected`, `partial`, `none`, SPEC §37). 0.27.0 adds `failure_classes` (present on a FAIL of a file that was read, zero entries
   included; absent on a PASS and on the FAILs of SPEC §5 step 0; its members are a closed vocabulary, SPEC §5 "Failure
   classes"). The other receipts are described in the specification (§10, §11, §13, §14) and typed as
   plain dictionaries until they are declared in the same way.

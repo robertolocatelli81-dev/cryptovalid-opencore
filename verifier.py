@@ -1743,6 +1743,7 @@ def _verify_ledger(path, algo, tip, trusted_pubkey_hex, require_tip, tip_not_bef
 
     # Signed chain tip (15/09/2026): the only way a SNAPSHOT verifier can see tail truncation / suffix rewrite.
     tip_check: Optional[Dict] = None
+    tip_doc: Optional[Dict] = None
     tip_file = tip if tip is not None else (path + ".tip.json" if os.path.exists(path + ".tip.json") else None)
     if tip_not_before is not None:
         # SPEC v0.9 §17 rule 2: the oldest acceptable tip is a requirement on a tip, which it makes required (until 0.25.0
@@ -1769,12 +1770,18 @@ def _verify_ledger(path, algo, tip, trusted_pubkey_hex, require_tip, tip_not_bef
         if require_tip:
             chain_integrity = False
             errors.append({"line": len(entries), "error": tip_check["error"]})
+        try:   # SPEC §37: read only to say whether it carries a post-quantum layer
+            import cryptovalid_tip as _tip
+            tip_doc = _tip.load_tip(tip_file)
+        except (OSError, ValueError, ImportError):
+            pass
     elif tip_file is not None:
         try:
             import cryptovalid_tip as _tip
             last = entries[-1].get("self_hash", "") if entries else _tip.GENESIS
             first = entries[0].get("self_hash", "") if entries else _tip.GENESIS
-            tip_check = _tip.check_tip(len(entries), last if isinstance(last, str) else "", _tip.load_tip(tip_file),
+            tip_doc = _tip.load_tip(tip_file)
+            tip_check = _tip.check_tip(len(entries), last if isinstance(last, str) else "", tip_doc,
                                        trusted_pubkey_hex, tip_not_before,
                                        first_self_hash=first if isinstance(first, str) else "",
                                        expect_ledger_id=expect_ledger_id,
@@ -1869,6 +1876,11 @@ def _verify_ledger(path, algo, tip, trusted_pubkey_hex, require_tip, tip_not_bef
                                                                                 "signature_composite", "signer_composite")))
     if signed_n:
         receipt["signatures_not_checked"] = signed_n
+    if signed_n or tip_file is not None or trusted_pq_pubkey_b64:   # SPEC §37 rule 1
+        carried = any(k in e for e in entries if isinstance(e, dict)
+                      for k in ("signature_pq", "signer_pq", "signature_composite", "signer_composite"))
+        receipt["pq_outcome"] = pq_outcome(["not_checked" if carried else None,
+                                            _tip_pq_layer(tip_doc, tip_check, bool(trusted_pq_pubkey_b64))])
 
     # Receipt-of-receipt: hash del receipt stesso (deterministico, escluso verified_utc)
     receipt_canonical = {k: v for k, v in receipt.items() if k != "verified_utc"}
@@ -1878,6 +1890,45 @@ def _verify_ledger(path, algo, tip, trusted_pubkey_hex, require_tip, tip_not_bef
     receipt["receipt_sha256"] = hashlib.sha256(receipt_payload).hexdigest()
     receipt["receipt_sha3_256"] = hashlib.sha3_256(receipt_payload).hexdigest()
     return receipt
+
+
+# SPEC v0.24 §37: the post-quantum outcome of a verification, a closed vocabulary
+PQ_OUTCOMES = ("failed", "not_checked", "protected", "partial", "none")
+EXIT_PQ = 3   # rule 3: every check holds, the post-quantum outcome is not the one --strict-pq asks for
+STRICT_PQ_HELP = ("exit 3 when the checks hold but the post-quantum outcome is not `protected`: a layer not checked under a "
+                  "trusted key, or none (SPEC §37)")
+
+
+def pq_outcome(layers) -> str:
+    """SPEC §37 rule 1: the outcome of a whole object from the one of each layer or part (None = nothing carried there)."""
+    seen = [x for x in layers if x is not None and x != "none"]
+    for worst in ("failed", "not_checked", "partial"):
+        if worst in seen:
+            return worst
+    return "protected" if seen else "none"
+
+
+def _tip_pq_layer(tip_doc, tip_check: Optional[Dict], pinned: bool) -> Optional[str]:
+    """SPEC §37: the outcome of the tip's ML-DSA-65 layer; None when there is no such layer and nobody asked for it."""
+    carried = isinstance(tip_doc, dict) and ("signature_pq_hex" in tip_doc or "log_pq_pubkey_b64" in tip_doc)
+    if tip_check is not None and tip_check.get("pq_protected") is True:
+        return "protected"
+    if not pinned:
+        return "not_checked" if carried else None
+    checked = "post-quantum" in str((tip_check or {}).get("error", ""))   # the ML-DSA check ran and refused
+    return "failed" if checked or not carried else "not_checked"
+
+
+def pq_exit(code: int, outcome: Optional[str], strict: bool) -> int:
+    """SPEC §37 rules 2 to 4: the exit of a command, and the line on stderr. Exit 0 of `not_checked` without --strict-pq
+    ends in the first minor release neither before 0.37.0 nor before 2027-03-31 (rule 4)."""
+    if outcome == "not_checked":
+        say("warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, "
+            "SPEC 37); give the key, or --strict-pq to exit 3\n")
+    if strict and code == 0 and outcome != "protected":
+        say(f"--strict-pq: the checks hold and the post-quantum outcome is {outcome or 'none: no signature is carried'}, not protected: exit {EXIT_PQ}\n")
+        return EXIT_PQ
+    return code
 
 
 DIST_NAME = "cryptovalid-opencore"
@@ -1963,6 +2014,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--require-tip", action="store_true", help="FAIL when no signed tip is available")
     parser.add_argument("--tip-not-before", default=None, action=_Once, help="refuse a tip dated before this ISO-8601 instant (rollback)")
     parser.add_argument("--expect-ledger-id", default=None, action=_Once, help="the chain identity (self_hash of entry 0) you expect: refuses another ledger's pair")
+    parser.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     args = parser.parse_args(argv)
     for flag in ("algo", "pubkey", "tip", "trusted_pubkey", "trusted_pq_pubkey", "tip_not_before", "expect_ledger_id"):
         v = getattr(args, flag, None)
@@ -1997,7 +2049,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         failed.append(why)
     if failed:
         return receipt_not_written("; ".join(failed))
-    return 0 if receipt.get("verdict") == "PASS" else 1
+    return pq_exit(0 if receipt.get("verdict") == "PASS" else 1, receipt.get("pq_outcome"), args.strict_pq)
 
 
 if __name__ == "__main__":  # pragma: no cover - entrypoint CLI (main() è coperto direttamente)

@@ -52,6 +52,7 @@ import re
 import stat
 import struct
 import sys
+import time
 from typing import Dict, List, Optional, Tuple
 try:   # 0.33.0: an Ed25519 key or R of small or mixed order is refused before the library's equation (SPEC §35)
     import ed25519_order as _edo
@@ -464,8 +465,12 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
     divergence, in the fail-closed direction); byte-identical repeated lines count once. Two DIFFERENT trusted keys
     with the same (name, id) are an error (ambiguous, as in Go); at most 100 lines.
     Returns {stato: OK | NON_VALIDA | NON_VERIFICATA, text, verified: [{name, type, timestamp? | timestamp_ms?}] (one entry per
-    distinct verified line, so a witness may appear twice with two timestamps), ignored: n, ignored_vkeys: n, motivo}."""
-    out = {"stato": "NON_VALIDA", "text": None, "verified": [], "ignored": 0, "ignored_vkeys": 0, "motivo": None}
+    distinct verified line, so a witness may appear twice with two timestamps), ignored: n, ignored_vkeys: n, motivo,
+    pq_outcome}. `pq_outcome` (SPEC §37): `protected` when a trusted ML-DSA-44 line verified, `not_checked` when the note
+    carries one that no trusted key could check, `none` without any. `vkeys` is the set of keys admitted, not a list of
+    lines required: a trusted ML-DSA-44 key whose line is not there gives `none`."""
+    out = {"stato": "NON_VALIDA", "text": None, "verified": [], "ignored": 0, "ignored_vkeys": 0, "motivo": None,
+           "pq_outcome": "none"}
     known = {}
     for v in vkeys:
         name, kid, typ, pub = parse_vkey(v, strict=False)
@@ -479,6 +484,8 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
     except NoteError as e:
         out["motivo"] = str(e); return out
     out["text"] = text
+    if any(len(raw) == 4 + 8 + MLDSA44_SIG for _n, raw in sigs):   # the length of a type 0x06 line, and of no other type
+        out["pq_outcome"] = "not_checked"
     _, EdPub, InvalidSignature = _ed()
     if EdPub is None:
         out.update(stato="NON_VERIFICATA", motivo="no Ed25519 implementation (`cryptography` missing)"); return out
@@ -550,6 +557,8 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
                 EdPub.from_public_bytes(pub).verify(body[8:], msg)
                 out["verified"].append({"name": name, "type": typ, "timestamp": ts})
         except (InvalidSignature, ValueError, NoteError):
+            if typ == TYPE_MLDSA44:
+                out["pq_outcome"] = "failed"
             out.update(stato="NON_VALIDA", verified=[], motivo=f"signature from known key {name} does not verify"); return out
     if unverifiable:                     # an ML-DSA-44 line of a trusted key that this process cannot check
         out.update(stato="NON_VERIFICATA", motivo="a trusted ML-DSA-44 line cannot be verified here (`cryptography` without `mldsa`)")
@@ -557,6 +566,8 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
     if not out["verified"]:
         out["motivo"] = "no signature from a known key"; return out
     out["stato"] = "OK"
+    if any(v["type"] == TYPE_MLDSA44 for v in out["verified"]):
+        out["pq_outcome"] = "protected"
     return out
 
 
@@ -594,9 +605,9 @@ def verify_consistency_b64(old_size: int, old_root: bytes, new_size: int, new_ro
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
+    from verifier import STRICT_PQ_HELP, pq_exit, os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
+    from opencore.verifier import STRICT_PQ_HELP, pq_exit, os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
 
 
 @receipt_cli
@@ -609,10 +620,13 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
     s = sub.add_parser("sign", help="write the signed checkpoint note of a ledger")
     s.add_argument("ledger"); s.add_argument("--origin", required=True); s.add_argument("--key", required=True, help="hex seed file (signer.py keygen)")
     s.add_argument("--out", required=True); s.add_argument("--name", help="signer key name when it differs from the origin (default: the origin)")
+    s.add_argument("--mldsa44-key", help="hex seed file of the log's own ML-DSA-44 key: a cosignature line of type 0x06 is added "
+                                         "beside the Ed25519 one (SPEC §36; its vkey: vkey --mldsa44)")
     v = sub.add_parser("verify", help="verify a note against vkeys", **own)
     v.add_argument("note", help="the signed note (a regular file of at most 1 MiB), e.g. a log's checkpoint")
     v.add_argument("--vkey", action="append", required=True,
                    help="a trusted verifier key <name>+<hex id>+<base64> (repeatable; vkey-rfc6962 prints a static CT log's)")
+    v.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     k = sub.add_parser("vkey", help="print the vkey of a key file"); k.add_argument("--key", required=True); k.add_argument("--name", required=True)
     k.add_argument("--cosigner", action="store_true", help="type 0x04 (cosignature/v1) instead of 0x01")
     k.add_argument("--mldsa44", action="store_true", help="type 0x06 (ML-DSA-44 cosignature/v1) from the same 32-byte seed file")
@@ -623,6 +637,7 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
                        **own)
     t.add_argument("directory", help="holds tile/... (and checkpoint, unless --checkpoint names another file)")
     t.add_argument("--vkey", action="append", required=True, help="a trusted key of the checkpoint (repeatable)")
+    t.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     t.add_argument("--profile", required=True, choices=("static-ct-api", "tlog-tiles"))
     t.add_argument("--checkpoint", help="the checkpoint note (default: <directory>/checkpoint)")
     t.add_argument("--no-entries", action="store_true", help="check the hash tiles only, not the data tiles / entry bundles")
@@ -644,7 +659,7 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
             out["tiles"] = tr
             out["stato"] = tr["stato"]
         emit(json.dumps(out, ensure_ascii=False))
-        return 0 if out["stato"] == "OK" else 1
+        return pq_exit(0 if out["stato"] == "OK" else 1, r["pq_outcome"], a.strict_pq)
     if a.cmd == "vkey-rfc6962":
         try:
             der = b64decode_strict(a.key_b64)
@@ -660,7 +675,15 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
     if a.cmd == "sign":
         try:
             text, _ = ledger_checkpoint(a.ledger, a.origin)
-            note = sign_note(text, a.name or a.origin, load_seed_hex(a.key))
+            name, seed = a.name or a.origin, load_seed_hex(a.key)
+            note = sign_note(text, name, seed)
+            if a.mldsa44_key:   # SPEC §36 rule 4: the log is a cosigner of its own checkpoint, and checks what it signed
+                pq_seed = load_seed_hex(a.mldsa44_key)
+                note = cosign_v1_mldsa44(note, name, pq_seed, int(time.time()))
+                r = verify_note(note, [vkey(name, TYPE_ED25519, pubkey_from_seed(seed)),
+                                       vkey(name, TYPE_MLDSA44, mldsa44_pubkey_from_seed(pq_seed))])
+                if (r["stato"], r["pq_outcome"]) != ("OK", "protected"):
+                    raise NoteError(f"the note just signed does not verify: {r['motivo']}")
             write_output(a.out, note)   # 0.20.3: the note whole at --out (temporary + rename), or exit 74
         except OutputNotWritten:
             raise
@@ -674,7 +697,7 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
         except (NoteError, OSError) as e:   # a malformed vkey or an unreadable file is the caller's error: JSON, exit 2
             emit(json.dumps({"stato": "ERRORE", "motivo": os_error_text(e)}, ensure_ascii=False)); return 2
         emit(json.dumps({k: (v if k != "text" else None) for k, v in r.items()}, ensure_ascii=False))
-        return 0 if r["stato"] == "OK" else 1
+        return pq_exit(0 if r["stato"] == "OK" else 1, r["pq_outcome"], a.strict_pq)
     try:
         seed = load_seed_hex(a.key)
         if a.mldsa44:

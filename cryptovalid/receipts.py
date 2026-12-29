@@ -41,6 +41,7 @@ class LedgerReceipt(_LedgerReceiptAlways, total=False):
     tip: Optional[Dict[str, Any]]     # None: no signed chain tip was checked
     scope: Dict[str, Any]             # what the verdict proves and does not prove
     signatures_not_checked: int       # present only when entries carry a signature layer
+    pq_outcome: str                   # 0.35.0, SPEC §37: with a signature layer or a tip; failed | not_checked | protected | partial | none
     failure_classes: Dict[str, Any]   # 0.27.0, on a FAIL of a file that was read (zero entries too): SPEC §5 "Failure classes"
     receipt_sha256: str
     receipt_sha3_256: str

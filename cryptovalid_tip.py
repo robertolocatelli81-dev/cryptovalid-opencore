@@ -386,9 +386,9 @@ TIP_UNREADABLE_OBJECT = "tip_unreadable: not a JSON object"
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, write_output, read_seed, read_pq_key
+    from verifier import STRICT_PQ_HELP, _tip_pq_layer, pq_exit, os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, write_output, read_seed, read_pq_key
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, write_output, read_seed, read_pq_key
+    from opencore.verifier import STRICT_PQ_HELP, _tip_pq_layer, pq_exit, os_error_text, check_ledger_id_arg, emit, _Once, Parser, receipt_cli, write_output, read_seed, read_pq_key
 
 
 @receipt_cli
@@ -405,6 +405,7 @@ def main(argv=None) -> int:
     c.add_argument("ledger"); c.add_argument("--tip", action=_Once); c.add_argument("--trusted-pubkey", action=_Once)
     c.add_argument("--not-before", action=_Once); c.add_argument("--expect-ledger-id", action=_Once)
     c.add_argument("--trusted-pq-pubkey", action=_Once, help="ML-DSA-65 log key (base64) the tip must ALSO be signed with (FAIL if missing/invalid)")
+    c.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     a = p.parse_args(argv)
     if a.cmd == "sign":
         from signer import pq_backend_from_args
@@ -433,8 +434,9 @@ def main(argv=None) -> int:
                   first_self_hash=t["ledger_id"], expect_ledger_id=a.expect_ledger_id,
                   trusted_pq_pubkey_b64=a.trusted_pq_pubkey)
     r["note"] = "the CHAIN is not verified by this command (fields are read as written): use verifier.py --trusted-pubkey"
+    r["pq_outcome"] = _tip_pq_layer(tip, r, bool(a.trusted_pq_pubkey)) or "none"   # SPEC §37
     emit(json.dumps(r, indent=1))
-    return 0 if (r["ok"] and r.get("trusted")) else 1
+    return pq_exit(0 if (r["ok"] and r.get("trusted")) else 1, r["pq_outcome"], a.strict_pq)
 
 
 if __name__ == "__main__":

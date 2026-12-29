@@ -1,0 +1,540 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""SPEC v0.24 §36 (ML-DSA beside Ed25519 on every signature this package makes) and §37 (the post-quantum outcome).
+
+Every refusal is asserted by its reason, every layer is taken off alone and together with others, and what 0.34.0 wrote is
+verified as before."""
+import base64, contextlib, copy, io, itertools, json, os, shutil, sys, tempfile, unittest, unittest.mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import cryptovalid_checkpoint as C
+import cryptovalid_ingest as I
+import cryptovalid_tip as T
+import evidence_pack as EP
+import signer
+import verifier as V
+import verify_evidence as VE
+
+HAVE_PQ = signer._mldsa() is not None
+if os.environ.get("CV_REQUIRE_CRYPTO") == "1" and not HAVE_PQ:
+    raise SystemExit("CV_REQUIRE_CRYPTO=1 but `cryptography` has no ML-DSA: the cases that need it would be skipped")
+NEEDS_PQ = unittest.skipUnless(HAVE_PQ, "needs `cryptography` >= 48 (ML-DSA)")
+from test_evidence_pack import _make_ledger
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write(path, doc):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        json.dump(doc, f)
+
+
+def run(main, *argv):
+    """(exit, stdout as JSON or None, stderr) of a command line"""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = main(list(argv))
+        except SystemExit as e:
+            code = e.code
+    try:
+        doc = json.loads(out.getvalue())
+    except ValueError:
+        doc = None
+    return code, doc, err.getvalue()
+
+
+class Keys(unittest.TestCase):
+    """two key pairs of each kind, a plain ledger and one signed with both algorithms"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tempfile.mkdtemp()
+        cls.ed, cls.ed2, cls.pq, cls.pq2 = (os.path.join(cls.root, n) for n in ("ed", "ed2", "pq", "pq2"))
+        cls.ed_pk, cls.ed2_pk = (signer.keygen(k)["public_key_hex"] for k in (cls.ed, cls.ed2))
+        cls.pq_pk, cls.pq2_pk = (signer.keygen_pq(k)["public_key_b64"] for k in (cls.pq, cls.pq2))
+        cls.plain, cls.edonly, cls.hybrid = (os.path.join(cls.root, n) for n in ("plain.jsonl", "ed.jsonl", "hybrid.jsonl"))
+        _make_ledger(cls.plain)
+        signer.sign_ledger(cls.plain, cls.edonly, cls.ed)
+        signer.sign_ledger(cls.plain, cls.hybrid, cls.ed, pq_keyfile=cls.pq)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+
+@NEEDS_PQ
+class TestLedgerOutcome(Keys):
+    def test_outcome_of_signer_verify(self):
+        cases = [((self.hybrid, None, None), True, "not_checked"), ((self.hybrid, self.ed_pk, None), True, "not_checked"),
+                 ((self.hybrid, self.ed_pk, self.pq_pk), True, "protected"), ((self.hybrid, self.ed_pk, self.pq2_pk), False, "failed"),
+                 ((self.edonly, self.ed_pk, None), True, "none"), ((self.edonly, self.ed_pk, self.pq_pk), False, "failed")]
+        for args, ok, outcome in cases:
+            r = signer.verify_file(*args)
+            self.assertEqual((r["ok"], r["pq_outcome"]), (ok, outcome), args)
+
+    def test_layer_taken_off_one_entry_or_all(self):
+        with open(self.hybrid, encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f]
+        fields = ("signature_pq", "signer_pq")
+        for lines in ((0,), (1,), (0, 1)):
+            for names in (fields[:1], fields[1:], fields):
+                es = copy.deepcopy(rows)
+                for i in lines:
+                    for n in names:
+                        es[i].pop(n)
+                p = os.path.join(self.d, "x.jsonl")
+                with open(p, "w", encoding="utf-8", newline="") as f:
+                    f.write("".join(json.dumps(e) + "\n" for e in es))
+                pinned, free = signer.verify_file(p, self.ed_pk, self.pq_pk), signer.verify_file(p, self.ed_pk)
+                self.assertEqual((pinned["ok"], pinned["pq_outcome"]), (False, "failed"), (lines, names))
+                want = "failed" if len(names) == 1 else ("none" if len(lines) == 2 else "not_checked")
+                self.assertEqual(free["pq_outcome"], want, (lines, names))
+
+    def test_an_empty_or_null_layer_is_broken_not_absent(self):
+        with open(self.hybrid, encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f]
+        for v in (None, "", 0, False, []):
+            es = copy.deepcopy(rows)
+            for e in es:
+                e["signature_pq"] = e["signer_pq"] = v
+            p = os.path.join(self.d, "x.jsonl")
+            with open(p, "w", encoding="utf-8", newline="") as f:
+                f.write("".join(json.dumps(e) + "\n" for e in es))
+            r = signer.verify_file(p, self.ed_pk)
+            self.assertEqual((r["ok"], r["pq_outcome"]), (False, "failed"), repr(v))
+
+    def test_exit_and_warning(self):
+        base = ("verify", self.hybrid, "--pubkey", self.ed_pk)
+        code, doc, err = run(signer.main, *base)
+        self.assertEqual((code, doc["ok"], doc["pq_outcome"]), (0, True, "not_checked"))
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertTrue(err.startswith("warning: post-quantum layer not checked"), err)
+        self.assertTrue(err.isascii())
+        code, _, err = run(signer.main, *base, "--strict-pq")
+        self.assertEqual((code, "exit 3" in err), (V.EXIT_PQ, True))
+        self.assertEqual(V.EXIT_PQ, 3)
+        code, doc, err = run(signer.main, *base, "--pq-pubkey", self.pq_pk, "--strict-pq")
+        self.assertEqual((code, doc["pq_outcome"], err), (0, "protected", ""))
+        code, doc, err = run(signer.main, "verify", self.edonly, "--pubkey", self.ed_pk)
+        self.assertEqual((code, doc["pq_outcome"], err), (0, "none", ""))
+        self.assertEqual(run(signer.main, "verify", self.edonly, "--pubkey", self.ed_pk, "--strict-pq")[0], 3)
+        # a FAIL stays 1, whatever the option asks
+        self.assertEqual(run(signer.main, "verify", self.hybrid, "--pubkey", self.ed2_pk, "--strict-pq")[0], 1)
+
+    def test_verifier_receipt(self):
+        self.assertNotIn("pq_outcome", V.verify_ledger(self.plain))   # rule 1: an unsigned ledger, the receipt of v0.23
+        self.assertEqual(V.verify_ledger(self.edonly)["pq_outcome"], "none")
+        self.assertEqual(V.verify_ledger(self.hybrid)["pq_outcome"], "not_checked")
+        for led, code in ((self.plain, 3), (self.hybrid, 3)):
+            self.assertEqual(run(V.main, led)[0], 0)
+            self.assertEqual(run(V.main, led, "--strict-pq")[0], code)
+
+    def test_tip_outcome(self):
+        led = os.path.join(self.d, "l.jsonl"); shutil.copy(self.plain, led)
+        T.sign_tip(led, self.ed, pq_keyfile=self.pq)
+        tp = T.tip_path_for(led)
+        def outcome(**k):
+            r = V.verify_ledger(led, tip=tp, trusted_pubkey_hex=self.ed_pk, **k)
+            return r["verdict"], r["pq_outcome"]
+        self.assertEqual(outcome(), ("PASS", "not_checked"))
+        self.assertEqual(outcome(trusted_pq_pubkey_b64=self.pq_pk), ("PASS", "protected"))
+        self.assertEqual(outcome(trusted_pq_pubkey_b64=self.pq2_pk)[1], "failed")
+        code, doc, _ = run(T.main, "check", led, "--trusted-pubkey", self.ed_pk, "--strict-pq")
+        self.assertEqual((code, doc["pq_outcome"]), (3, "not_checked"))
+        code, doc, _ = run(T.main, "check", led, "--trusted-pubkey", self.ed_pk, "--trusted-pq-pubkey", self.pq_pk, "--strict-pq")
+        self.assertEqual((code, doc["pq_outcome"]), (0, "protected"))
+        T.sign_tip(led, self.ed)          # the layer is off
+        self.assertEqual(outcome(), ("PASS", "none"))
+        self.assertEqual(outcome(trusted_pq_pubkey_b64=self.pq_pk), ("FAIL", "failed"))
+        # two layers: an entry layer that this command cannot check keeps a protected tip from speaking for the whole
+        led2 = os.path.join(self.d, "h.jsonl"); shutil.copy(self.hybrid, led2)
+        T.sign_tip(led2, self.ed, pq_keyfile=self.pq)
+        r = V.verify_ledger(led2, tip=T.tip_path_for(led2), trusted_pubkey_hex=self.ed_pk, trusted_pq_pubkey_b64=self.pq_pk)
+        self.assertEqual((r["verdict"], r["pq_outcome"]), ("PASS", "not_checked"))
+
+
+@NEEDS_PQ
+class TestPack13(Keys):
+    def build(self, ledgers=None, name="pack", pq=True, sign=True):
+        p = os.path.join(self.d, name)
+        EP.build_pack(ledgers or [self.plain], p, sign_key=self.ed if sign else None,
+                      pq_signer=signer.FilePQBackend(self.pq) if pq else None)
+        return p, os.path.join(p, "MANIFEST.json")
+
+    def redigest(self, m):
+        out = {"manifest_digest_sha256", "rfc3161_timestamp", "manifest_signature", "manifest_pq_signature"}
+        m["manifest_digest_sha256"] = EP.hashlib.sha256(EP._canon({k: v for k, v in m.items() if k not in out})).hexdigest()
+
+    def resign(self, m, ed=None, pq=None):
+        """what an attacker who holds those keys can do: a consistent manifest signed again"""
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.redigest(m)
+        msg = EP.manifest_signed_message(m["pack_format"], m["manifest_digest_sha256"])
+        if ed:
+            with open(ed, encoding="utf-8") as f:
+                m["manifest_signature"] = base64.b64encode(
+                    Ed25519PrivateKey.from_private_bytes(bytes.fromhex(f.read().strip())).sign(msg)).decode()
+        if pq:
+            m["manifest_pq_signature"] = base64.b64encode(signer.FilePQBackend(pq).sign(msg)).decode()
+
+    def test_without_a_pq_key_the_pack_is_of_format_1_2(self):
+        p, mp = self.build(pq=False)
+        m = read(mp)
+        self.assertEqual(m["pack_format"], "cryptovalid-evidence-pack/1.2")
+        self.assertEqual([k for k in m if "pq" in k], [])
+        r = EP.verify_pack(p, manifest_signer_hex=self.ed_pk)
+        self.assertEqual((r["valid"], r["pq_outcome"]), (True, "none"))
+
+    def test_hybrid_pack(self):
+        p, mp = self.build()
+        m = read(mp)
+        self.assertEqual((m["pack_format"], m["manifest_signer"], m["manifest_pq_signer"]),
+                         ("cryptovalid-evidence-pack/1.3", self.ed_pk, self.pq_pk))
+        pins = {"manifest_signer_hex": self.ed_pk, "manifest_pq_signer_b64": self.pq_pk}
+        r = EP.verify_pack(p, **pins)
+        self.assertEqual((r["valid"], r["pq_outcome"], r["states"]["producer_signature"]["state"]), (True, "protected", "verified"))
+        r = EP.verify_pack(p, manifest_signer_hex=self.ed_pk)
+        self.assertEqual((r["valid"], r["pq_outcome"], r["states"]["producer_signature"]["reasons"][-1]), (True, "not_checked", "self_asserted"))
+        self.assertTrue(EP.verify_pack(p, require_signature_domain=True)["valid"])
+        r = EP.verify_pack(p, manifest_signer_hex=self.ed_pk, manifest_pq_signer_b64=self.pq2_pk)
+        self.assertEqual((r["valid"], r["pq_outcome"], r["states"]["producer_signature"]["reasons"][-1]), (False, "failed", "key_unresolved"))
+
+    def test_every_member_taken_off_alone_and_in_pairs(self):
+        p, mp = self.build()
+        good = read(mp)
+        names = ("manifest_signer", "manifest_signature", "manifest_pq_signer", "manifest_pq_signature")
+        for n in range(1, 5):
+            for off in itertools.combinations(names, n):
+                m = {k: v for k, v in good.items() if k not in off}
+                self.redigest(m)
+                write(mp, m)
+                r = EP.verify_pack(p)
+                self.assertEqual((r["valid"], r["refusal_class"]), (False, "malformed"), off)
+                self.assertIn("manifest_missing_member", r["error"])
+
+    def test_downgrade_to_1_2_is_seen_by_the_ed25519_layer(self):
+        p, mp = self.build()
+        m = read(mp)
+        del m["manifest_pq_signer"], m["manifest_pq_signature"]
+        m["pack_format"] = EP.PACK_FORMAT
+        out = {"manifest_digest_sha256", "rfc3161_timestamp", "manifest_signature", "manifest_signer"}
+        m["manifest_digest_sha256"] = EP.hashlib.sha256(EP._canon({k: v for k, v in m.items() if k not in out})).hexdigest()
+        write(mp, m)
+        r = EP.verify_pack(p, manifest_signer_hex=self.ed_pk)
+        self.assertEqual((r["valid"], r["manifest_ok"], r["states"]["producer_signature"]["reasons"][-1]), (False, True, "signature_invalid"))
+
+    def test_who_breaks_ed25519_is_stopped_by_the_pinned_ml_dsa_key(self):
+        """the case the layer exists for: the Ed25519 key is the attacker's, the ML-DSA key is not"""
+        both = {"manifest_signer_hex": self.ed_pk, "manifest_pq_signer_b64": self.pq_pk}
+        p, mp = self.build(pq=False)                             # signed again as 1.2, no layer
+        r = EP.verify_pack(p, **both)
+        self.assertEqual((r["valid"], r["pq_outcome"], r["states"]["producer_signature"]["reasons"][-1]), (False, "failed", "not_present"))
+        p, mp = self.build(name="b")
+        m = read(mp); m["subject"] = "forged"; self.resign(m, ed=self.ed); write(mp, m)       # the old ML-DSA signature
+        r = EP.verify_pack(p, **both)
+        self.assertEqual((r["valid"], r["pq_outcome"], r["states"]["producer_signature"]["reasons"][-1]), (False, "failed", "signature_invalid"))
+        self.assertEqual(EP.verify_pack(p)["pq_outcome"], "failed")                          # and without any pin
+        self.assertFalse(EP.verify_pack(p)["valid"])
+        m["manifest_pq_signer"] = self.pq2_pk; self.resign(m, ed=self.ed, pq=self.pq2); write(mp, m)   # the attacker's own
+        r = EP.verify_pack(p, **both)
+        self.assertEqual((r["valid"], r["pq_outcome"], r["states"]["producer_signature"]["reasons"][-1]), (False, "failed", "key_unresolved"))
+        m["manifest_pq_signer"] = self.pq_pk; m["subject"] = ""; self.resign(m, ed=self.ed, pq=self.pq); write(mp, m)   # control
+        self.assertTrue(EP.verify_pack(p, **both)["valid"])
+
+    def test_member_forms_are_closed(self):
+        p, mp = self.build()
+        good = read(mp)
+        bad = {"manifest_signer": (None, 1, "", self.ed_pk.upper(), self.ed_pk[:-1]),
+               "manifest_signature": (None, "", good["manifest_signature"][:-4], good["manifest_signature"] + "\n"),
+               "manifest_pq_signer": (None, 1, [], "", self.pq_pk[:-4], self.pq_pk + "\n", " " + self.pq_pk),
+               "manifest_pq_signature": (None, 1, {}, "", good["manifest_pq_signature"][:-4], good["manifest_pq_signature"] + "=")}
+        for k, values in bad.items():
+            for v in values:
+                m = dict(good, **{k: v}); self.redigest(m); write(mp, m)
+                r = EP.verify_pack(p)
+                self.assertEqual((r["valid"], r["refusal_class"]), (False, "malformed"), (k, v))
+        write(mp, dict(good, manifest_pq_extra="x"))
+        self.assertEqual(EP.verify_pack(p)["refusal_class"], "unknown_member")
+        m = read(self.build(name="old", pq=False)[1])
+        for k in ("manifest_pq_signer", "manifest_pq_signature"):    # the new members do not exist in 1.2
+            old = os.path.join(self.d, "old", "MANIFEST.json")
+            write(old, dict(m, **{k: good[k]}))
+            self.assertEqual(EP.verify_pack(os.path.dirname(old))["refusal_class"], "unknown_member")
+
+    def test_the_layer_of_the_ledgers_speaks_for_the_ledgers_only(self):
+        p, _ = self.build([self.hybrid, self.plain], pq=False)
+        self.assertEqual(EP.verify_pack(p)["pq_outcome"], "not_checked")
+        p, _ = self.build([self.hybrid], name="one", pq=False)
+        pins = {"pq_pubkey_b64": self.pq_pk, "signer_pubkey_hex": self.ed_pk, "manifest_signer_hex": self.ed_pk}
+        r = EP.verify_pack(p, **pins)
+        self.assertEqual((r["valid"], r["pq_outcome"]), (True, "partial"))
+        p, _ = self.build([self.hybrid], name="two")
+        self.assertEqual(EP.verify_pack(p, manifest_signer_hex=self.ed_pk, manifest_pq_signer_b64=self.pq_pk)["pq_outcome"], "not_checked")
+        r = EP.verify_pack(p, manifest_pq_signer_b64=self.pq_pk, **pins)
+        self.assertEqual((r["valid"], r["pq_outcome"]), (True, "protected"))
+        p, _ = self.build([self.edonly], name="three", pq=False)
+        r = EP.verify_pack(p, **pins)
+        self.assertEqual((r["valid"], r["pq_outcome"]), (False, "failed"))
+
+    def test_usage(self):
+        with self.assertRaisesRegex(ValueError, "needs sign_key"):
+            EP.build_pack([self.plain], os.path.join(self.d, "x"), pq_signer=signer.FilePQBackend(self.pq))
+        p, _ = self.build()
+        for k, msg in (({"manifest_pq_signer_b64": self.pq_pk}, "needs manifest_signer_hex"), ({"manifest_pq_signer_b64": ""}, "empty"),
+                       ({"manifest_signer_hex": self.ed_pk, "manifest_pq_signer_b64": "AAAA"}, "1952-byte")):
+            with self.assertRaisesRegex(ValueError, msg):
+                EP.verify_pack(p, **k)
+
+    def test_the_builder_checks_its_own_signature(self):
+        class Wrong:                                     # a KMS alias re-pointed between the two calls
+            public_key_b64 = self.pq2_pk
+            sign = staticmethod(signer.FilePQBackend(self.pq).sign)
+        with self.assertRaisesRegex(RuntimeError, "does not verify under the key"):
+            EP.build_pack([self.plain], os.path.join(self.d, "x"), sign_key=self.ed, pq_signer=Wrong)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "x", "MANIFEST.json")))
+
+    def test_command_line(self):
+        p = os.path.join(self.d, "cli")
+        code, _, err = run(EP.main, "build", p, self.plain, "--pq-sign-key", self.pq)
+        self.assertEqual((code, "need --sign-key" in err), (2, True), err)
+        code, _, err = run(EP.main, "build", p, self.plain, "--sign-key", self.ed, "--pq-sign-key", self.pq)
+        self.assertEqual(code, 0, err)
+        code, doc, err = run(EP.main, "verify", p)
+        self.assertEqual((code, doc["pq_outcome"], err.startswith("warning: post-quantum layer not checked")), (0, "not_checked", True))
+        self.assertEqual(run(EP.main, "verify", p, "--strict-pq")[0], 3)
+        pins = ("--manifest-signer", self.ed_pk, "--manifest-pq-signer", self.pq_pk)
+        self.assertEqual(run(EP.main, "verify", p, *pins, "--strict-pq")[::2], (0, ""))
+        self.assertEqual(run(EP.main, "verify", p, *pins[2:])[0], 2)
+        self.assertEqual(run(EP.main, "verify", p, *pins[:3], "AAAA")[0], 2)
+        self.assertEqual(run(EP.main, "verify", p, "--pq-pubkey", self.pq_pk)[0], 2)
+
+
+class _Ed:                                     # the interface of cryptovalid_kms backends
+    def __init__(self, path):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        with open(path, encoding="utf-8") as f:
+            self._sk = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(f.read().strip()))
+
+    def sign(self, message):
+        return self._sk.sign(message)
+
+    def public_key_hex(self):
+        return self._sk.public_key().public_bytes_raw().hex()
+
+
+@NEEDS_PQ
+class TestArchive3(Keys):
+    def archive(self, name="a", pq=True, seal=True, **k):
+        d = os.path.join(self.d, name)
+        ing = I.Ingestor(d, batch_size=1, fsync=False, backend=_Ed(self.ed),
+                         pq_backend=signer.FilePQBackend(self.pq) if pq else None, **k)
+        for n in range(2):
+            ing.append({"n": n}); ing.seal()
+        if not seal:
+            ing.append({"n": 9})
+        ing.close(seal=False)
+        self.docs = {n: os.path.join(d, f) for n, f in
+                     (("s0", "ledger-000000.jsonl.sth.json"), ("s1", "ledger-000001.jsonl.sth.json"), ("head", "ledger.head.json"))}
+        return d
+
+    def verify(self, d, **k):
+        r = I.verify_archive(d, expected_pubkey_hex=self.ed_pk, **k)
+        return r["ok"], r["pq_outcome"], [f["reason"] for f in r["failures"]]
+
+    def both(self, d):
+        return self.verify(d, expected_pq_pubkey_b64=self.pq_pk)
+
+    def resign(self, docs, pq=None):
+        """the attacker holds the Ed25519 key: every document linked and signed again, the ML-DSA-65 layer with `pq` or off"""
+        prev = I.GENESIS_PREV
+        for n in ("s0", "s1", "head"):
+            doc = docs[n]
+            doc["last_sth_sha256" if n == "head" else "prev_sth_sha256"] = prev
+            for m in ("signature", "signer", "signature_pq", "signer_pq", "sig_domain"):
+                doc.pop(m, None)
+            dom = (I.HEAD_SIG_DOMAIN, I.HEAD_SIG_DOMAIN_3) if n == "head" else (I.STH_SIG_DOMAIN, I.STH_SIG_DOMAIN_3)
+            I._sign_document(doc, _Ed(self.ed), pq, *dom)
+            prev = I._sth_canonical_hash(doc)
+            write(self.docs[n], doc)
+
+    def test_hybrid_archive(self):
+        d = self.archive()
+        for p in self.docs.values():
+            doc = read(p)
+            self.assertEqual((doc["sig_domain"][-2:], doc["signer"], doc["signer_pq"]), ("/3", self.ed_pk, self.pq_pk))
+        self.assertEqual(self.both(d), (True, "protected", []))
+        self.assertEqual(self.verify(d), (True, "not_checked", []))
+        self.assertEqual(self.verify(d, expected_pq_pubkey_b64=[self.pq2_pk, self.pq_pk]), (True, "protected", []))
+        self.assertEqual(self.verify(d, expected_pq_pubkey_b64=self.pq2_pk)[:2], (False, "failed"))
+        self.assertTrue(self.verify(d, require_signature_domain=True)[0])
+
+    def test_without_a_pq_key_nothing_changes(self):
+        d = self.archive(pq=False)
+        self.assertEqual({read(p)["sig_domain"] for p in self.docs.values()}, {"cryptovalid-sth/2", "cryptovalid-head/2"})
+        self.assertEqual(self.verify(d), (True, "none", []))
+        self.assertEqual(self.both(d), (False, "failed", ["sth_pq_missing", "sth_pq_missing", "head_pq_missing"]))
+
+    def test_an_archive_continued_with_a_pq_key(self):
+        d = self.archive(pq=False)
+        ing = I.Ingestor(d, batch_size=1, fsync=False, backend=_Ed(self.ed), pq_backend=signer.FilePQBackend(self.pq))
+        ing.append({"n": 3}); ing.close()
+        self.assertEqual(self.verify(d), (True, "not_checked", []))
+        self.assertEqual(self.both(d), (False, "failed", ["sth_pq_missing", "sth_pq_missing"]))
+
+    def test_unsealed_entries_are_outside_the_layer(self):
+        self.assertEqual(self.both(self.archive(seal=False)), (True, "partial", []))
+
+    def test_members_taken_off_alone_and_in_pairs(self):
+        d = self.archive()
+        names = ("signature", "signer", "signature_pq", "signer_pq", "sig_domain")
+        for which in self.docs:
+            good = read(self.docs[which])
+            kind = "head" if which == "head" else "sth"
+            for n in range(1, 6):
+                for off in itertools.combinations(names, n):
+                    write(self.docs[which], {k: v for k, v in good.items() if k not in off})
+                    self.assertFalse(self.verify(d)[0], (which, off))
+                    ok, outcome, why = self.both(d)
+                    self.assertEqual((ok, outcome), (False, "failed"), (which, off))
+                    want = "pq_missing" if "sig_domain" in off else (
+                        "pq_layer_malformed" if set(off) & {"signature", "signature_pq", "signer_pq"} else None)
+                    self.assertTrue(want is None or f"{kind}_{want}" in why, (which, off, why))
+            write(self.docs[which], good)
+        self.assertEqual(self.both(d), (True, "protected", []))
+
+    def test_forms_are_closed(self):
+        d = self.archive()
+        for which, member in itertools.product(("s1", "head"), ("signature_pq", "signer_pq")):
+            good = read(self.docs[which])
+            for v in (None, 1, "", [], {}, good[member][:-4], good[member] + "\n"):
+                write(self.docs[which], dict(good, **{member: v}))
+                ok, outcome, why = self.verify(d)
+                self.assertEqual((ok, outcome), (False, "failed"), (which, member, v))
+                self.assertIn(("head" if which == "head" else "sth") + "_pq_layer_malformed", why)
+            write(self.docs[which], good)
+        d = self.archive("old", pq=False)          # the members of /3 are unknown in /2
+        doc = read(self.docs["head"]); write(self.docs["head"], dict(doc, signature_pq=good["signature_pq"]))
+        self.assertIn("head_unknown_member:signature_pq", self.verify(d)[2])
+
+    def test_who_breaks_ed25519_is_stopped_by_the_pinned_ml_dsa_key(self):
+        d = self.archive()
+        good = {n: read(p) for n, p in self.docs.items()}
+        self.resign(copy.deepcopy(good))                                            # as /2, the layer off
+        self.assertEqual(self.verify(d), (True, "none", []))                       # only the Ed25519 key: the limit, declared
+        self.assertEqual(self.both(d), (False, "failed", ["sth_pq_missing", "sth_pq_missing", "head_pq_missing"]))
+        self.resign(copy.deepcopy(good), signer.FilePQBackend(self.pq2))            # the attacker's own ML-DSA key
+        self.assertEqual(self.both(d), (False, "failed", ["sth_pq_signer_mismatch", "sth_pq_signer_mismatch", "head_pq_signer_mismatch"]))
+        docs = copy.deepcopy(good)                                                  # the good key named, the old signature
+        self.resign(docs, signer.FilePQBackend(self.pq))
+        doc = docs["head"]; doc["updated_utc"] = "2026-01-01T00:00:00Z"
+        doc["signature"] = base64.b64encode(_Ed(self.ed).sign(I._signed_message(doc, I.HEAD_SIG_DOMAIN_3))).decode()
+        write(self.docs["head"], doc)
+        self.assertEqual(self.both(d), (False, "failed", ["head_pq_signature_invalid"]))
+        self.assertEqual(self.verify(d), (False, "failed", ["head_pq_signature_invalid"]))
+        self.resign(copy.deepcopy(good), signer.FilePQBackend(self.pq))             # control
+        self.assertEqual(self.both(d), (True, "protected", []))
+
+    def test_a_tag_of_the_other_document(self):
+        d = self.archive()
+        doc = read(self.docs["head"]); doc["sig_domain"] = I.STH_SIG_DOMAIN_3; write(self.docs["head"], doc)
+        self.assertIn("head_signature_domain_mismatch", self.verify(d)[2])
+
+    def test_tip_and_usage(self):
+        d = self.archive(seal=False, tip_keyfile=self.ed, tip_pq_backend=signer.FilePQBackend(self.pq))
+        led = os.path.join(d, "ledger-000002.jsonl")
+        r = V.verify_ledger(led, trusted_pubkey_hex=self.ed_pk, trusted_pq_pubkey_b64=self.pq_pk)
+        self.assertEqual((r["verdict"], r["pq_outcome"]), ("PASS", "protected"))
+        for k in ({"pq_backend": signer.FilePQBackend(self.pq)}, {"tip_pq_backend": signer.FilePQBackend(self.pq)}):
+            with self.assertRaisesRegex(ValueError, "beside the Ed25519"):
+                I.Ingestor(os.path.join(self.d, "u"), **k)
+        for k, msg in (({}, "needs expected_pubkey_hex"), ({"expected_pubkey_hex": self.ed_pk}, "1952-byte")):
+            for v in ([self.pq_pk] if not k else ["", [], "AAAA", [self.pq_pk, ""]]):
+                with self.assertRaisesRegex(ValueError, msg):
+                    I.verify_archive(d, expected_pq_pubkey_b64=v, **k)
+        code, doc, err = run(I.main, "verify", d, "--pubkey", self.ed_pk, "--strict-pq")
+        self.assertEqual((code, doc["pq_outcome"], "warning: post-quantum" in err), (3, "not_checked", True))
+        self.assertEqual(run(I.main, "verify", d, "--pq-pubkey", self.pq_pk)[0], 2)
+        self.assertEqual(run(I.main, "verify", self.archive("whole"), "--pubkey", self.ed_pk, "--pq-pubkey", self.pq_pk, "--strict-pq")[0], 0)
+
+
+@NEEDS_PQ
+class TestFrontEnd(Keys):
+    def test_cryptovalid_verify(self):
+        pack = os.path.join(self.d, "p")
+        EP.build_pack([self.plain], pack, sign_key=self.ed, pq_signer=signer.FilePQBackend(self.pq))
+        for cmd in ("pack", "auto"):
+            code, doc, err = run(VE.main, cmd, pack)
+            self.assertEqual((code, doc["pq_outcome"], err.startswith("warning: post-quantum")), (0, "not_checked", True))
+            self.assertEqual(run(VE.main, cmd, pack, "--strict-pq")[0], 3)
+        prof = os.path.join(self.d, "prof.json")
+        def profile(**req):
+            write(prof, {"profile_format": VE.PROFILE_FORMAT, "name": "t", "require": {"pack": req}})
+            code, doc, _ = run(VE.main, "pack", pack, "--profile", prof, "--strict-pq")
+            return code, doc and doc["pq_outcome"]
+        self.assertEqual(profile(manifest_signer=self.ed_pk, manifest_pq_key=self.pq_pk), (0, "protected"))
+        self.assertEqual(profile(manifest_signer=self.ed_pk), (3, "not_checked"))
+        self.assertEqual(profile(manifest_signer=self.ed_pk, manifest_pq_key=self.pq2_pk), (1, "failed"))
+        self.assertEqual(profile(manifest_pq_key=self.pq_pk), (2, None))
+        code, doc, _ = run(VE.main, "ledger", self.plain)
+        self.assertEqual((code, "pq_outcome" in doc), (0, False))
+        self.assertEqual(run(VE.main, "ledger", self.hybrid)[1]["pq_outcome"], "not_checked")
+
+    def test_checkpoint(self):
+        seed = os.path.join(self.d, "m44"); note = os.path.join(self.d, "n")
+        with open(seed, "w", encoding="utf-8") as f:
+            f.write("11" * 32)
+        os.chmod(seed, 0o600)
+        name = "example.org/log"
+        def vk(*k):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(C.main(["vkey", "--name", name, "--key", *k]), 0)
+            return out.getvalue().strip()
+        ed, pq = vk(self.ed), vk(seed, "--mldsa44")
+        def sign(*k):
+            code, _, err = run(C.main, "sign", self.plain, "--origin", name, "--key", self.ed, "--out", note, *k)
+            self.assertEqual(code, 0, err)
+            with open(note, "rb") as f:
+                return f.read()
+        def check(*vkeys, strict=True):
+            a = [x for v in vkeys for x in ("--vkey", v)]
+            code, doc, _ = run(C.main, "verify", note, *a, *(["--strict-pq"] if strict else []))
+            return code, doc["stato"], doc["pq_outcome"]
+        plain = sign()
+        self.assertEqual(plain.count("\u2014".encode()), 1)
+        self.assertEqual(check(ed), (3, "OK", "none"))
+        self.assertEqual(check(ed, pq), (3, "OK", "none"))              # the line taken off: --strict-pq is what sees it
+        both = sign("--mldsa44-key", seed)
+        self.assertTrue(both.startswith(plain))
+        self.assertEqual(both.count("\u2014".encode()), 2)
+        self.assertEqual(check(ed, pq), (0, "OK", "protected"))
+        self.assertEqual(check(ed), (3, "OK", "not_checked"))
+        self.assertEqual(check(ed, strict=False), (0, "OK", "not_checked"))
+        lines = both.decode().splitlines()                              # one bit of the ML-DSA-44 signature
+        raw = bytearray(base64.b64decode(lines[-1].split(" ")[2])); raw[100] ^= 1
+        with open(note, "wb") as f:
+            f.write(("\n".join(lines[:-1] + [lines[-1].rsplit(" ", 1)[0] + " " + base64.b64encode(raw).decode()]) + "\n").encode())
+        self.assertEqual(check(ed, pq), (1, "NON_VALIDA", "failed"))
+
+    def test_mcp(self):
+        import cryptovalid_mcp as M
+        d = os.path.join(self.d, "m")
+        env = {"CRYPTOVALID_SIGNING_BACKEND": "file:" + self.ed, "CRYPTOVALID_PQ_KEY": self.pq}
+        with unittest.mock.patch.dict(os.environ, env):
+            w = M._ingestor(d); w.append({"a": 1}); w.close()
+        args = {"directory": d, "expected_pubkey_hex": [self.ed_pk]}
+        self.assertEqual(M.t_verify_archive(args)["result"]["pq_outcome"], "not_checked")
+        r = M.t_verify_archive(dict(args, expected_pq_pubkey_b64=[self.pq_pk]))["result"]
+        self.assertEqual((r["ok"], r["pq_outcome"]), (True, "protected"))
+
+
+if __name__ == "__main__":
+    unittest.main()

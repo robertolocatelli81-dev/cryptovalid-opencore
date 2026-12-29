@@ -35,6 +35,8 @@ Usage (stdio):   python3 cryptovalid_mcp.py
 Client config:   {"command": "python3", "args": ["/path/to/opencore/cryptovalid_mcp.py"]}
 Enable writes:   CRYPTOVALID_MCP_ALLOW_WRITE=1 CRYPTOVALID_MCP_CONFIRM=<token> \
                  CRYPTOVALID_SIGNING_BACKEND='vault:url=...;key=...' [CRYPTOVALID_TSA_URL=...]
+                 [CRYPTOVALID_PQ_KEY=<signer.py keygen --pq file> | CRYPTOVALID_PQ_KMS=<AWS KMS ML_DSA_65 key>]
+                 (ML-DSA-65 beside the signing backend, SPEC §36)
 
 Honest scope: sealing proves what was recorded, when, in which order and who
 signed — never the truth of the recorded facts.
@@ -113,6 +115,12 @@ def _backend():
     return backend_from_uri(uri)
 
 
+def _pq_backend():
+    """SPEC §36: the ML-DSA-65 signer the human configured beside the signing backend, or None."""
+    import signer
+    return signer.pq_backend_from_args(os.environ.get("CRYPTOVALID_PQ_KEY"), os.environ.get("CRYPTOVALID_PQ_KMS"))
+
+
 # ────────────────────────────────────────────────────────────── tools (read)
 
 _HEX_DIGITS = "0123456789abcdef"
@@ -178,7 +186,7 @@ def t_verify_archive(args: Dict) -> Dict:
     d = args["directory"]
     r = ingest.verify_archive(
         d, prefix=args.get("prefix", "ledger"),
-        expected_pubkey_hex=args.get("expected_pubkey_hex"),
+        expected_pubkey_hex=args.get("expected_pubkey_hex"), expected_pq_pubkey_b64=args.get("expected_pq_pubkey_b64"),
         lotl_check=bool(args.get("lotl_check", False)),      # network, opt-in per call
         lotl_member_states=args.get("lotl_member_states"))
     head = os.path.join(d, f"{args.get('prefix', 'ledger')}.head.json")
@@ -188,7 +196,7 @@ def t_verify_archive(args: Dict) -> Dict:
 # ────────────────────────────────────────────────────────────── tools (write, gated)
 
 def _ingestor(directory: str):
-    return ingest.Ingestor(directory, batch_size=1, backend=_backend(),
+    return ingest.Ingestor(directory, batch_size=1, backend=_backend(), pq_backend=_pq_backend(),
                            tsa_url=os.environ.get("CRYPTOVALID_TSA_URL"))
 
 
@@ -264,6 +272,11 @@ _TOOLS = {
                                   "expected_pubkey_hex": {
                                       "type": "array", "items": {"type": "string"},
                                       "description": "trusted signer set (hex pubkeys)"},
+                                  "expected_pq_pubkey_b64": {
+                                      "type": "array", "items": {"type": "string"},
+                                      "description": "trusted ML-DSA-65 keys (base64) every tree head and the HEAD must "
+                                                     "also be signed with (needs expected_pubkey_hex); without it a "
+                                                     "post-quantum layer is reported as pq_outcome not_checked"},
                                   "lotl_check": {"type": "boolean", "default": False},
                                   "lotl_member_states": {
                                       "type": "array", "items": {"type": "string"}}}}},

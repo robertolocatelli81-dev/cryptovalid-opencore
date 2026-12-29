@@ -186,6 +186,34 @@ def pq_backend_from_args(pq_keyfile: Optional[str] = None, pq_kms: Optional[str]
     return FilePQBackend(pq_keyfile) if pq_keyfile else None
 
 
+def pq_sign(backend, message: bytes) -> bytes:
+    """ML-DSA-65 over `message` by a `.sign` + `.public_key_b64` backend, verified here under the key the backend declares
+    (a KMS alias re-pointed between the two calls signs with another key) before anyone writes it (SPEC §36 rule 1)."""
+    sig = backend.sign(message)
+    why = pq_problem(backend.public_key_b64, message, sig)
+    if why == "pq_unverifiable":
+        raise RuntimeError("hybrid signing needs cryptography >= 48 (ML-DSA) to self-verify the post-quantum signature")
+    if why is not None:
+        raise RuntimeError(f"the post-quantum signature does not verify under the key its backend declares ({why})")
+    return sig
+
+
+def pq_problem(public_key_b64, message: bytes, sig) -> Optional[str]:
+    """None when `sig` (bytes) is a pure ML-DSA-65 signature, empty context, of `message` under the key; else
+    `malformed_pq_field`, `pq_unverifiable` (no ML-DSA in this `cryptography`) or `bad_pq_signature`."""
+    raw = _b64_strict(public_key_b64, PQ_PK_LEN)
+    if raw is None or not isinstance(sig, bytes) or len(sig) != PQ_SIG_LEN:
+        return "malformed_pq_field"
+    m = _mldsa()
+    if m is None:
+        return "pq_unverifiable"
+    try:
+        m.MLDSA65PublicKey.from_public_bytes(raw).verify(sig, message)
+    except Exception:  # noqa: BLE001
+        return "bad_pq_signature"
+    return None
+
+
 def load_pq_key(path: str):
     """(private_key, public_key_b64) from a keygen_pq file."""
     m = _mldsa()
@@ -473,7 +501,7 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
         else:
             failures.append({"idx": i, "reason": why})
         pq_sig, pq_signer = e.get("signature_pq"), e.get("signer_pq")
-        if not (pq_sig or pq_signer):
+        if "signature_pq" not in e and "signer_pq" not in e:   # 0.35.0: null or "" is a broken layer, as in Go and Java
             if require:
                 pq_failures.append({"idx": i, "reason": "pq_missing"})      # stripped: the required layer is gone
             continue
@@ -530,6 +558,12 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
         c_status = "unverifiable"
     else:
         c_status = "pinned" if expected_composite_pubkey_b64 else "unpinned"
+    # SPEC v0.24 §37: the outcome of the two post-quantum layers of an entry
+    pq_layer = {"absent": None, "protected": "protected", "unpinned": "not_checked", "unverifiable": "not_checked",
+                "partial": "not_checked"}.get(pq_status, "failed")
+    c_layer = {"absent": None, "pinned": "protected", "unpinned": "not_checked", "unverifiable": "not_checked"}.get(c_status, "failed")
+    if c_failures and all(f["reason"] == "composite_unverifiable" for f in c_failures):
+        c_layer = "not_checked"
     return {"ok": bool(not failures and verified == len(entries) and entries and not pq_failures and not c_failures),
             "composite_status": c_status, "composite_verified": c_ok, "composite_failures": c_failures,
             "composite_signers": sorted(c_signers),
@@ -537,6 +571,7 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
             "signers": sorted(signers),
             "pq_protected": pq_protected, "pq_status": pq_status, "pq_verified": pq_ok, "pq_failures": pq_failures,
             "pq_signers": sorted(pq_signers), "pq_note": pq_note,
+            "pq_outcome": _verifier().pq_outcome([pq_layer, c_layer]),
             # fleet audit 04/11/2026 (C1-M7): without --pubkey any key passes (SPEC §5 step 5: "the key is the
             # caller's to pin"); the receipt now says so, like pq_status "unpinned" does for the post-quantum layer
             "classical_status": "pinned" if expected_pubkey_hex else "unpinned",
@@ -659,6 +694,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     vf.add_argument("--require-pq", action="store_true", help="exit 1 unless every entry carries a VALID ML-DSA-65 signature by --pq-pubkey (which it needs)")
     vf.add_argument("--composite-pubkey", help="expected composite public key (base64, 2049 bytes) of the composite layer (SPEC §34)")
     vf.add_argument("--require-composite", action="store_true", help="exit 1 unless every entry carries a VALID composite signature by --composite-pubkey (which it needs)")
+    vf.add_argument("--strict-pq", action="store_true", help=_verifier().STRICT_PQ_HELP)
     a = p.parse_args(argv)
     if a.cmd == "keygen":
         # 0.20.3: a key is never replaced — refused before anything is written, exit 2 (the code of a usage refusal)
@@ -721,7 +757,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                             composite_pubkey_b64=a.composite_pubkey, require_composite=a.require_composite)
         except OSError as e:   # absent, a FIFO, a device, over the bound: named, exit 1 (until 0.26.0 a traceback or a wait)
             return _emit(json.dumps({"ok": False, "error": f"unreadable: {type(e).__name__}: {os.strerror(e.errno) if isinstance(e.errno, int) else e}"}, indent=1), 1)
-        return _emit(json.dumps(r, indent=1), 0 if (r["ok"] and (r["pq_protected"] is True or not a.pq_pubkey)) else 1)
+        code = 0 if (r["ok"] and (r["pq_protected"] is True or not a.pq_pubkey)) else 1
+        return _emit(json.dumps(r, indent=1), _verifier().pq_exit(code, r["pq_outcome"], a.strict_pq))
     p.print_help(); return 2
 
 

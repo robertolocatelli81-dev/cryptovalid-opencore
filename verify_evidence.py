@@ -214,10 +214,12 @@ def verify_ledger(path: str, **pins) -> dict:
         layers.append(layer)
     except Exception as e:  # noqa: BLE001
         layers.append(_check("ledger.chain", "FAIL", f"{type(e).__name__}: {e}"))
-    return _rollup("ledger", layers)
+        r = {}
+    return _with_reference_states(_rollup("ledger", layers), r)
 
 
-_REFERENCE_STATE_KEYS = ("admission", "refusal_class", "states_vocabulary", "states", "policy")
+_REFERENCE_STATE_KEYS = ("admission", "refusal_class", "states_vocabulary", "states", "policy",
+                         "pq_outcome")   # 0.35.0, SPEC §37
 
 
 def _with_reference_states(rollup: dict, r: dict) -> dict:
@@ -297,7 +299,7 @@ def verify_pack(pack_dir: str, **pins) -> dict:
 
 def verify_archive(directory: str, prefix: str = "ledger", **pins) -> dict:
     """Archivio ingest: catene dei segmenti, Merkle STH, HEAD firmato (tail guard)."""
-    layers = []
+    layers, r = [], {}
     if not _need_opencore():
         return _rollup("archive", [_check("archive.run", "SKIP", "opencore/ not found")])
     try:
@@ -311,7 +313,7 @@ def verify_archive(directory: str, prefix: str = "ledger", **pins) -> dict:
         if _not_run(e):
             raise
         layers.append(_check("archive.run", "FAIL", f"{type(e).__name__}: {e}"))
-    return _rollup("archive", layers)
+    return _with_reference_states(_rollup("archive", layers), r)
 
 
 def _ap2_layers(r: dict) -> list:
@@ -682,12 +684,14 @@ REQUIREMENTS = {
     ("ledger", "tip_not_before"): ("tip_not_before", _v_instant, ("log_key",), "SPEC §17 rule 2"),
     ("ledger", "ledger_id"): ("expect_ledger_id", _v_hex, (), "SPEC §17 rule 1"),
     ("pack", "manifest_signer"): ("manifest_signer_hex", _v_hex, (), "SPEC §10"),
+    ("pack", "manifest_pq_key"): ("manifest_pq_signer_b64", _v_pq, ("manifest_signer",), "SPEC §36 rule 2, §37"),
     ("pack", "ledger_signer"): ("signer_pubkey_hex", _v_hex, (), "SPEC §5 step 5, §10"),
     ("pack", "ledger_pq_key"): ("pq_pubkey_b64", _v_pq, ("ledger_signer",), "SPEC §10, §15"),
     ("pack", "tsa_certs"): ("tsa_certs", _v_files(_load_certs), (), "SPEC §10, §11, §22 rule 7; RFC 3161"),
     ("pack", "tsa_crls"): ("tsa_crls", _v_files(_load_crl), ("tsa_certs",), "SPEC §11 step 8; RFC 5280"),
     ("pack", "signature_domain"): ("require_signature_domain", _v_true, (), "SPEC §22 rule 3"),
     ("archive", "head_key"): ("expected_pubkey_hex", _v_hex, (), "SPEC §17 rule 4, §20 rule 8"),
+    ("archive", "head_pq_key"): ("expected_pq_pubkey_b64", _v_pq, ("head_key",), "SPEC §36 rule 3, §37"),
     ("archive", "tsa_certs"): ("tsa_certs", _v_files(_load_certs), (), "SPEC §11, §22 rule 7; RFC 3161"),
     ("archive", "signature_domain"): ("require_signature_domain", _v_true, (), "SPEC §22 rule 3"),
 }
@@ -786,16 +790,16 @@ _VERIFY_BY_KIND = {"ledger": "verify_ledger", "pack": "verify_pack", "archive": 
 
 
 def _run_state(kind: str, path: str, pins: dict):
-    """SPEC §23 rule 3 (b)/(c): (state, detail) of the verification of `kind` with `pins`"""
+    """SPEC §23 rule 3 (b)/(c): (state, detail, pq_outcome) of the verification of `kind` with `pins`"""
     from verifier import CheckNotRun
     try:
         r = globals()[_VERIFY_BY_KIND[kind]](path, **pins)
     except CheckNotRun as e:
-        return "not_evaluated", f"a check could not run here: {str(e)[:200]}"
+        return "not_evaluated", f"a check could not run here: {str(e)[:200]}", None
     if r["valid"]:
-        return "met", ""
+        return "met", "", r.get("pq_outcome")
     failed = [f"{x['id']}: {x['detail']}" if x.get("detail") else x["id"] for x in r["layers"] if x["status"] == "FAIL"]
-    return "not_met", "; ".join(failed)[:400] or "no layer verified"
+    return "not_met", "; ".join(failed)[:400] or "no layer verified", r.get("pq_outcome")
 
 
 FINGERPRINT_LIMIT = 1 << 20   # SPEC §23 rule 3 (d): entries walked at most; past it the evidence counts as changed
@@ -870,8 +874,8 @@ def evidence_fingerprint(path: str):
 
 
 def apply_profile(r: dict, path: str, prof: dict, before=None) -> dict:
-    """SPEC §23 rules 3 and 5: `r` is the receipt of the verification without a profile (a), unchanged but for `valid`
-    and `profile`; `before` is evidence_fingerprint(path) taken before (a)"""
+    """SPEC §23 rules 3 and 5: `r` is the receipt of the verification without a profile (a), unchanged but for `valid`,
+    `profile` and `pq_outcome` (§37: the one of the run with every requirement, when it was made); `before` is evidence_fingerprint(path) taken before (a)"""
     kind = r.get("kind")
     sec = prof["require"].get(kind) if kind in _PROFILE_KINDS else None
     head = _profile_head(prof, kind)
@@ -889,14 +893,14 @@ def apply_profile(r: dict, path: str, prof: dict, before=None) -> dict:
         pins = dict(pins_of[m])
         for n in REQUIREMENTS[(kind, m)][2]:
             pins.update(pins_of[n])
-        state, detail = ("not_evaluated", again) if again else _run_state(kind, path, pins)
+        state, detail, outcome_pq = ("not_evaluated", again, None) if again else _run_state(kind, path, pins)
         reqs.append({"id": f"{kind}.require.{m}", "state": state, "detail": detail})
     together = None
     if len(sec) > 1:
         allpins = {}
         for p in pins_of.values():
             allpins.update(p)
-        together = "not_evaluated" if again else _run_state(kind, path, allpins)[0]
+        together, _, outcome_pq = ("not_evaluated", "", None) if again else _run_state(kind, path, allpins)
     states = [x["state"] for x in reqs] + ([together] if together else [])
     outcome = "met" if all(s == "met" for s in states) else ("not_met" if "not_met" in states else "not_evaluated")
     # rule 3 (d): (a), (b) and (c) read the path more than once; if what is at the path changed in between, their
@@ -904,6 +908,8 @@ def apply_profile(r: dict, path: str, prof: dict, before=None) -> dict:
     stable = before is not None and evidence_fingerprint(path) == before
     if not stable:
         outcome = "not_evaluated"
+    if outcome_pq is not None and stable:
+        r["pq_outcome"] = outcome_pq
     r["profile"] = dict(head, requirements=reqs, together=together, evidence_unchanged=stable, outcome=outcome)
     r["valid"] = bool(r["valid"]) and outcome == "met"
     return r
@@ -964,6 +970,7 @@ _COMMANDS = {
 _C2SP_COMMANDS = {"checkpoint": "verify", "tiles": "tiles", "vkey-rfc6962": "vkey-rfc6962"}
 _COMMANDS_HELP = ("commands:\n" + "".join(f"  {k:<12} {v}\n" for k, v in _COMMANDS.items())
                   + "\nexit status: 0 the evidence is valid for what could be checked here, 1 it is not, 2 usage error,\n"
+                    "3 with --strict-pq: valid, and the post-quantum outcome is not `protected` (SPEC §37),\n"
                     "74 a check could not run here (the receipt is written whole) or the receipt was not written whole\n"
                     "to stdout (whatever the verdict).")
 
@@ -990,7 +997,7 @@ def _main(argv=None) -> int:
         return B.main(args[1:], prog=PROG, cmd_name="beacon")
     if args and args[0] == "--list-checks":   # SPEC §23 rule 1
         return _list_checks_main(args[1:])
-    from verifier import Parser, VersionAction, _Once, receipt_not_written, write_stdout   # 0.20.3: the write rule of verifier.py
+    from verifier import STRICT_PQ_HELP, Parser, VersionAction, _Once, pq_exit, receipt_not_written, write_stdout   # 0.20.3: the write rule of verifier.py
     p = Parser(prog=PROG, formatter_class=argparse.RawDescriptionHelpFormatter,
                description="One offline verifier for every kind of CryptoValid evidence.",
                epilog=_COMMANDS_HELP)
@@ -1000,6 +1007,7 @@ def _main(argv=None) -> int:
     p.add_argument("--profile", action=_Once, metavar="FILE",
                    help="a verification profile (SPEC §23): requirements added to the checks, never removed; "
                         "see --list-checks")
+    p.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP + "; give the keys with --profile")
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
     if a.cmd in _C2SP_COMMANDS or a.cmd == "beacon":   # reached only when it is not the first argument (e.g. after "--"): a usage error, not a traceback
         p.error(f"{a.cmd} takes its own options and must come first: cryptovalid-verify {a.cmd} --help")
@@ -1033,7 +1041,7 @@ def _main(argv=None) -> int:
     why = write_stdout(json.dumps(r, ensure_ascii=False, indent=1))
     if why is not None:   # the receipt was not written whole: 74 (EX_IOERR), whatever `valid` says
         return receipt_not_written(why)
-    return 0 if r["valid"] else 1
+    return pq_exit(0 if r["valid"] else 1, r.get("pq_outcome"), a.strict_pq)
 
 
 if __name__ == "__main__":

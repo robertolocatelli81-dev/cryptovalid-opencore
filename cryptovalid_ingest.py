@@ -89,6 +89,11 @@ HEAD_MEMBERS = frozenset({"prefix", "segments_sealed", "last_segment", "last_sth
 # over the bare hex, as before, and verify_archive names those documents in a warning; require_signature_domain refuses them.
 STH_SIG_DOMAIN = "cryptovalid-sth/2"
 HEAD_SIG_DOMAIN = "cryptovalid-head/2"
+# SPEC v0.24 §36 rule 3: signed by an Ed25519 and an ML-DSA-65 key. Both keys are inside the hashed body, the two
+# signatures outside it, all four are required, and both signatures are over "<sig_domain>:<hash>".
+STH_SIG_DOMAIN_3 = "cryptovalid-sth/3"
+HEAD_SIG_DOMAIN_3 = "cryptovalid-head/3"
+PQ_MEMBERS = frozenset({"signer_pq", "signature_pq"})
 
 
 def _unknown_members(doc: Dict, members) -> Optional[str]:
@@ -106,7 +111,8 @@ def _utc_now() -> str:
 
 
 def _sth_canonical_hash(sth: Dict) -> str:
-    body = {k: v for k, v in sth.items() if k not in ("signature", "signer")}
+    outside = ("signature", "signature_pq") if sth.get("sig_domain") in (STH_SIG_DOMAIN_3, HEAD_SIG_DOMAIN_3) else ("signature", "signer")
+    body = {k: v for k, v in sth.items() if k not in outside}
     return hashlib.sha256(_canonical(body)).hexdigest()
 
 
@@ -115,6 +121,26 @@ def _signed_message(doc: Dict, domain: str) -> bytes:
     if "sig_domain" in doc:
         return (domain + ":" + _sth_canonical_hash(doc)).encode()
     return _sth_canonical_hash(doc).encode()
+
+
+def _signer_module():
+    try:
+        import signer
+    except ImportError:   # python3 -m opencore.<module> from the parent directory
+        from opencore import signer
+    return signer
+
+
+def _sign_document(doc: Dict, backend, pq_backend, domain: str, domain_3: str):
+    """Sign a tree head or a HEAD in place: Ed25519 (SPEC §22 rule 3), and ML-DSA-65 beside it with `pq_backend` (§36)."""
+    import base64
+    doc["sig_domain"] = domain if pq_backend is None else domain_3   # in the hashed body, and the message is tagged
+    signer_hex = backend.public_key_hex()
+    if pq_backend is not None:
+        doc["signer"], doc["signer_pq"] = signer_hex, pq_backend.public_key_b64
+        doc["signature_pq"] = base64.b64encode(_signer_module().pq_sign(pq_backend, _signed_message(doc, domain_3))).decode()
+    doc["signature"] = base64.b64encode(backend.sign(_signed_message(doc, doc["sig_domain"]))).decode()
+    doc["signer"] = signer_hex
 
 
 def _fsync_dir(path: str):
@@ -175,8 +201,10 @@ class Ingestor:
     def __init__(self, directory: str, prefix: str = "ledger", batch_size: int = 256,
                  rotate_entries: int = 100_000, fsync: bool = True, backend=None,
                  tsa_url: Optional[str] = None, lotl_check: bool = False,
-                 lotl_member_states=None, tip_keyfile: Optional[str] = None):
-        """`tsa_url`: se impostato, ogni seal() ancora l'STH con un timestamp RFC 3161
+                 lotl_member_states=None, tip_keyfile: Optional[str] = None, pq_backend=None, tip_pq_backend=None):
+        """`pq_backend` (needs `backend`), `tip_pq_backend` (needs `tip_keyfile`): ML-DSA-65 backends
+        (signer.pq_backend_from_args) that sign every tree head and the HEAD, and every tip, beside Ed25519 (SPEC §36).
+        `tsa_url`: se impostato, ogni seal() ancora l'STH con un timestamp RFC 3161
         LIVE (token in `<segmento>.sth.tsr` + metadata `.sth.tsr.json`). `lotl_check`:
         certifica anche il token come eIDAS-qualified contro le EU Trusted Lists
         (rete; cache in `<prefix>.lotl_cache.json`). L'ancoraggio è BEST-EFFORT:
@@ -186,6 +214,9 @@ class Ingestor:
         FALLISCE verify_archive)."""
         if batch_size < 1 or rotate_entries < 1:
             raise ValueError("batch_size and rotate_entries must be >= 1")
+        if (pq_backend is not None and backend is None) or (tip_pq_backend is not None and not tip_keyfile):
+            raise ValueError("pq_backend needs backend and tip_pq_backend needs tip_keyfile: the ML-DSA-65 signature sits "
+                             "beside the Ed25519 one (SPEC §36)")
         import verifier
         if rotate_entries > verifier.MAX_INPUT_LINES:   # SPEC §22 rule 9: a segment no verifier would read
             raise ValueError(f"rotate_entries must be <= {verifier.MAX_INPUT_LINES} (SPEC §22 rule 9: a ledger holds no more lines)")
@@ -193,7 +224,7 @@ class Ingestor:
         self._max_bytes, self._bytes = verifier.MAX_INPUT_BYTES, 0     # and its bytes: a verifier reads at most this many (§5 step 0)
         self._dir, self._prefix = directory, prefix
         self._batch, self._rotate, self._fsync = batch_size, rotate_entries, fsync
-        self._backend = backend
+        self._backend, self._pq_backend, self._tip_pq = backend, pq_backend, tip_pq_backend
         self._tsa_url, self._lotl_check = tsa_url, lotl_check
         _member_states(lotl_member_states)   # SPEC v0.12 §20 rule 11: refused here, not at the first seal
         self._lotl_ms = lotl_member_states
@@ -365,7 +396,8 @@ class Ingestor:
                 if self._tip_key is not None:
                     import cryptovalid_tip
                     path = self._seg_path(self._seq)
-                    cryptovalid_tip.write_tip(path + ".tip.json", self._tip_key, self._idx, self._first, self._prev)
+                    cryptovalid_tip.write_tip(path + ".tip.json", self._tip_key, self._idx, self._first, self._prev,
+                                              pq_backend=self._tip_pq)
 
     # ── sealing ──────────────────────────────────────────────────────────────
     def seal(self, min_entries: int = 1, only_seq: Optional[int] = None) -> Optional[Dict]:
@@ -384,11 +416,7 @@ class Ingestor:
                         "last_self_hash": self._prev,
                         "prev_sth_sha256": self._prev_sth_hash()})
             if self._backend is not None:
-                import base64
-                sth["sig_domain"] = STH_SIG_DOMAIN   # SPEC §22 rule 3: in the hashed body, and the message is tagged
-                sig = self._backend.sign(_signed_message(sth, STH_SIG_DOMAIN))
-                sth["signature"] = base64.b64encode(sig).decode()
-                sth["signer"] = self._backend.public_key_hex()
+                _sign_document(sth, self._backend, self._pq_backend, STH_SIG_DOMAIN, STH_SIG_DOMAIN_3)
             _write_json_atomic(path + ".sth.json", sth)
             self._write_head(sth)
             self._fh.close()
@@ -457,11 +485,7 @@ class Ingestor:
                 "last_sth_sha256": _sth_canonical_hash(last_sth),
                 "updated_utc": _utc_now()}
         if self._backend is not None:
-            import base64
-            head["sig_domain"] = HEAD_SIG_DOMAIN   # SPEC §22 rule 3
-            sig = self._backend.sign(_signed_message(head, HEAD_SIG_DOMAIN))
-            head["signature"] = base64.b64encode(sig).decode()
-            head["signer"] = self._backend.public_key_hex()
+            _sign_document(head, self._backend, self._pq_backend, HEAD_SIG_DOMAIN, HEAD_SIG_DOMAIN_3)
         _write_json_atomic(os.path.join(self._dir, f"{self._prefix}.head.json"), head)
 
     def _prev_sth_hash(self) -> str:
@@ -493,6 +517,8 @@ def _check_signature(doc: Dict, expected_pubkey_hex, domain: str = STH_SIG_DOMAI
     la rotazione delle chiavi (es. file→HSM) lascia in archivio segmenti firmati
     dalla chiave precedente: restano validi se quella chiave è nel set fidato."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    if domain in (STH_SIG_DOMAIN, HEAD_SIG_DOMAIN) and doc.get("sig_domain") in (STH_SIG_DOMAIN_3, HEAD_SIG_DOMAIN_3):
+        domain = {STH_SIG_DOMAIN: STH_SIG_DOMAIN_3, HEAD_SIG_DOMAIN: HEAD_SIG_DOMAIN_3}[domain]
     try:
         if expected_pubkey_hex:
             allowed = ({expected_pubkey_hex} if isinstance(expected_pubkey_hex, str)
@@ -502,10 +528,7 @@ def _check_signature(doc: Dict, expected_pubkey_hex, domain: str = STH_SIG_DOMAI
         # 0.22.0: the signer as 64 lowercase hex, the signature as strict base64 of 64 bytes, and keys and R of small or
         # mixed order refused (ed25519_order, SPEC §5 step 5's rule; until 0.21.0 the neutral point with R neutral and
         # S = 0 was accepted for any tree head, measured 19/10/2026)
-        try:
-            import signer as _sg
-        except ImportError:   # python3 -m opencore.<module> from the parent directory
-            from opencore import signer as _sg
+        _sg = _signer_module()
         pub, raw_sig = doc.get("signer"), _sg._b64_strict(doc.get("signature"), 64)
         if not (isinstance(pub, str) and _sg._HEX64.fullmatch(pub)) or raw_sig is None:
             return "signature_invalid"
@@ -517,6 +540,24 @@ def _check_signature(doc: Dict, expected_pubkey_hex, domain: str = STH_SIG_DOMAI
         return None
     except Exception:
         return "signature_invalid"
+
+
+def _check_pq(doc: Dict, domain_3: str, pins) -> tuple:
+    """SPEC §36 rule 3: (failure reason or None, SPEC §37 outcome or None) of the ML-DSA-65 layer of a tree head or a HEAD."""
+    if doc.get("sig_domain") != domain_3:
+        return ("pq_missing", "failed") if pins else (None, None)
+    sg = _signer_module()
+    raw = sg._b64_strict(doc.get("signature_pq"), sg.PQ_SIG_LEN)
+    if raw is None or sg._b64_strict(doc.get("signer_pq"), sg.PQ_PK_LEN) is None or not doc.get("signature"):
+        return "pq_layer_malformed", "failed"
+    if pins and doc["signer_pq"] not in pins:
+        return "pq_signer_mismatch", "failed"
+    why = sg.pq_problem(doc["signer_pq"], _signed_message(doc, domain_3), raw)
+    if why == "pq_unverifiable":
+        return ("pq_unverifiable" if pins else None), "not_checked"
+    if why is not None:
+        return "pq_signature_invalid", "failed"
+    return None, "protected" if pins else "not_checked"
 
 
 def _load_json_object(path):
@@ -545,7 +586,7 @@ _SIGNATURE_ONLY = "signature valid with the certificate contained in the token, 
 def verify_archive(directory: str, prefix: str = "ledger",
                    expected_pubkey_hex=None,
                    lotl_check: bool = False, lotl_member_states=None, tsa_certs=None,
-                   require_signature_domain: bool = False) -> Dict:
+                   require_signature_domain: bool = False, expected_pq_pubkey_b64=None) -> Dict:
     """Third-party verification of a whole archive: every sealed segment's hash chain
     (verifier.py rules), Merkle root vs sidecar, STH chain across segments, the HEAD
     manifest (segment count + last STH — the tail-truncation guard), and signatures.
@@ -558,6 +599,8 @@ def verify_archive(directory: str, prefix: str = "ledger",
     signature verifies only with the certificate it carries is reported (`tsa_tokens`, a warning), not counted.
     SPEC §22 rule 7: with `tsa_certs` every sealed segment needs a token verified under them (`tsa_token_missing_but_tsa_pinned`,
     `tsa_token_not_verified_under_pin`); until 0.27.0 such an archive was ok.
+    `expected_pq_pubkey_b64` (SPEC §36 rule 3, needs `expected_pubkey_hex`): the ML-DSA-65 key, or keys, that every tree
+    head and the HEAD must also be signed with; `pq_outcome` (§37) is `protected` only under it.
     An empty pin ("" or an empty list, or a list holding an empty or non-string key) pins nothing and is a ValueError
     (SPEC v0.9 §17, 16/11/2026: until 0.25.0 it meant "not pinned", ok true with the warning no_pinned_pubkey).
     `require_signature_domain` (SPEC §22 rule 3): a signed tree head or HEAD without `sig_domain` (signed over the bare
@@ -568,6 +611,15 @@ def verify_archive(directory: str, prefix: str = "ledger",
         keys = [expected_pubkey_hex] if isinstance(expected_pubkey_hex, str) else expected_pubkey_hex
         if not keys or not all(isinstance(k, str) and k for k in keys):
             raise ValueError("expected_pubkey_hex: an empty pin pins nothing: give a key, a non-empty list of keys, or None")
+    pq_pins = None
+    if expected_pq_pubkey_b64 is not None:
+        sg = _signer_module()
+        pq_pins = [expected_pq_pubkey_b64] if isinstance(expected_pq_pubkey_b64, str) else list(expected_pq_pubkey_b64)
+        if expected_pubkey_hex is None:
+            raise ValueError("expected_pq_pubkey_b64 needs expected_pubkey_hex: hybrid means both keys are pinned")
+        if not pq_pins or any(sg._b64_strict(k, sg.PQ_PK_LEN) is None for k in pq_pins):
+            raise ValueError("expected_pq_pubkey_b64: strict base64 of a 1952-byte ML-DSA-65 public key, or a non-empty list of them")
+    pq_layers: List[Optional[str]] = []   # SPEC §37: the outcome of each tree head and of the HEAD
     _member_states(lotl_member_states)   # SPEC v0.12 §20 rule 11: refused before any file is read, with or without lotl_check
     import verifier
     failures: List[Dict] = []
@@ -625,10 +677,10 @@ def verify_archive(directory: str, prefix: str = "ledger",
             failures.append({"segment": name, "reason": f"sth_unreadable: {why}"})
             prev_sth = None
             continue
-        unknown = _unknown_members(sth, STH_MEMBERS)
+        unknown = _unknown_members(sth, STH_MEMBERS | PQ_MEMBERS if sth.get("sig_domain") == STH_SIG_DOMAIN_3 else STH_MEMBERS)
         if unknown is not None:   # SPEC §22 rule 2
             failures.append({"segment": name, "reason": "sth_unknown_member:" + unknown})
-        if "sig_domain" in sth and sth["sig_domain"] != STH_SIG_DOMAIN:   # SPEC §22 rule 3: present = exactly the tag
+        if "sig_domain" in sth and sth["sig_domain"] not in (STH_SIG_DOMAIN, STH_SIG_DOMAIN_3):   # SPEC §22 rule 3: present = exactly the tag
             failures.append({"segment": name, "reason": "sth_signature_domain_mismatch"})
         try:
             leaves = merkle.leaves_from_ledger(s)
@@ -652,6 +704,10 @@ def verify_archive(directory: str, prefix: str = "ledger",
                 untagged.append(name)
         elif expected_pubkey_hex:
             failures.append({"segment": name, "reason": "sth_unsigned_but_pubkey_expected"})
+        why, layer = _check_pq(sth, STH_SIG_DOMAIN_3, pq_pins)
+        pq_layers.append(layer)
+        if why:
+            failures.append({"segment": name, "reason": f"sth_{why}"})
         prev_sth = _sth_canonical_hash(sth)
         # RFC 3161 anchor (if present): SPEC §11 — a TSTInfo read closed, its messageImprint = the STH's canonical hash
         # (sha256), the CMS signature, and the pinned TSA when given. Until 0.22.0 this searched the digest's bytes anywhere
@@ -690,10 +746,10 @@ def verify_archive(directory: str, prefix: str = "ledger",
         if head is None:
             failures.append({"segment": "HEAD", "reason": f"head_unreadable: {why}"})
     if head is not None:
-        unknown = _unknown_members(head, HEAD_MEMBERS)
+        unknown = _unknown_members(head, HEAD_MEMBERS | PQ_MEMBERS if head.get("sig_domain") == HEAD_SIG_DOMAIN_3 else HEAD_MEMBERS)
         if unknown is not None:   # SPEC §22 rule 2
             failures.append({"segment": "HEAD", "reason": "head_unknown_member:" + unknown})
-        if "sig_domain" in head and head["sig_domain"] != HEAD_SIG_DOMAIN:   # SPEC §22 rule 3
+        if "sig_domain" in head and head["sig_domain"] not in (HEAD_SIG_DOMAIN, HEAD_SIG_DOMAIN_3):   # SPEC §22 rule 3
             failures.append({"segment": "HEAD", "reason": "head_signature_domain_mismatch"})
         if head.get("segments_sealed") != len(sealed):
             failures.append({"segment": "HEAD", "reason": "head_count_mismatch",
@@ -709,6 +765,10 @@ def verify_archive(directory: str, prefix: str = "ledger",
                 untagged.append("HEAD")
         elif expected_pubkey_hex:
             failures.append({"segment": "HEAD", "reason": "head_unsigned_but_pubkey_expected"})
+        why, layer = _check_pq(head, HEAD_SIG_DOMAIN_3, pq_pins)
+        pq_layers.append(layer)
+        if why:
+            failures.append({"segment": "HEAD", "reason": f"head_{why}"})
     elif sealed and not os.path.exists(head_path):
         if expected_pubkey_hex:   # SPEC v0.12 §20 rule 8 (19/11/2026): removing the HEAD is not weaker than unsigning it
             failures.append({"segment": "HEAD", "reason": "head_missing_but_pubkey_expected"})
@@ -774,7 +834,10 @@ def verify_archive(directory: str, prefix: str = "ledger",
         warnings.append("no_rfc3161_anchor: time rests on the HOST clock only "
                         "(configure tsa_url to anchor each seal externally)")
 
-    return {"ok": bool(sealed) and not failures,
+    outcome = verifier.pq_outcome(pq_layers)
+    if outcome == "protected" and unsealed_entries:   # entries that no tree head covers
+        outcome = "partial"
+    return {"ok": bool(sealed) and not failures, "pq_outcome": outcome,
             "segments_verified": len(sealed),
             "unsealed_segments": len(segs) - len(sealed),
             "signed_segments": signed_count, "signers": sorted(signers),
@@ -786,9 +849,9 @@ def verify_archive(directory: str, prefix: str = "ledger",
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, member_state, receipt_cli, write_output
+    from verifier import MAX_INPUT_LINES, STRICT_PQ_HELP, _Once, pq_exit, Parser, append_line, emit, member_state, receipt_cli, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import MAX_INPUT_LINES, _Once, Parser, append_line, emit, member_state, receipt_cli, write_output
+    from opencore.verifier import MAX_INPUT_LINES, STRICT_PQ_HELP, _Once, pq_exit, Parser, append_line, emit, member_state, receipt_cli, write_output
 
 
 @receipt_cli
@@ -802,6 +865,9 @@ def main(argv=None) -> int:  # pragma: no cover - thin CLI
     sub = p.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("verify"); v.add_argument("directory")
     v.add_argument("--prefix", default="ledger"); v.add_argument("--pubkey", action=_Once)
+    v.add_argument("--pq-pubkey", action=_Once, help="ML-DSA-65 key (base64) every tree head and the HEAD must also be signed "
+                                                     "with (SPEC §36; needs --pubkey)")
+    v.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     v.add_argument("--require-signature-domain", action="store_true",
                    help="refuse a tree head or HEAD signed without sig_domain, over the bare hash (SPEC §22 rule 3)")
     v.add_argument("--lotl", action="store_true",
@@ -816,12 +882,18 @@ def main(argv=None) -> int:  # pragma: no cover - thin CLI
     if a.cmd == "verify":
         if a.pubkey is not None and (a.pubkey == "" or a.pubkey.startswith("-")):   # one grammar (verifier.py): "" is not "not given"
             p.error(f"--pubkey needs a value (got {a.pubkey!r})")
+        if a.pq_pubkey is not None:
+            sg = _signer_module()
+            if not a.pubkey:
+                p.error("--pq-pubkey needs --pubkey (hybrid = both keys pinned)")
+            if sg._b64_strict(a.pq_pubkey, sg.PQ_PK_LEN) is None:
+                p.error("--pq-pubkey must be the strict base64 of a 1952-byte ML-DSA-65 public key")
         if a.lotl_ms and not a.lotl:
             p.error("--lotl-ms needs --lotl")
         r = verify_archive(a.directory, a.prefix, a.pubkey,
                            lotl_check=a.lotl, lotl_member_states=a.lotl_ms, tsa_certs=a.tsa_cert,
-                           require_signature_domain=a.require_signature_domain)
-        emit(json.dumps(r, indent=1)); return 0 if r["ok"] else 1
+                           require_signature_domain=a.require_signature_domain, expected_pq_pubkey_b64=a.pq_pubkey)
+        emit(json.dumps(r, indent=1)); return pq_exit(0 if r["ok"] else 1, r["pq_outcome"], a.strict_pq)
     ing = Ingestor(a.directory, prefix="bench", batch_size=a.batch,
                    rotate_entries=min(a.n + 1, MAX_INPUT_LINES))
     t0 = time.perf_counter()

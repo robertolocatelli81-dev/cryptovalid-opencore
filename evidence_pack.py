@@ -299,13 +299,17 @@ def _ledger_form(path: str):
 
 def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance evidence",
                tsa_url: Optional[str] = None, sign_key: Optional[str] = None,
-               pq_pubkey_b64: Optional[str] = None, signer_pubkey_hex: Optional[str] = None) -> Dict:
-    """`pq_pubkey_b64` + `signer_pubkey_hex`: the ML-DSA-65 AND Ed25519 keys the hybrid ledgers must be signed with
+               pq_pubkey_b64: Optional[str] = None, signer_pubkey_hex: Optional[str] = None, pq_signer=None) -> Dict:
+    """`pq_signer` (needs `sign_key`): an ML-DSA-65 backend (signer.pq_backend_from_args: a key file or AWS KMS) that signs
+    the manifest beside Ed25519; the pack is then of format 1.3 (SPEC §36 rule 2), else of 1.2.
+    `pq_pubkey_b64` + `signer_pubkey_hex`: the ML-DSA-65 AND Ed25519 keys the hybrid ledgers must be signed with
     (both pinned, or neither). Without them a ledger's `pq_protected` is recorded as null (present, unpinned) —
     never true on a self-declared key (council 15/09). With them, a ledger whose layer does not verify makes the
     build FAIL (council 16/09: a "hybrid pack" with a broken layer must not be written silently)."""
     if pq_pubkey_b64 and not signer_pubkey_hex:   # asymmetric, like the library: the PQ key sits on top of the Ed25519 key
         raise ValueError("pq_pubkey_b64 needs signer_pubkey_hex: hybrid means both keys are pinned (a classical pack may pin the Ed25519 key alone)")
+    if pq_signer is not None and not sign_key:
+        raise ValueError("pq_signer needs sign_key: the ML-DSA-65 signature of the manifest sits beside the Ed25519 one (SPEC §36)")
     if not _is_text(subject):   # 0.34.0, SPEC v0.23 §10: before anything is written, what verify_pack would refuse
         raise PackInputRefused("subject must be a string that has UTF-8 bytes (SPEC §10); nothing written")
     for lp in ledger_paths:   # SPEC §31: before anything is written, a name another system reads as another file
@@ -360,8 +364,7 @@ def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance
             entry["signers"] = sv["signers"]
             # hybrid (0.12.0): true = every entry also carries a VALID ML-DSA-65 signature by the PINNED key
             # (pq_pubkey_b64) and Ed25519 holds; null = present but unpinned / unverifiable here; false = absent or
-            # broken. The manifest itself is signed with Ed25519 only (manifest_signature): the flag is a
-            # per-ledger statement, not a post-quantum signature of the pack.
+            # broken. The flag is a per-ledger statement; the manifest's own ML-DSA-65 signature is format 1.3's
             entry["pq_protected"] = sv.get("pq_protected", False)
             entry["pq_status"] = sv.get("pq_status", "absent")
             if sv.get("pq_signers"):
@@ -369,7 +372,7 @@ def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance
             signers.update(sv["signers"])
         ledgers_meta.append(entry)
     manifest = {
-        "pack_format": PACK_FORMAT, "subject": subject,
+        "pack_format": PACK_FORMAT if pq_signer is None else PACK_FORMAT_1_3, "subject": subject,
         "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "ledgers": ledgers_meta, "file_digests_sha256": file_digests,
         "signer_pubkeys": sorted(signers),
@@ -378,6 +381,8 @@ def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance
                          "of the facts. An UNSIGNED manifest is integrity-checked, NOT authenticated: its "
                          "metadata (e.g. subject) is trustworthy only if manifest_signature verifies."),
     }
+    if pq_signer is not None:   # SPEC §36 rule 2: both keys inside the digest that both sign
+        manifest["manifest_signer"], manifest["manifest_pq_signer"] = signer._pubkey_hex(seed.hex()), pq_signer.public_key_b64
     manifest["manifest_digest_sha256"] = hashlib.sha256(_canon(manifest)).hexdigest()
     # FIRMA OPZIONALE del manifest (autentica i metadati + impegna conteggio/testa → chiude re-forge)
     if sign_key:
@@ -388,7 +393,10 @@ def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance
             manifest["manifest_signer"] = sk.public_key().public_bytes(
                 _ser.Encoding.Raw, _ser.PublicFormat.Raw).hex()
             manifest["manifest_signature"] = base64.b64encode(   # SPEC §22 rule 3: the tagged message of format 1.2
-                sk.sign(manifest_signed_message(PACK_FORMAT, manifest["manifest_digest_sha256"]))).decode()
+                sk.sign(manifest_signed_message(manifest["pack_format"], manifest["manifest_digest_sha256"]))).decode()
+            if pq_signer is not None:
+                manifest["manifest_pq_signature"] = base64.b64encode(signer.pq_sign(
+                    pq_signer, manifest_signed_message(PACK_FORMAT_1_3, manifest["manifest_digest_sha256"]))).decode()
         except Exception as e:  # noqa: BLE001
             raise RuntimeError(f"manifest signing failed: {e}")
     manifest["rfc3161_timestamp"] = (_rfc3161_stamp(manifest["manifest_digest_sha256"], tsa_url)
@@ -397,7 +405,7 @@ def build_pack(ledger_paths: List[str], out_dir: str, subject: str = "compliance
     write_output(os.path.join(out_dir, "SUMMARY.md"), _summary_md(manifest))
     return {"pack_dir": out_dir, "manifest_digest": manifest["manifest_digest_sha256"],
             "ledgers": len(ledgers_meta), "signers": len(signers),
-            "manifest_signed": bool(sign_key)}
+            "manifest_signed": bool(sign_key), **({"manifest_pq_signer": pq_signer.public_key_b64} if pq_signer is not None else {})}
 
 
 # Closed manifest schema (SPEC §2.1, 2026-10-10): exactly what build_pack writes. Measured on 0.18.1: a MANIFEST written with an
@@ -409,8 +417,12 @@ LEDGER_ENTRY_KEYS = frozenset({"file", "entries", "head_self_hash", "hash_verdic
 RFC3161_KEYS = frozenset({"anchored", "tsa", "tsr_b64", "note"})   # every key _rfc3161_stamp and build_pack write (0.9.0-0.19.0)
 
 
+MANIFEST_PQ_KEYS = frozenset({"manifest_pq_signer", "manifest_pq_signature"})   # format 1.3 only (SPEC §36 rule 2)
+
+
 def _manifest_unknown_fields(man: Dict) -> List[str]:
-    out = [f"MANIFEST.{k}" for k in man if k not in MANIFEST_KEYS]
+    keys = MANIFEST_KEYS | MANIFEST_PQ_KEYS if man.get("pack_format") == PACK_FORMAT_1_3 else MANIFEST_KEYS
+    out = [f"MANIFEST.{k}" for k in man if k not in keys]
     leds = man.get("ledgers")
     for i, led in enumerate(leds if isinstance(leds, list) else []):   # 0.22.0: `ledgers: true` was a traceback
         if isinstance(led, dict):
@@ -430,14 +442,21 @@ STATES_VOCABULARY_PINNED_TSA = "cryptovalid-evidence-pack/states-2"
 # build_pack writes 1.2; a pack of 1.1 (signature over the bare digest) verifies as before. 1.0 is refused (SPEC §10).
 PACK_FORMAT = "cryptovalid-evidence-pack/1.2"
 PACK_FORMAT_1_1 = "cryptovalid-evidence-pack/1.1"
-PACK_FORMATS = (PACK_FORMAT_1_1, PACK_FORMAT)                   # the formats this verifier admits
+# SPEC v0.24 §36 rule 2: format 1.3, written with an ML-DSA-65 key beside the Ed25519 one: both keys are in the digest, and
+# both signatures are over "cryptovalid-pack-manifest/3:" + manifest_digest_sha256.
+PACK_FORMAT_1_3 = "cryptovalid-evidence-pack/1.3"
+PACK_FORMATS = (PACK_FORMAT_1_1, PACK_FORMAT, PACK_FORMAT_1_3)  # the formats this verifier admits
 MANIFEST_SIGNATURE_DOMAIN = "cryptovalid-pack-manifest/2"
+MANIFEST_SIGNATURE_DOMAIN_3 = "cryptovalid-pack-manifest/3"
+_OUTSIDE_THE_DIGEST = frozenset({"manifest_digest_sha256", "rfc3161_timestamp", "manifest_signature"})
 
 
 def manifest_signed_message(pack_format: str, digest_hex: str) -> bytes:
-    """The bytes the manifest signature is over (SPEC §22 rule 3): tagged in format 1.2, the bare digest in 1.1."""
+    """The bytes the manifest signature is over (SPEC §22 rule 3, §36 rule 2): tagged from 1.2, the bare digest in 1.1."""
     if pack_format == PACK_FORMAT_1_1:
         return digest_hex.encode()
+    if pack_format == PACK_FORMAT_1_3:
+        return (MANIFEST_SIGNATURE_DOMAIN_3 + ":" + digest_hex).encode()
     return (MANIFEST_SIGNATURE_DOMAIN + ":" + digest_hex).encode()
 _SIG_FIELDS = ("signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite")   # SPEC §5 step 5: any of them opens the layer
 
@@ -485,6 +504,12 @@ _MANIFEST_FORMS = (
     ("signer_pubkeys", _is_key_list, "an array of keys of 64 hex characters"),
     ("honest_scope", _is_text, "a string"),
     ("ledgers", lambda v: isinstance(v, list), "an array"))   # its entries: _LEDGER_FORMS
+_MANIFEST_FORMS_1_3 = (
+    ("manifest_signer", lambda v: isinstance(v, str) and signer._HEX64.fullmatch(v) is not None, "64 lowercase hex characters"),
+    ("manifest_signature", lambda v: signer._b64_strict(v, 64) is not None, "strict base64 of 64 bytes"),
+    ("manifest_pq_signer", lambda v: signer._b64_strict(v, signer.PQ_PK_LEN) is not None, "an ML-DSA-65 key in strict base64"),
+    ("manifest_pq_signature", lambda v: signer._b64_strict(v, signer.PQ_SIG_LEN) is not None,
+     "an ML-DSA-65 signature in strict base64"))
 HASH_VERDICTS = ("PASS", "FAIL", "LINKED")   # LINKED: the generic path of the versions before 0.20.0
 PQ_STATUSES = ("absent", "protected", "unpinned", "unverifiable", "partial", "classical_broken", "invalid", "missing")
 _LEDGER_FORMS = (
@@ -516,6 +541,10 @@ def _manifest_type_problem(man: Dict) -> Optional[str]:
     for k in ("manifest_digest_sha256", "manifest_signer", "manifest_signature"):
         if k in man and not isinstance(man[k], str):
             return f"manifest_bad_type: {k} must be a string"
+    if man["pack_format"] == PACK_FORMAT_1_3:   # SPEC §36 rule 2: a layer taken off is refused by name, never read as absent
+        why = _form_problem(man, _MANIFEST_FORMS_1_3)
+        if why:
+            return why
     if "rfc3161_timestamp" in man:
         ts = man["rfc3161_timestamp"]
         if not isinstance(ts, dict):
@@ -594,6 +623,31 @@ def _manifest_signature_element(man: Dict, manifest_signer_hex: Optional[str]) -
     if pub != manifest_signer_hex:
         return ("not_evaluated", "key_unresolved", "manifest signature: signer is not the pinned manifest signer"), True
     return ("verified", None), True
+
+
+def _manifest_pq_element(man: Dict, pin: Optional[str]) -> Optional[tuple]:
+    """SPEC §36 rule 2: the element of the manifest's ML-DSA-65 signature; None in a format without it that nobody pins."""
+    if man.get("pack_format") != PACK_FORMAT_1_3:
+        return ("not_evaluated", "not_present", "manifest: no ML-DSA-65 signature, and a key is pinned") if pin else None
+    why = signer.pq_problem(man["manifest_pq_signer"], manifest_signed_message(PACK_FORMAT_1_3, man["manifest_digest_sha256"]),
+                            signer._b64_strict(man["manifest_pq_signature"], signer.PQ_SIG_LEN))
+    if why == "pq_unverifiable":
+        return ("not_evaluated", "backend_missing", "manifest: ML-DSA-65 cannot be checked here")
+    if why is not None:
+        return ("contradicted", "signature_invalid", f"manifest: ML-DSA-65 {why}")
+    if not pin:
+        return ("not_evaluated", "self_asserted", "manifest: ML-DSA-65 verified against the key it carries")
+    if man["manifest_pq_signer"] != pin:
+        return ("not_evaluated", "key_unresolved", "manifest: ML-DSA-65 signer is not the pinned key")
+    return ("verified", None)
+
+
+def _pack_pq_outcome(pq_elem: Optional[tuple], ledgers: List[Optional[str]]) -> str:
+    """SPEC §37 rule 1 for a pack: the manifest's layer covers the whole pack, a ledger's layer that ledger only."""
+    man = None if pq_elem is None else {"self_asserted": "not_checked", "backend_missing": "not_checked",
+                                        None: "protected"}.get(pq_elem[1], "failed")
+    out = verifier.pq_outcome([man] + ledgers)
+    return "partial" if out == "protected" and man != "protected" else out
 
 
 def _ed_layer_element(name: str, sv: Dict, pinned: bool) -> tuple:
@@ -720,21 +774,29 @@ def _manifest_name_inside(name) -> bool:
 
 def verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str] = None, signer_pubkey_hex: Optional[str] = None,
                 manifest_signer_hex: Optional[str] = None, tsa_certs: Optional[List] = None,
-                tsa_crls: Optional[List] = None, require_signature_domain: bool = False) -> Dict:
+                tsa_crls: Optional[List] = None, require_signature_domain: bool = False,
+                manifest_pq_signer_b64: Optional[str] = None) -> Dict:
     """The evidence pack's verify (SPEC §10). `tsa_certs` (SPEC v0.8): the TSA certificates the caller pins (paths or bytes,
     PEM or DER: the TSA certificate or a CA above it, as SPEC §11); then a token that binds the manifest digest is checked
     by §11, `time_anchor` can be `verified`, and the receipt names `states_vocabulary` states-2. None: as before v0.8.
     SPEC §22 rule 7: with `tsa_certs` the pack is valid only when `time_anchor` is `verified`.
     `tsa_crls` (SPEC v0.10 §11 step 8, needs `tsa_certs`): CRLs the caller pins for the TSA certificate's revocation.
-    `require_signature_domain` (SPEC §22 rule 3): admit format 1.2 only (a 1.1 pack, whose manifest signature is over the
+    `manifest_pq_signer_b64` (SPEC §36 rule 2, needs `manifest_signer_hex`): the ML-DSA-65 key the manifest must also be
+    signed with; the receipt's `pq_outcome` (§37) is `protected` only when that signature verifies under it.
+    `require_signature_domain` (SPEC §22 rule 3): admit formats 1.2 and 1.3 only (a 1.1 pack, whose manifest signature is over the
     bare digest, is format_unsupported); by default both are admitted.
     An empty pin (`pq_pubkey_b64`, `signer_pubkey_hex` or `manifest_signer_hex` given as "" or as a value that is not a
     string) pins nothing and is a ValueError (SPEC §22 rule 4, as §17 rule 4 for the archive verifier): until 0.27.0 it
     meant "not pinned", and an unsigned pack verified with signer_pubkey_hex="" was valid."""
     for _name, _pin in (("pq_pubkey_b64", pq_pubkey_b64), ("signer_pubkey_hex", signer_pubkey_hex),
-                        ("manifest_signer_hex", manifest_signer_hex)):
+                        ("manifest_signer_hex", manifest_signer_hex), ("manifest_pq_signer_b64", manifest_pq_signer_b64)):
         if _pin is not None and not (isinstance(_pin, str) and _pin):
             raise ValueError(f"{_name}: a pin is a key, a non-empty string; None for no pin (an empty pin pins nothing)")
+    if manifest_pq_signer_b64 is not None:
+        if manifest_signer_hex is None:
+            raise ValueError("manifest_pq_signer_b64 needs manifest_signer_hex: hybrid means both keys are pinned")
+        if signer._b64_strict(manifest_pq_signer_b64, signer.PQ_PK_LEN) is None:
+            raise ValueError("manifest_pq_signer_b64: strict base64 of a 1952-byte ML-DSA-65 public key")
     if tsa_crls is not None and tsa_certs is None:
         raise ValueError("tsa_crls need tsa_certs: revocation is checked only for a token verified under pinned certificates")
     if tsa_certs is not None:
@@ -744,7 +806,7 @@ def verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str] = None, signer_pubke
         _T._pem_certs(tsa_certs)   # a path that is not a readable file of certificates: ValueError naming it
     try:
         r = _verify_pack(pack_dir, pq_pubkey_b64, signer_pubkey_hex, manifest_signer_hex, tsa_certs, tsa_crls,
-                         require_signature_domain)
+                         require_signature_domain, manifest_pq_signer_b64)
     except CheckNotRun as e:
         if tsa_certs is not None and isinstance(getattr(e, "receipt", None), dict):
             e.receipt["states_vocabulary"] = STATES_VOCABULARY_PINNED_TSA
@@ -755,14 +817,14 @@ def verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str] = None, signer_pubke
 
 
 def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex: Optional[str],
-                 manifest_signer_hex: Optional[str], tsa_certs, tsa_crls=None, require_signature_domain: bool = False) -> Dict:
+                 manifest_signer_hex: Optional[str], tsa_certs, tsa_crls=None, require_signature_domain: bool = False,
+                 manifest_pq_signer_b64: Optional[str] = None) -> Dict:
     """Verifica INDIPENDENTE dell'intero pack (l'auditor non usa alcun vendor): digest dei file ==
     manifest, manifest auto-consistente, ogni ledger passa hash + firme. Fail-closed.
     Post-quantum (council 16/09 round 2 — no circular pin): the layer is confirmed ONLY against keys the caller
     pins — `pq_pubkey_b64` + `signer_pubkey_hex` directly, or the keys recorded in the manifest when the caller
     pins the manifest signer (`manifest_signer_hex`) and the manifest signature verifies against it. Otherwise a
-    ledger marked `pq_protected: true` is reported null with `pq_reason: manifest_unpinned` (the pack is NOT
-    quantum-resistant on its own: its manifest is signed with Ed25519 only). A lost/invalid layer → sig_pass false
+    ledger marked `pq_protected: true` is reported null with `pq_reason: manifest_unpinned`. A lost/invalid layer → sig_pass false
     (`pq_layer_lost`); a host that cannot verify ML-DSA → sig_pass false (`pq_unverifiable`).
 
     0.22.0 (SPEC §10): the receipt also carries `admission` / `refusal_class`, `states_vocabulary` and `states` (three
@@ -797,7 +859,7 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
         return _refused("manifest_not_an_object", "malformed")
     # 0.22.0 — SPEC §10: the format first (until 0.21.0 the field was not read). A later revision may add members: its
     # pack is format_unsupported, not unknown_member (the order of ap2-evidence-pack 1.6.0; NEMESIS 19/10/2026)
-    admitted = (PACK_FORMAT,) if require_signature_domain else PACK_FORMATS
+    admitted = PACK_FORMATS[1:] if require_signature_domain else PACK_FORMATS
     if man.get("pack_format") not in admitted:
         return _refused(f"pack_format_unsupported: {json.dumps(man.get('pack_format'), ensure_ascii=False)[:80]} "
                         f"(this verifier admits {', '.join(admitted)})", "format_unsupported")
@@ -870,9 +932,8 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
         sealed.append(("verified", None) if file_ok[name] else ("contradicted", "digest_mismatch", f"file {name}"))
     if not file_ok:
         sealed.append(("contradicted", "digest_mismatch", "no file listed in file_digests_sha256"))
-    m2 = {k: v for k, v in man.items()
-          if k not in ("manifest_digest_sha256", "rfc3161_timestamp",
-                       "manifest_signature", "manifest_signer")}
+    outside = _OUTSIDE_THE_DIGEST | ({"manifest_pq_signature"} if man["pack_format"] == PACK_FORMAT_1_3 else {"manifest_signer"})
+    m2 = {k: v for k, v in man.items() if k not in outside}
     manifest_ok = hashlib.sha256(_canon(m2)).hexdigest() == man.get("manifest_digest_sha256")
     sealed.append(("verified", None) if manifest_ok else ("contradicted", "digest_mismatch", "manifest digest"))
 
@@ -880,6 +941,10 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
     # ordine piccolo o misto rifiutati, manifest_signer e manifest_signature letti in modo stretto (SPEC §10)
     man_elem, manifest_authenticated = _manifest_signature_element(man, manifest_signer_hex)
     producer: List[tuple] = [man_elem]
+    pq_elem = _manifest_pq_element(man, manifest_pq_signer_b64)
+    if pq_elem is not None:
+        producer.append(pq_elem)
+    pq_ledgers: List[Optional[str]] = []   # SPEC §37: the outcome of each ledger's own layers
 
     ledger_results, ledgers_ok = [], True
     for lm in man.get("ledgers", []):
@@ -937,9 +1002,11 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
                 sp, pq, pq_reason = False, False, "signature_layer_unverifiable"
                 producer.append(("not_evaluated", "backend_missing", f"ledger {lm['file']}: {str(e)[:80]}"))
                 sv = None
+                pq_ledgers.append("not_checked" if expected_pq or lm.get("pq_protected") is not False else None)
             if sv is not None:
                 sp = sv["ok"]
                 pq = sv.get("pq_protected", False)
+                pq_ledgers.append("failed" if lm.get("pq_protected") is True and sv["pq_status"] == "absent" else sv["pq_outcome"])
                 if lm.get("pq_protected") is True and pq is not True:
                     if expected_pq is None:
                         if sv.get("pq_status") in ("absent", "partial", "invalid"):
@@ -959,6 +1026,7 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
             # SPEC v0.14 §22 rule 4: a pinned signer is a requirement on every ledger. Until 0.27.0 a ledger with no
             # signature at all left sig_pass true and the pack valid under the pin, the state alone saying not_present
             sp, pq_reason = False, "unsigned_but_signer_pinned"
+            pq_ledgers.append("failed" if pq_pubkey_b64 else None)
             producer.append(("not_evaluated", "not_present", f"ledger {lm['file']}: not signed, a signer is pinned"))
         # FIX B — anti-troncamento: conteggio+testa devono combaciare col manifest
         n_entries, head = _entries_and_head_data(data)
@@ -973,7 +1041,8 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
         producer = producer[1:]   # an unsigned manifest next to signed ledgers: the subject is the ledgers' layers
     # SPEC v0.14 §22 rule 4: a pinned manifest signer is a requirement. Until 0.27.0 a manifest not signed, or signed
     # by another key, left `valid` as it was under the pin (SPEC §10 "by design"); the pinned element must now be verified
-    manifest_pin_holds = not manifest_signer_hex or man_elem[0] == "verified"
+    manifest_pin_holds = (not manifest_signer_hex or man_elem[0] == "verified") and (
+        pq_elem is None or pq_elem[0] == "verified" or (pq_elem[0] == "not_evaluated" and not manifest_pq_signer_b64))
 
     # FIX D — RFC3161: verifica CRITTOGRAFICA del token (non credere al campo 'anchored'); 0.22.0: un token dichiarato che
     # non verifica, o dichiarato senza token, rende il pack non valido (SPEC §10)
@@ -1001,6 +1070,7 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
     receipt = {"files_ok": files_ok, "file_ok": file_ok, "manifest_ok": manifest_ok,
                "manifest_authenticated": manifest_authenticated,
                "ledgers_ok": ledgers_ok, "ledgers": ledger_results,
+               "pq_outcome": _pack_pq_outcome(pq_elem, pq_ledgers),
                "rfc3161": rfc,
                "valid": bool(files_ok and manifest_ok and ledgers_ok and not signature_broken and anchor[0] != "contradicted"
                              and manifest_pin_holds
@@ -1017,9 +1087,9 @@ def _verify_pack(pack_dir: str, pq_pubkey_b64: Optional[str], signer_pubkey_hex:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import CheckNotRun, Parser, check_not_run_exit, copy_output, emit, receipt_cli, say, write_output
+    from verifier import CheckNotRun, Parser, nonempty, check_not_run_exit, copy_output, emit, receipt_cli, say, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import CheckNotRun, Parser, check_not_run_exit, copy_output, emit, receipt_cli, say, write_output
+    from opencore.verifier import CheckNotRun, Parser, nonempty, check_not_run_exit, copy_output, emit, receipt_cli, say, write_output
 
 
 @receipt_cli
@@ -1031,29 +1101,50 @@ def main(argv: Optional[List[str]] = None) -> int:
     b.add_argument("out_dir"); b.add_argument("ledgers", nargs="+")
     b.add_argument("--subject", default="compliance evidence"); b.add_argument("--tsa")
     b.add_argument("--sign-key", help="Ed25519 keyfile to AUTHENTICATE the manifest (recommended)")
+    b.add_argument("--pq-sign-key", help="ML-DSA-65 key file (signer.py keygen --pq): the manifest is signed with both keys, "
+                                         "pack format 1.3 (SPEC §36; needs --sign-key)")
+    b.add_argument("--pq-sign-kms", help="AWS KMS key id/ARN/alias with KeySpec ML_DSA_65, instead of --pq-sign-key")
+    b.add_argument("--pq-sign-kms-region"); b.add_argument("--pq-sign-kms-profile")
     v = sub.add_parser("verify"); v.add_argument("dir")
+    for opt, text in (("--manifest-signer", "Ed25519 key (hex) the manifest must be signed with"),
+                      ("--manifest-pq-signer", "ML-DSA-65 key (base64) the manifest must also be signed with (SPEC §36; needs --manifest-signer)"),
+                      ("--pubkey", "Ed25519 key (hex) every ledger must be signed with"),
+                      ("--pq-pubkey", "ML-DSA-65 key (base64) every ledger must also be signed with (needs --pubkey)")):
+        v.add_argument(opt, type=nonempty, help=text)
+    v.add_argument("--strict-pq", action="store_true", help=verifier.STRICT_PQ_HELP)
     import cryptovalid_tsa as _T
     v.add_argument("--tsa-cert", action="append", default=None, metavar="PEM", type=_T.tsa_cert_arg,
                    help="pin a TSA certificate (or a CA above it) and check the RFC 3161 token with it (SPEC §10-§11, "
                         "v0.8; repeat for several)")
     a = p.parse_args(argv)
     if a.cmd == "build":
+        if (a.pq_sign_key or a.pq_sign_kms) and not a.sign_key:
+            p.error("build: --pq-sign-key and --pq-sign-kms need --sign-key (both keys sign the manifest, SPEC §36)")
         try:
-            r = build_pack(a.ledgers, a.out_dir, subject=a.subject, tsa_url=a.tsa, sign_key=a.sign_key)
+            r = build_pack(a.ledgers, a.out_dir, subject=a.subject, tsa_url=a.tsa, sign_key=a.sign_key,
+                           pq_signer=signer.pq_backend_from_args(a.pq_sign_key, a.pq_sign_kms, a.pq_sign_kms_region, a.pq_sign_kms_profile))
         except PackInputRefused as e:
             say(f"build: {e}\n")
             return 2
         emit(json.dumps(r, indent=1))
         return 0
     if a.cmd == "verify":
+        if a.manifest_pq_signer and not a.manifest_signer:
+            p.error("verify: --manifest-pq-signer needs --manifest-signer (hybrid = both keys pinned)")
+        if a.pq_pubkey and not a.pubkey:
+            p.error("verify: --pq-pubkey needs --pubkey (hybrid = both keys pinned)")
+        for opt, key in (("--manifest-pq-signer", a.manifest_pq_signer), ("--pq-pubkey", a.pq_pubkey)):
+            if key and signer._b64_strict(key, signer.PQ_PK_LEN) is None:
+                p.error(f"verify: {opt} must be the strict base64 of a 1952-byte ML-DSA-65 public key")
         try:
-            r = verify_pack(a.dir, tsa_certs=a.tsa_cert)
+            r = verify_pack(a.dir, a.pq_pubkey, a.pubkey, a.manifest_signer, tsa_certs=a.tsa_cert,
+                            manifest_pq_signer_b64=a.manifest_pq_signer)
         except CheckNotRun as e:   # 0.22.0 — SPEC §10: the complete receipt, then 74 (without one: receipt_cli, 74)
             if e.receipt is None:
                 raise
             return check_not_run_exit(e, json.dumps(e.receipt, indent=1))
         emit(json.dumps(r, indent=1))
-        return 0 if r["valid"] else 1
+        return verifier.pq_exit(0 if r["valid"] else 1, r.get("pq_outcome"), a.strict_pq)
     p.print_help(); return 2
 
 

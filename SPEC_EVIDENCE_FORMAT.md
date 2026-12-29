@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (C) 2026 Roberto Locatelli -->
 
-# CryptoValid Evidence Format — candidate standard v0.23 (2026-12-26; v0.22 2026-12-25, v0.21 2026-12-23, v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
+# CryptoValid Evidence Format — candidate standard v0.24 (2026-12-29; v0.23 2026-12-26, v0.22 2026-12-25, v0.21 2026-12-23, v0.20 2026-12-22, v0.19 2026-12-11, v0.18 2026-12-08, v0.17 2026-12-06, v0.16 2026-11-26, v0.15 2026-11-23, v0.14 2026-11-22, v0.13 2026-11-20, v0.12 2026-11-18, v0.11 2026-11-18, v0.10 2026-11-16, v0.9 2026-11-16, v0.8 2026-11-15, v0.7 2026-11-15, v0.6 2026-11-13, v0.5 2026-10-19)
 
 License: AGPL-3.0-or-later (see LICENSE). Status: **candidate standard** — defined by CONFORMANCE
 TEST VECTORS (see `CONFORMANCE.md` + `spec/vectors/`), so any implementation in any language can prove
@@ -508,6 +508,12 @@ option by a prefix of its name, a list or a limit without a usable value are usa
 receipt is judged by rule 6 of the core (§21 rule 4), and the core is 0.10.0, which reads at most 65536 DER elements at one
 level and 128 octets of an object identifier: a token or a certificate with more is not read. The ledger format (§2–§5) and
 its vectors do not change.
+v0.24 (2026-12-29, cryptovalid-opencore 0.35.0) puts ML-DSA beside Ed25519 on every signature this package makes (§36: pack
+format 1.3, `sig_domain` /3 of an archive, tree head `cryptovalid_sth/2`, RFC 9338 countersignature and RFC 9964 algorithms
+for COSE and JWS) and names the post-quantum outcome of a verification (§37: `pq_outcome`, `--strict-pq` with exit 3, the
+migration of the default exit). Additive: every document written without an ML-DSA key is the one of v0.23, and every
+document of v0.23 keeps its verdict and its exit. A verifier of v0.23 refuses the new forms by name (`format_unsupported`,
+`..._signature_domain_mismatch`). The ledger format (§2–§5) and its vectors do not change.
 
 ## 7. Conformance (normative)
 
@@ -2822,13 +2828,14 @@ policy language (CUE, Rego): it names pins the verifiers of this repository alre
      (needs `log_key`, §17 rule 2, the instant profile of `cryptovalid_tip.parse_instant`), `ledger_id`
      (`expect_ledger_id`, §17 rule 1). There is no member for `require_tip`: a tip is checked only with a trusted log
      key (§17), so alone it can only fail, and `log_key` already requires the tip.
-   - `require.pack` (`evidence_pack.verify_pack`): `manifest_signer` (`manifest_signer_hex`, §10), `ledger_signer`
+   - `require.pack` (`evidence_pack.verify_pack`): `manifest_signer` (`manifest_signer_hex`, §10), `manifest_pq_key`
+     (`manifest_pq_signer_b64`, needs `manifest_signer`, §36 rule 2, since v0.24), `ledger_signer`
      (`signer_pubkey_hex`, §5 step 5), `ledger_pq_key` (`pq_pubkey_b64`, needs `ledger_signer`, §10, §15),
      `tsa_certs` (§10, §11, §22 rule 7: the RFC 3161 token is required and `time_anchor` must be `verified`),
      `tsa_crls` (§11 step 8, needs `tsa_certs`), `signature_domain` (`true`: `require_signature_domain`, §22 rule 3:
      a 1.1 pack is refused; it does not ask for a signature, an unsigned 1.2 pack meets it: `manifest_signer` does).
    - `require.archive` (`cryptovalid_ingest.verify_archive`): `head_key` (`expected_pubkey_hex`, §17 rule 4, §20
-     rule 8), `tsa_certs` (§22 rule 7), `signature_domain` (`true`, §22 rule 3: a signed tree head or HEAD without
+     rule 8), `head_pq_key` (`expected_pq_pubkey_b64`, needs `head_key`, §36 rule 3, since v0.24), `tsa_certs` (§22 rule 7), `signature_domain` (`true`, §22 rule 3: a signed tree head or HEAD without
      `sig_domain` is refused; an unsigned archive meets it: `head_key` asks for the signature).
    A key is 64 lowercase hexadecimal characters (an Ed25519 public key; `ledger_id`, a `self_hash` of §3); a
    post-quantum key is strict base64 of 1952 bytes (ML-DSA-65); `tsa_certs` and `tsa_crls` are non-empty arrays of
@@ -2875,6 +2882,7 @@ policy language (CUE, Rego): it names pins the verifiers of this repository alre
    every state is `met`, otherwise `not_met` when one is, otherwise `not_evaluated`; or `not_applicable` when the profile has no section for the kind verified (`auto` routed
    the path to another kind; then `valid` is false). When the verification without a profile could not run a check
    (exit 74, §10), the receipt carries the profile with `outcome: "not_evaluated"` and no requirement run.
+   Since v0.24 `pq_outcome` (§37) is the one of the last run, (c) or the only (b): the run the profile's keys were given to.
 6. **Without `--profile` nothing changes** but the two added members (`profile`, and `id` in each layer): the layers,
    their order, their names and statuses, `valid` and the exit status are those of v0.14.
 
@@ -3414,3 +3422,84 @@ did not cover them (measured on cryptovalid-opencore cce8606 on 2026-12-22, Open
 certificate whose key is `01 00 … 00`, a TSA certificate signed `01 00 … 00` by who does not hold the CA's key was
 `verified`, and a CRL signed the same way was read as that CA's). Since v0.21 they are under rule 6 of the common core,
 §11 steps 7 and 8.
+
+## 36. ML-DSA beside Ed25519 on every signature this package makes (NORMATIVE since v0.24, 2026-12-29)
+
+Until v0.23 the entry signatures (§2, §34), the chain tip and the witness cosignature could carry ML-DSA; the pack manifest,
+the tree heads and the HEAD of an archive, the checkpoint signed by the command line, the SCITT statements and receipts,
+the COSE and JSON receipts, the JWS and the ACTA receipts were Ed25519 only. Precaution, not a finding against Ed25519:
+NIST IR 8547 deprecates EdDSA after 2030 and disallows it after 2035, and evidence is kept longer than that.
+
+1. **The rule for every document below.** With an ML-DSA key the same bytes are signed by both algorithms (FIPS 204, pure
+   mode, empty context). The signer verifies its own ML-DSA signature under the key it declares before anything is written.
+   Where the format allows it, **the ML-DSA key is named inside the bytes that Ed25519 signs**: a copy with the layer taken
+   off is then refused, or named, by who holds the Ed25519 key alone. Who distrusts Ed25519 pins the ML-DSA key: then the
+   layer is required. Without an ML-DSA key every writer writes what it wrote in 0.34.0, so an older verifier reads it.
+2. **Pack manifest, `pack_format` `cryptovalid-evidence-pack/1.3`.** Written only with an ML-DSA-65 key beside the Ed25519
+   key. The members of 1.2 plus `manifest_pq_signer` (strict base64, 1952 bytes) and `manifest_pq_signature` (strict base64,
+   3309 bytes); `manifest_signer`, `manifest_signature` and these two are all required (one absent or of another form:
+   refused, `malformed`). `manifest_digest_sha256` covers every member but itself, `rfc3161_timestamp`, `manifest_signature`
+   and `manifest_pq_signature`: both signer keys are inside it, unlike 1.2. Both signatures are over
+   `cryptovalid-pack-manifest/3:` followed by that digest. The ML-DSA signature is an element of `producer_signature` (§10)
+   after the manifest signature: `verified` under the caller's `manifest_pq_signer_b64` (which needs `manifest_signer_hex`),
+   `self_asserted` under the key it carries, `key_unresolved` for another key, `backend_missing`, `signature_invalid`. A pin
+   is a requirement (§22 rule 4): with it a pack of 1.1 or 1.2 is not valid (`not_present`). 1.1 and 1.2 verify as before.
+3. **Archive, `sig_domain` `cryptovalid-sth/3` and `cryptovalid-head/3`.** `signer` and `signer_pq` are inside the hashed
+   body; `signature` and `signature_pq` (strict base64) are outside it; both are over `<sig_domain>:<hash>`. In a /3 document
+   the four members are required (`sth_pq_layer_malformed` / `head_pq_layer_malformed`), in a /2 document or an untagged
+   one `signer_pq` and `signature_pq` are refused (`sth_unknown_member` / `head_unknown_member`). `verify_archive` takes `expected_pq_pubkey_b64` (one key or a list,
+   needs `expected_pubkey_hex`): every tree head and the HEAD must then carry the layer by such a key (`..._pq_missing`,
+   `..._pq_signer_mismatch`, and `..._pq_unverifiable` where no ML-DSA is at hand). A layer that is carried is always
+   checked (`..._pq_signature_invalid`). An archive continued with an ML-DSA key keeps its older /2 tree heads: they are
+   not re-signed, and under the ML-DSA pin that archive is refused. The tip that the ingestor writes takes the same
+   ML-DSA layer as `cryptovalid_tip.py`; the tip document is unchanged and does not name the ML-DSA key inside what
+   Ed25519 signs: a tip whose layer was taken off is seen only under a pinned ML-DSA key.
+4. **Checkpoint.** `cryptovalid_checkpoint.py sign --mldsa44-key SEED` appends a C2SP cosignature line of type 0x06
+   (tlog-cosignature, ML-DSA-44) made by the log under its own name: the specification lets the operator of a log be a
+   cosigner. The signed-note format has no place inside the signed text to declare that line: a note without it looks like a
+   note that never had it, and `verify --strict-pq` (§37) is what requires it.
+5. **SCITT.** A Signed Statement carries a full version 2 countersignature (RFC 9338, header label 11) with alg -49
+   (ML-DSA-65, RFC 9964) and, as `kid`, the COSE Key Thumbprint of the AKP key (RFC 9679, RFC 9964 §6). Its protected header
+   names the same thumbprint under the text label `cryptovalid.pq-kid`. RFC 9943 lets a Transparency Service empty the
+   unprotected header, so a statement whose countersignature is gone is `not_checked`, not refused; under a pinned issuer key it is refused
+   (`pq_missing`). A Transparency Service gives a second Receipt with alg -49 in the same label 394, and its EdDSA Receipt
+   names the thumbprint in the same way; under a pinned ML-DSA TS key one of each algorithm must verify.
+6. **`cryptovalid_receipt`.** A hybrid tree head has `kind` `cryptovalid_sth/2`: `log_pq_pubkey_b64` is inside the signed
+   payload, `signature_pq_hex` beside `signature_hex`; both are required. As COSE, a second Receipt with alg -49.
+7. **JWS and ACTA.** With an ML-DSA key `cryptovalid_jws` writes the general JSON serialization (RFC 7515 §7.2.1) with two
+   signatures, EdDSA and ML-DSA-65 (RFC 9964), the protected header of the first naming the JWK thumbprint of the second
+   (`cryptovalid_pq_kid`). An ACTA receipt has one signature: `cryptovalid_acta` signs a receipt with `ML-DSA-65` (draft
+   §5.9) as a second receipt of the same decision, under its own `issuer_id`.
+8. **Go.** `cvappend -pq-tipkey` signs the tip with ML-DSA-65 too (Go 1.27 or later; an older build refuses the option).
+
+## 37. The post-quantum outcome (NORMATIVE since v0.24, 2026-12-29)
+
+Measured on 0.34.0: a hybrid ledger verified with no ML-DSA key gave `ok: true` and exit 0, and only `pq_protected`, deep in
+the receipt, told it from a ledger whose layer had been checked.
+
+1. **`pq_outcome`**, a member of every receipt of a signed object, from a closed vocabulary. The first line that applies:
+
+   | value | when |
+   |---|---|
+   | `failed` | a post-quantum layer was checked and does not hold, or one that the caller pinned is absent |
+   | `not_checked` | a layer is carried or declared and was not verified under a key the caller pinned: no key given, a key that only the document carries, no ML-DSA in this program |
+   | `protected` | every layer carried is verified under a pinned key, and together they cover the whole object |
+   | `partial` | packs, archives, transparent statements: as `protected`, for a part of the object only |
+   | `none` | no post-quantum layer is carried nor declared. A layer taken off with its declaration looks the same: only a pinned key tells them apart |
+
+   For an archive the layers are those of its tree heads and of its HEAD; entries that no tree head covers make a
+   `protected` one `partial`; tips are documents of their own. For a signed note the `vkeys` are the keys admitted, not lines
+   required: `protected` when a trusted ML-DSA-44 line verifies, `not_checked` when the note carries one and no trusted
+   key could check it, `none` without any, whatever keys were given.
+   A ledger has up to three layers (`signature_pq`, `signature_composite` of §34, the tip); a layer on some entries only is
+   `not_checked` without a pin. The receipt of a ledger names `pq_outcome` when an entry carries a signature field or the
+   file has a tip; otherwise the receipt is the one of v0.23, and the outcome is `none`.
+2. **It is said.** A command whose outcome is `not_checked` writes one line on stderr that starts with
+   `warning: post-quantum layer not checked`.
+3. **`--strict-pq`** (`-strict-pq` in Go and Java), in every command that verifies a signed object: when every other check holds and
+   the outcome is not `protected`, the exit is **3**. A FAIL stays 1, a usage error 2, a receipt not written 74.
+4. **Migration.** Exit 0 of a `not_checked` object is what 0.34.0 gives and scripts rely on (API.md): 0.35.0 keeps it, with the
+   warning. From the first minor release that is neither before 0.37.0 nor before 2027-03-31, `not_checked` gives exit 3 without the
+   option too. A script can take 3 for "valid, post-quantum layer not checked" from now on. `none` keeps exit 0.
+5. The six verifiers answer alike for what they can check: one without ML-DSA, or without the option to pin a key, gives `not_checked` where another
+   gives `protected` or `failed`; it never gives `protected` in their place.
