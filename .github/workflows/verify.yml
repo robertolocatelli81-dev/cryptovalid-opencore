@@ -151,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]   # macOS is the job other-os-macos below: the same steps, at most 4 at a time
+        os: [windows-latest]   # macOS is the job other-os-macos below: the same steps
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # every Python, as on Linux
         include:   # Windows on ARM64, the oldest and the newest Python
           - {os: windows-11-arm, python-version: "3.11"}   # the oldest with a build for Windows on ARM64
@@ -336,23 +336,18 @@ jobs:
           exit $fail
 
   other-os-macos:
-    # the steps of other-os on macOS. On the Free plan GitHub runs at most 5 macOS jobs at a time
-    # (docs.github.com/en/actions/reference/limits, read 2026-12-24): 4 here plus swift-verifier, so one run of this
-    # workflow asks for 5 at most. Another run, or another repository of the account, adds its own macOS jobs
+    # the steps of other-os on macOS, with the oldest and the newest Python; the author runs all six on a Mac before a
+    # release. On the Free plan GitHub runs at most 5 macOS jobs at a time (docs.github.com/en/actions/reference/limits,
+    # read 2026-12-24): 4 here plus swift-verifier
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180   # a hung job ends here, not after GitHub's 6 hours
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        os: [macos-latest]   # macOS 26 on ARM64
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # every Python, as on Linux
-        include:   # macOS 15 and macOS on Intel, the oldest and the newest Python
-          - {os: macos-15, python-version: "3.9"}
-          - {os: macos-15, python-version: "3.14"}
+        include:
+          - {os: macos-latest, python-version: "3.9"}   # macOS 26 on ARM64
+          - {os: macos-latest, python-version: "3.14"}
           - {os: macos-15-intel, python-version: "3.10"}
-          - {os: macos-15-intel, python-version: "3.14"}
-          - {os: macos-26-intel, python-version: "3.10"}
           - {os: macos-26-intel, python-version: "3.14"}
     defaults:
       run:

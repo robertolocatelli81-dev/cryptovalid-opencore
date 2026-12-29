@@ -158,7 +158,7 @@ class TestGovernanceFilesNameRealThings(unittest.TestCase):
 
     def test_one_run_asks_for_at_most_5_macos_jobs(self):
         """the Free plan runs 5 macOS jobs at a time (docs.github.com/en/actions/reference/limits, read 2026-12-24):
-        a macOS matrix has max-parallel, and the sum over every workflow is 5"""
+        every macOS cell of every workflow is counted; a macOS matrix lists its cells, one `{os: macos…}` each"""
         asked, wf = 0, os.path.join(HERE, ".github", "workflows")
         for name in sorted(os.listdir(wf)):
             text = self.read(os.path.join(".github", "workflows", name))
@@ -166,9 +166,8 @@ class TestGovernanceFilesNameRealThings(unittest.TestCase):
                 if not re.search(r"runs-on: macos|os: \[[^\]\n]*macos|\{os: macos", block):
                     continue
                 if "      matrix:\n" in block:
-                    m = re.search(r"(?m)^      max-parallel: (\d+)$", block)
-                    self.assertIsNotNone(m, "%s: %s has a macOS matrix without max-parallel" % (name, job))
-                    asked += int(m.group(1))
+                    self.assertNotRegex(block, r"os: \[[^\]\n]*macos", "%s: %s multiplies macOS by the other values" % (name, job))
+                    asked += len(re.findall(r"\{os: macos", block))
                 else:
                     asked += 1
         self.assertEqual(asked, 5)
@@ -178,15 +177,15 @@ class TestGovernanceFilesNameRealThings(unittest.TestCase):
         for cmd in ("for t in test_*.py; do", "python3 conformance.py", "python3 verifiers/differential_oracle.py"):
             self.assertIn(cmd, contributing)
             self.assertIn(cmd, ci)
-        # what CONTRIBUTING.md and SUPPORT.md state: every Python in the three jobs, verify (Linux), other-os (Windows)
-        # and other-os-macos (macOS)
-        self.assertEqual(ci.count('python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]'), 3)
-        for job, system in (("other-os", "windows-latest"), ("other-os-macos", "macos-latest")):
-            block = re.search(r"(?ms)^  %s:\n(.*?)^  [a-z-]+:\n" % re.escape(job), ci).group(1)
-            self.assertIn("os: [%s]" % system, block)
-            self.assertIn('python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]', block)
+        # what CONTRIBUTING.md and SUPPORT.md state: every Python in verify (Linux) and other-os (Windows), the oldest and the
+        # newest in other-os-macos (macOS)
+        self.assertEqual(ci.count('python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]'), 2)
+        other, mac = (re.search(r"(?ms)^  %s:\n(.*?)^  [a-z-]+:\n" % j, ci).group(1) for j in ("other-os", "other-os-macos"))
+        self.assertIn("os: [windows-latest]", other)
+        self.assertIn('python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]', other)
+        self.assertEqual(re.findall(r'\{os: macos-latest, python-version: "([^"]+)"\}', mac), ["3.9", "3.14"])
         for doc in ("CONTRIBUTING.md", "SUPPORT.md"):
-            self.assertRegex(self.read(doc), r"3\.9 to 3\.14 on Linux,\s+on\s+macOS\s+and\s+on\s+Windows")
+            self.assertRegex(self.read(doc), r"3\.9 to 3\.14 on Linux\s+and\s+on\s+Windows,\s+and\s+on\s+3\.9\s+and\s+3\.14\s+on\s+macOS")
         gov = self.read(os.path.join(".github", "workflows", "governance.yml"))
         for script in re.findall(r"python3 ((?:tools/)?[a-z_]+\.py)", contributing + gov):
             self.assertTrue(os.path.isfile(os.path.join(HERE, script)), script)

@@ -110,7 +110,8 @@ there should know:
 ## Proofs
 
 - **CI on every push and weekly** ([verify.yml](.github/workflows/verify.yml)): every `test_*.py` suite on Python 3.9
-  to 3.14 on Linux, macOS and Windows (there, a case the system cannot run is skipped with its reason),
+  to 3.14 on Linux and Windows, and on 3.9 and 3.14 on macOS (the author runs the versions between on a Mac before a
+  release; a case the system cannot run is skipped with its reason),
   with and without `cryptography`, the conformance vectors, a real
   PKCS#11 token (SoftHSM2) signing a ledger end to end, a tampered ledger
   that must be refused, the declared dependency floors, and the verifiers in the other languages.
