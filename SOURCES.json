@@ -135,6 +135,20 @@
       "why": "ML-DSA-44 cosignatures of checkpoints (SPEC §13, §36)"
     },
     {
+      "id": "factlog-tlog-proof",
+      "kind": "github-commit",
+      "ref": "hupe1980/factlog@main:vectors/record-3.tlog-proof",
+      "pinned": "65cbc071052cee3b17ed09f3cbb09796dd1bdfd8",
+      "why": "spec/vectors/factlog/, copied at 06512dcce025 (this is the last commit that changed the file; the same for checkpoint.vkeys, checkpoint.witnessed, witness.vkeys and intact.leaves; SHA256SUMS)"
+    },
+    {
+      "id": "factlog-cosigned",
+      "kind": "github-commit",
+      "ref": "hupe1980/factlog@main:vectors/checkpoint.cosigned",
+      "pinned": "f591f6abf8f2a501541f76936672623d7e0d907b",
+      "why": "spec/vectors/factlog/, copied at 06512dcce025 (this is the last commit that changed the file and cosigner.vkey; SHA256SUMS)"
+    },
+    {
       "id": "aac-cll-ed25519-vectors",
       "kind": "github-commit",
       "ref": "action-state-group/agent-action-capsule@main:vectors/cross-language/cll-ed25519-vectors.json",

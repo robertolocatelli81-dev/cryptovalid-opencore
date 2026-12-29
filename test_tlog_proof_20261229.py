@@ -6,6 +6,7 @@ The expected answers come from the specification; `TestOracle` asks the same que
 (verifiers/tile_oracle). CV_REQUIRE_GO_ORACLE=1 makes a missing Go an error."""
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -17,6 +18,7 @@ import unittest
 
 import cryptovalid_checkpoint as C
 import cryptovalid_merkle as M
+import cryptovalid_witness as W
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HAVE_ED = C._ed()[0] is not None
@@ -260,6 +262,64 @@ class TestCommand(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             rc = C.main(["tlog-proof", self.p, "--vkey", log_key(), "--leaf", self.leaf])
         self.assertEqual((rc, out.getvalue()), self.run_(self.p, "--vkey", log_key(), "--leaf", self.leaf)[:2])
+
+
+class TestFactlog(unittest.TestCase):
+    """files that another program wrote: hupe1980/factlog at 06512dc (MIT or Apache-2.0), spec/vectors/factlog/README.md"""
+    DIR = os.path.join(HERE, "spec", "vectors", "factlog")
+
+    def setUp(self):
+        self.b = {}
+        with open(os.path.join(self.DIR, "SHA256SUMS"), encoding="utf-8") as f:
+            sums = dict(reversed(line.split()) for line in f)
+        self.assertEqual({"./" + n for n in os.listdir(self.DIR)} - {"./README.md", "./SHA256SUMS"}, set(sums))
+        for name, want in sums.items():
+            with open(os.path.join(self.DIR, name), "rb") as f:
+                self.b[name[2:]] = f.read()
+            self.assertEqual(hashlib.sha256(self.b[name[2:]]).hexdigest(), want, name)
+        self.pq, self.ed = self.b["checkpoint.vkeys"].decode("ascii").split()   # the ML-DSA-44 key first
+        self.leaves = [bytes.fromhex(x.split()[2]) for x in self.b["intact.leaves"].decode("utf-8").splitlines() if " leaf " in x]
+        self.assertEqual(len(self.leaves), 6)
+
+    def test_the_reader(self):
+        p = C.parse_tlog_proof(self.b["record-3.tlog-proof"])
+        self.assertEqual((p["index"], len(p["proof"]), len(p["extra"]), p["proof"][0]), (2, 3, 256, self.leaves[3]))
+
+    @unittest.skipUnless(HAVE_ED, "signatures need cryptography")
+    def test_the_proof_holds_for_its_record_only(self):
+        proof, root = self.b["record-3.tlog-proof"], self.b["intact.leaves"].decode("utf-8").split()[-1]
+        r = C.verify_tlog_proof(proof, self.leaves[2], [self.ed])
+        self.assertEqual((r["stato"], r["tree_size"], r["root_sha256"], r["pq_outcome"]), ("OK", 6, root, "not_checked"))
+        for i, leaf in enumerate(self.leaves):
+            self.assertEqual(C.verify_tlog_proof(proof, leaf, [self.ed])["stato"], "OK" if i == 2 else "NON_VALIDA", i)
+        path = os.path.join(self.DIR, "record-3.tlog-proof")
+        for strict, want in (([], 0), (["--strict-pq"], 3)):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                code = C.main(["tlog-proof", path, "--leaf-hash", self.leaves[2].hex(), "--vkey", self.ed] + strict)
+            self.assertEqual(code, want)
+            self.assertIn("warning: post-quantum layer not checked", err.getvalue())
+
+    @unittest.skipUnless(HAVE_ED and HAVE_PQ, "ML-DSA needs cryptography >= 48")
+    def test_every_signature_of_the_three_files(self):
+        proof = self.b["record-3.tlog-proof"]
+        for keys in ([self.pq], [self.ed, self.pq]):
+            r = C.verify_tlog_proof(proof, self.leaves[2], keys)
+            self.assertEqual((r["stato"], r["pq_outcome"]), ("OK", "protected"))
+        lines = set()
+        for name, keyfile, types in (("checkpoint.cosigned", "cosigner.vkey", [1, 6, 6]), ("checkpoint.witnessed", "witness.vkeys", [1, 6, 6, 4])):
+            note_, wits = self.b[name], self.b[keyfile].decode("ascii").split()
+            r = C.verify_note(note_, [self.ed, self.pq] + wits)
+            self.assertEqual((r["stato"], [v["type"] for v in r["verified"]], r["ignored"], r["pq_outcome"]), ("OK", types, 0, "protected"))
+            w = W.verify_witnessed(note_, [self.ed, self.pq], wits, len(wits))
+            self.assertEqual((w["stato"], len(w["witnesses"])), ("OK", len(wits)))
+            text, sigs = C.split_note(note_)
+            lines |= set(sigs)
+            for i in range(len(sigs)):                 # each signature is one that is looked at: its last bit changed is refused
+                bad = [(n, raw[:-1] + bytes([raw[-1] ^ 1]) if k == i else raw) for k, (n, raw) in enumerate(sigs)]
+                data = text + "\n" + "".join(f"\u2014 {n} {b64(raw)}\n" for n, raw in bad)
+                self.assertEqual(C.verify_note(data.encode("utf-8"), [self.ed, self.pq] + wits)["stato"], "NON_VALIDA", (name, i))
+        lines |= set(C.split_note(C.parse_tlog_proof(proof)["checkpoint"])[1])
+        self.assertEqual(sorted(len(raw) > 2000 for _n, raw in lines), [False, False, True, True, True])   # 2 Ed25519, 3 ML-DSA-44
 
 
 @unittest.skipUnless(HAVE_ED, "signatures need cryptography")

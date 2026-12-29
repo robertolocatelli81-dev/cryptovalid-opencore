@@ -62,6 +62,9 @@ and does not say that another one is there.
 
 **Vectors.** `spec/vectors/aac-cll-ed25519/` is the copy of agent-action-capsule at `8309b817` (it was `92b8f214`, and the
 weekly control of the sources was red).
+`spec/vectors/factlog/` holds seven files of hupe1980/factlog, a Rust program of another author (MIT or Apache-2.0): a
+tlog-proof and two cosigned checkpoints. The proof, and the 5 distinct signatures of the three files (3 of ML-DSA-44, 2 of
+Ed25519), verify here; of the 6 leaf hashes of its log only the one the proof is for passes (measured on 2026-12-29).
 
 ## 0.34.0 (2026-12-26): security, verdicts change — every member of the pack manifest has a form and NaN is not JSON; the options of the JavaScript `verifyLedger` are closed; the log is not its own witness (SPEC v0.23)
 

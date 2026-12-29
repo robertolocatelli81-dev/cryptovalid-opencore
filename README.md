@@ -385,7 +385,8 @@ Other people's work this repository uses, each under its own licence:
   84 SLH-DSA sigVer cases of NIST ACVP-Server (NIST notice kept) in `spec/vectors/slhdsa/`; the KAT-39 MMR vectors of
   forestrie/protocol (MIT) in `spec/vectors/forestrie-mmr/` and the CLL proof vectors of
   action-state-group/agent-action-capsule (BSD-3-Clause) in `spec/vectors/aac-cll-mmr/` and its Ed25519 vectors in
-  `spec/vectors/aac-cll-ed25519/`; the Ed25519 edge cases of C2SP/CCTV (BSD-3-Clause) in `spec/vectors/cctv-ed25519/`,
+  `spec/vectors/aac-cll-ed25519/`; the Ed25519 edge cases of C2SP/CCTV (BSD-3-Clause) in `spec/vectors/cctv-ed25519/`;
+  the tlog-proof and the cosigned checkpoints of hupe1980/factlog (MIT or Apache-2.0) in `spec/vectors/factlog/`,
   each with its licence text;
   the text of RFC 10073 (IETF Trust and the document authors), in full and without modification, in
   `spec/vectors/rfc10073/`; two drand signatures from the tests of drand/tlock and drand/drand-client (MIT or

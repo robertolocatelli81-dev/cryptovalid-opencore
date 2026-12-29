@@ -43,7 +43,10 @@ spec/vectors/aac-cll-ed25519/LICENSE, the project's notice in
 spec/vectors/aac-cll-ed25519/NOTICE). spec/vectors/cctv-ed25519/ holds
 ed25519/ed25519vectors.json of C2SP/CCTV (commit b88c4b2, BSD-3-Clause,
 Copyright 2019 Google LLC, Copyright 2022 Filippo Valsorda; full text in
-spec/vectors/cctv-ed25519/LICENSE). spec/vectors/rfc10073/rfc10073.txt is RFC 10073 (Copyright (c)
+spec/vectors/cctv-ed25519/LICENSE). spec/vectors/factlog/ holds seven files of
+vectors/ of hupe1980/factlog (commit 06512dc, MIT OR Apache-2.0, taken under the
+Apache License 2.0, Copyright 2026 Frank Hübner; full text in
+spec/vectors/factlog/LICENSE). spec/vectors/rfc10073/rfc10073.txt is RFC 10073 (Copyright (c)
 2026 IETF Trust and the persons identified as the document authors), the text
 of rfc-editor.org kept in full and without modification, as the IETF Trust
 Legal Provisions 5.0 §3.c.i allow; it is not under the AGPL.
