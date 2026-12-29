@@ -21,6 +21,11 @@ run by the same author, not by a third party.
   the option exit 0 stays as in 0.34.0. **Announced:** from the first minor release that is neither before 0.37.0 nor
   before 2027-03-31, `not_checked` gives exit 3 without the option; a script can take 3 for "valid, post-quantum layer not
   checked" from now on.
+- **The Action has the input `strict-pq`** (`true` or `false`, default `false`): it passes `--strict-pq`, and exit 3 fails the step.
+- **Extension lines nobody signed are said.** C2SP allows a checkpoint with extension lines verified under the log's ML-DSA-44 key
+  alone, and that signature does not cover them. `verify_note`, `cryptovalid-verify checkpoint` and `tiles` say `OK` as 0.34.0
+  did, with the new member `extensions_unsigned: true` and a line on stderr; the outcome is `partial` (SPEC §16 rule 5).
+  A relying party with witnesses, and `tlog-proof`, refuse such a checkpoint.
 - A verifier that is given no ML-DSA key cannot see that a layer was taken off with its declaration: the outcome is `none`.
   Give the key, and the missing layer is a refusal.
 
@@ -44,6 +49,11 @@ not written. The test asks the same questions to `filippo.io/torchwood` `VerifyP
 **A verdict changes in C2SP notes too** (SPEC §38 rule 5): base64 whose unused bits are not zero is refused in signature lines,
 checkpoint roots, verifier keys and witness proofs. signed-note and tlog-checkpoint say decoders MUST reject it; 0.34.0
 read it, as `golang.org/x/mod/sumdb/note` does.
+
+**A verdict changes in Subresource Integrity** (`cryptovalid_sri`, experimental): a digest spelled in another way than RFC 4648
+§4 encodes it (no padding, URL-safe alphabet, unused bits not zero) is refused with the new code `not_canonical`; 0.34.0
+decoded it and said `ok: true`. The matching algorithm of the W3C Recommendation of 2016 and of the Level 2 draft of
+2026-03-20, read on 2026-12-29, compares the text: "a case-sensitive match for expectedValue".
 
 **With 0.34.0** (measured on files of both versions). What 0.34.0 wrote is verified here with the same verdict (the null
 layer above aside). In the other direction 0.34.0 refuses a pack 1.3, an archive with `/3` heads, a tree head `/2` and a JWS

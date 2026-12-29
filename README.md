@@ -367,7 +367,8 @@ listed in its `SHA256SUMS`; earlier releases are on GitHub and the index below o
 
 The action (`action.yml`, SPEC §27) downloads the wheel of that release, verifies its build provenance with
 `gh attestation verify` (built by this repository's `release-build.yml` at the tag), installs it in a new virtual
-environment and runs `cryptovalid-verify` with `args`; the step fails unless the verdict is valid (exit 0).
+environment and runs `cryptovalid-verify` with `args`; the step fails unless the verdict is valid (exit 0). With
+`strict-pq: true` (default `false`) it also fails, exit 3, when the post-quantum outcome is not `protected`.
 
 ## Credits
 

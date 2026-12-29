@@ -551,6 +551,37 @@ class TestFrontEnd(Keys):
         # the control: the root rewritten in the same way is refused by the ML-DSA-44 line
         self.assertEqual(check(C.sign_note(C.checkpoint_text(name, 5, b"\x01" * 32), name, ed) + pq_line), (1, "NON_VALIDA", "failed"))
 
+    def test_extension_lines_that_no_verified_signature_covers_are_said(self):
+        """C2SP allows a note verified under the ML-DSA-44 key alone, and that line does not sign the extension lines: the
+        verdict stays OK, `extensions_unsigned` is true, stderr says it, and the outcome is never `protected` (SPEC §16)."""
+        name, ed, pq, root = "example.org/log", bytes(range(32)), bytes(range(1, 33)), bytes(32)
+        ked = C.vkey(name, C.TYPE_ED25519, C.pubkey_from_seed(ed))
+        kpq = C.vkey(name, C.TYPE_MLDSA44, C.mldsa44_pubkey_from_seed(pq))
+        kw = C.vkey("w.example", C.TYPE_COSIG_V1, C.pubkey_from_seed(pq))
+        def note(extensions):
+            n = C.sign_note(C.checkpoint_text(name, 5, root, extensions), name, ed)
+            return C.cosign_v1(C.cosign_v1_mldsa44(n, name, pq, 1_800_000_000), "w.example", pq, 1_800_000_000)
+        p, os_dir = os.path.join(self.d, "unsigned"), os.path.join(self.d, "tiles-unsigned")
+        os.mkdir(os_dir)
+        plain, extended = note(None), note(["balance 100"])
+        forged = extended.replace(b"balance 100", b"balance 999")
+        for data, keys, want in ((extended, [kpq], (0, "OK", "partial", True)), (forged, [kpq], (0, "OK", "partial", True)),
+                                 (plain, [kpq], (0, "OK", "protected", False)), (extended, [ked, kpq], (0, "OK", "partial", False)),
+                                 (extended, [kw, kpq], (0, "OK", "partial", False)), (extended, [ked], (0, "OK", "not_checked", False)),
+                                 (forged, [ked, kpq], (1, "NON_VALIDA", "not_checked", False))):
+            with open(p, "wb") as f:
+                f.write(data)
+            argv = [x for k in keys for x in ("--vkey", k)]
+            code, doc, err = run(C.main, "verify", p, *argv)
+            self.assertEqual((code, doc["stato"], doc["pq_outcome"], doc["extensions_unsigned"]), want, keys)
+            self.assertEqual("warning: extension lines not signed" in err, want[3], err)
+            if want[3]:
+                self.assertEqual(run(C.main, "verify", p, "--strict-pq", *argv)[0], 3)
+                # `tiles` reads the same note: said there too, whatever the tiles are
+                doc, err = run(C.main, "tiles", os_dir, "--checkpoint", p, "--profile", "tlog-tiles", *argv)[1:]
+                self.assertIs(doc["checkpoint"]["extensions_unsigned"], True)
+                self.assertIn("warning: extension lines not signed", err)
+
     def test_mcp(self):
         import cryptovalid_mcp as M
         d = os.path.join(self.d, "m")

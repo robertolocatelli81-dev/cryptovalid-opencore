@@ -110,14 +110,14 @@ class Action(unittest.TestCase):
         for ver, crypto in (("1.2", "true"), ("1.2.3;id", "true"), ("../1.2.3", "true"), ("1.2.3 ", "true"),
                             ("1.2.3.4", "true"), ("1..3", "true"), ("1x2.3", "true"), ("1.2x3", "true"), (".2.3", "true"), ("1.2.", "true"), ("1.2.3\n4.5.6", "true"),
                             ("", "true"), ("v1.2.3", "true"), ("1.2.3", "yes"), ("1.2.3", "")):
-            r = self.step("verify", V=ver, CRYPTO=crypto, REPO="o/r", GH_TOKEN="t")
+            r = self.step("verify", V=ver, CRYPTO=crypto, STRICT_PQ="false", REPO="o/r", GH_TOKEN="t")
             self.assertEqual(r.returncode, 1, (ver, crypto, r.stderr))
             self.assertIn("::error::", r.stdout)
         self.assertEqual(self.calls_made(), [])
 
     def test_a_failed_provenance_check_installs_nothing(self):
         self.gh(attest_rc=1)
-        r = self.step("verify", V="0.28.1", CRYPTO="false", REPO="o/r", GH_TOKEN="t")
+        r = self.step("verify", V="0.28.1", CRYPTO="false", STRICT_PQ="false", REPO="o/r", GH_TOKEN="t")
         self.assertNotEqual(r.returncode, 0)
         calls = self.calls_made()
         self.assertEqual(len(calls), 2, calls)
@@ -138,15 +138,50 @@ class Action(unittest.TestCase):
         for rc in (0, 1, 2, 74):
             with open(self.out, "w", encoding="utf-8", newline=""):
                 pass
-            r = self.step("run", BIN=stub, CV_ARGS="  auto  evidence/*  $(id) ;x `id` \"a b\"\n--k\tv ", REC=rec,
+            r = self.step("run", BIN=stub, STRICT_PQ="false", CV_ARGS="  auto  evidence/*  $(id) ;x `id` \"a b\"\n--k\tv ", REC=rec,
                           RC=str(rc))
             self.assertEqual(r.returncode, rc)
             self.assertEqual(slurp(rec).splitlines(),
                              ["[auto]", "[evidence/*]", "[$(id)]", "[;x]", "[`id`]", '["a]', '[b"]', "[--k]", "[v]"])
             self.assertEqual(slurp(self.out), f"exit-code={rc}\n")
-        r = self.step("run", BIN=stub, CV_ARGS=" \n\t", REC=rec, RC="0")
+        r = self.step("run", BIN=stub, STRICT_PQ="false", CV_ARGS=" \n\t", REC=rec, RC="0")
         self.assertEqual(r.returncode, 1)
         self.assertIn("args is empty", r.stdout)
+
+    def test_strict_pq_is_off_by_default_and_closed(self):
+        """`strict-pq` (0.35.0): any value but `true` and `false` stops before any call; the default is off"""
+        self.assertRegex(self.text, r"(?m)^  strict-pq:\n    description: .*\n    required: false\n    default: \"false\"$")
+        self.assertEqual(self.text.count("STRICT_PQ: ${{ inputs.strict-pq }}"), 2)   # the step that checks it, the one that uses it
+        self.gh()
+        for v in ("", "True", "TRUE", "yes", "1", "true ", " true", "true\nfalse", "--strict-pq", "$(id)"):
+            r = self.step("verify", V="0.35.0", CRYPTO="true", STRICT_PQ=v, REPO="o/r", GH_TOKEN="t")
+            self.assertEqual(r.returncode, 1, (v, r.stderr))
+            self.assertIn("::error::strict-pq", r.stdout)
+        self.assertEqual(self.calls_made(), [])
+
+    def test_strict_pq_reaches_the_command_and_its_exit_3_the_step(self):
+        rec, stub = os.path.join(self.tmp, "argv"), os.path.join(self.tmp, "cv")
+        with open(stub, "w", encoding="utf-8", newline="") as f:
+            f.write('#!/bin/sh\nfor a in "$@"; do printf "[%s]\\n" "$a"; done > "$REC"\nexit "$RC"\n')
+        os.chmod(stub, 0o755)
+        for value, args, want in (("true", "auto evidence/ -- x", ["[auto]", "[--strict-pq]", "[evidence/]", "[--]", "[x]"]),
+                                  ("true", "auto", ["[auto]", "[--strict-pq]"]), ("false", "auto e", ["[auto]", "[e]"])):
+            with open(self.out, "w", encoding="utf-8", newline=""):
+                pass
+            r = self.step("run", BIN=stub, STRICT_PQ=value, CV_ARGS=args, REC=rec, RC="3")
+            self.assertEqual((r.returncode, slurp(self.out)), (3, "exit-code=3\n"))
+            self.assertEqual(slurp(rec).splitlines(), want)
+        r = self.step("run", BIN=stub, STRICT_PQ="true", CV_ARGS=" ", REC=rec, RC="0")   # no arguments: refused as before
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("args is empty", r.stdout)
+
+    def test_the_command_takes_the_option_there(self):
+        """the real command, after the name of each sub-command that the documentation of the input names"""
+        for cmd in ("auto", "pack", "archive", "ledger", "ap2", "cldma", "checkpoint", "tiles", "tlog-proof"):
+            r = subprocess.run([sys.executable, os.path.join(HERE, "verify_evidence.py"), cmd, "--strict-pq", "--help"],
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(r.returncode, 0, (cmd, r.stderr))
+            self.assertIn("--strict-pq", r.stdout, cmd)
 
 
 if __name__ == "__main__":

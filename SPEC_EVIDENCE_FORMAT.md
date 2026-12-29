@@ -1294,6 +1294,11 @@ Rules (NORMATIVE since v0.8):
    FiloSottile/torchwood @ 1c05157 goes further: it refuses every ML-DSA-44 cosignature, signed or verified, on a
    checkpoint with extension lines ("Unsigned extension lines are dangerous", `cosignature.go`); this rule refuses
    only a checkpoint whose extension lines no log signature covers.
+   Verifying a note alone (`verify_note`, `cryptovalid-verify checkpoint` and `tiles`) is not asking for its extension
+   lines, and C2SP allows the note: since v0.24 the verdict stays `OK`, the member `extensions_unsigned` is true when
+   every line that verified is ML-DSA-44 and the checkpoint has extension lines, the commands write one line on stderr
+   that starts with `warning: extension lines not signed`, and `pq_outcome` is `partial` (§37), never `protected`. In every
+   other result the member is false. A caller that uses extension lines must refuse them when it is true.
 6. **A witness does not have the name of the log** (v0.23, 2026-12-26). A witness key whose name is the name of a trusted
    log key, or the origin of the checkpoint the caller expects, is refused (`NoteError`) before any signature is read; a
    witness whose own name is that of a log it trusts, or of a checkpoint it is asked to cosign, refuses too
@@ -3020,7 +3025,7 @@ Written before `action.yml`. `uses: robertolocatelli81-dev/cryptovalid-opencore@
 `cryptovalid-verify <args>` in a GitHub Actions job, in this order, each step stopping the job when it fails:
 
 1. `version` (default: the version of the release the action is taken from) must be three dot-separated numbers and
-   `cryptography` `true` or `false`, before anything is downloaded.
+   `cryptography` and `strict-pq` (since v0.24; default `false`) `true` or `false`, before anything is downloaded.
 2. The wheel `cryptovalid_opencore-<version>-py3-none-any.whl` is downloaded from this repository's GitHub Release
    `v<version>`, and its build provenance is verified with `gh attestation verify` for exactly the signer
    `https://github.com/robertolocatelli81-dev/cryptovalid-opencore/.github/workflows/release-build.yml@refs/tags/v<version>`,
@@ -3029,7 +3034,9 @@ Written before `action.yml`. `uses: robertolocatelli81-dev/cryptovalid-opencore@
 3. Only then the wheel is installed, without dependencies, into a new virtual environment; with `cryptography: true`
    (default) `cryptography>=48` is installed from PyPI as well, by version range, not by hash.
 4. `args` is split on whitespace and passed as separate arguments, never through a shell (no quoting, globbing or
-   substitution). The step's exit status is that of `cryptovalid-verify` (0 valid, 1 not valid, 2 usage, 74 a check
+   substitution). With `strict-pq: true` the option `--strict-pq` (§37 rule 3) is passed after the first of them, the
+   name of the command. The step's exit status is that of `cryptovalid-verify` (0 valid, 1 not valid, 2 usage, 3 only with
+   `--strict-pq`, 74 a check
    that could not run here, or a receipt not written whole), also given as the output `exit-code`; the output `wheel-sha256` is the SHA-256 of the
    wheel that was verified.
 Inputs reach the scripts only through environment variables. Not done by the action: pinning the PyPI dependency by

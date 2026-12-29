@@ -46,7 +46,7 @@ def oracle(value, grammar):
             d = base64.b64decode(raw + "=" * (-len(raw) % 4), validate=True)
         except ValueError:
             return False
-        if len(d) != {"sha256": 32, "sha384": 48, "sha512": 64}[alg.lower()]:
+        if len(d) != {"sha256": 32, "sha384": 48, "sha512": 64}[alg.lower()] or base64.b64encode(d).decode() != b:
             return False
     return True
 
@@ -70,7 +70,27 @@ class Real(unittest.TestCase):
     def test_the_two_grammars_differ_on_the_alphabet(self):
         url = EMPTY.replace("+", "-").replace("/", "_")
         self.assertEqual(S.parse_integrity(url, "sri-2016")["why"], "grammar")
-        self.assertTrue(S.check_integrity(b"", url, "sri-l2")["ok"])
+        self.assertEqual(S.parse_integrity(url, "sri-l2")["why"], "not_canonical")   # in the grammar, and it matches nothing
+
+    def test_a_digest_spelled_otherwise_matches_nothing(self):
+        """The matching algorithm of both versions base64-encodes the digest (RFC 4648 §4) and asks for a case-sensitive
+        match with the text given (0.35.0): the same 32 or 64 bytes spelled in another way are not a match."""
+        h512 = base64.b64encode(hashlib.sha512(b"").digest()).decode()
+        for alg, h in (("sha256", EMPTY[7:]), ("sha512", h512)):
+            body, pad = h.rstrip("="), h[len(h.rstrip("=")):]
+            alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            unused = {1: 4, 2: 16}[len(pad)]                      # how many last letters give the same bytes
+            i = alphabet.index(body[-1])
+            others = [body[:-1] + alphabet[i + k] + pad for k in range(1, unused)] + [body, body + pad[:-1]]
+            for b in set(others) - {h}:
+                for g in S.GRAMMARS:
+                    self.assertEqual(base64.b64decode(b.rstrip("=") + pad), base64.b64decode(h))   # the same bytes
+                    r = S.check_integrity(b"", f"{alg}-{b}", g)
+                    self.assertEqual((r["ok"], r["why"], r["sri_match_would_accept"]), (False, "not_canonical", False), b)
+                    # beside a good expression too: closed, as every other code
+                    self.assertEqual(S.check_integrity(b"", f"{alg}-{h} {alg}-{b}", g)["why"], "not_canonical")
+            for g in S.GRAMMARS:
+                self.assertTrue(S.check_integrity(b"", f"{alg}-{h}", g)["ok"])
 
     def test_codes_and_their_order(self):
         h = base64.b64encode(hashlib.sha256(b"").digest()).decode()
@@ -80,6 +100,7 @@ class Real(unittest.TestCase):
                 ("sha384-" + h, "digest_length", False), ("sha256-" + h[:-2], "digest_length", False),
                 ("sha256-" + h + " md5-" + h, "alg_not_recognised", False), ("sha256-" + h + " sha256-%%", "grammar", False),
                 ("sha256-" + h + "\n", "grammar", True), ("sha256-" + h + "===", "grammar", True),
+                ("sha256-" + h[:-1], "not_canonical", False), ("sha256-" + h[:-1] + " sha384-" + h, "digest_length", False),
                 ("sha256-" + h + "?opté", "grammar", True), ("sha256" + h, "grammar", True),
                 ("md5-" + h + " sha256-%%", "grammar", True)):
             r = S.parse_integrity(v, "sri-2016")
@@ -125,7 +146,7 @@ class Generated(unittest.TestCase):
                 self.assertEqual(r["ok"], oracle(v, g), (v, g, r["why"]))
                 outcomes[r["why"]] = outcomes.get(r["why"], 0) + 1
         self.assertEqual(n, 8000)
-        for code in (None, "empty", "grammar", "alg_not_recognised", "digest_length"):
+        for code in (None, "empty", "grammar", "alg_not_recognised", "digest_length", "not_canonical"):
             self.assertGreaterEqual(outcomes.get(code, 0), 50, outcomes)   # every outcome generated, accepted ones too
 
     def test_oracle_can_disagree(self):

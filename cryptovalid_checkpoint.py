@@ -471,10 +471,11 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
     distinct verified line, so a witness may appear twice with two timestamps), ignored: n, ignored_vkeys: n, motivo,
     pq_outcome}. `pq_outcome` (SPEC §37): `protected` when a trusted ML-DSA-44 line verified, `not_checked` when the note
     carries one that no trusted key could check, `none` without any; `partial` when the line verified and the checkpoint has
-    extension lines, which ML-DSA-44 does not sign. `vkeys` is the set of keys admitted, not a list of lines required: a
+    extension lines, which ML-DSA-44 does not sign. `extensions_unsigned` (SPEC §16) is true with OK when the checkpoint has
+    extension lines and every verified line is an ML-DSA-44 one: nothing verified here covers them. `vkeys` is the set of keys admitted, not a list of lines required: a
     trusted ML-DSA-44 key whose line is not there gives `none`."""
     out = {"stato": "NON_VALIDA", "text": None, "verified": [], "ignored": 0, "ignored_vkeys": 0, "motivo": None,
-           "pq_outcome": "none"}
+           "pq_outcome": "none", "extensions_unsigned": False}
     known = {}
     for v in vkeys:
         name, kid, typ, pub = parse_vkey(v, strict=False)
@@ -573,7 +574,9 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
     if any(v["type"] == TYPE_MLDSA44 for v in out["verified"]):
         # tlog-cosignature: ML-DSA-44 signs origin, size and root, not the extension lines. Who holds the Ed25519 key alone
         # rewrites them and keeps the ML-DSA-44 line: a part of the note is covered, not the whole (SPEC §37 rule 1)
-        out["pq_outcome"] = "partial" if parse_checkpoint(text)["extensions"] else "protected"
+        extensions = bool(parse_checkpoint(text)["extensions"])
+        out["pq_outcome"] = "partial" if extensions else "protected"
+        out["extensions_unsigned"] = extensions and all(v["type"] == TYPE_MLDSA44 for v in out["verified"])
     return out
 
 
@@ -696,9 +699,17 @@ def verify_consistency_b64(old_size: int, old_root: bytes, new_size: int, new_ro
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import STRICT_PQ_HELP, pq_exit, os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
+    from verifier import STRICT_PQ_HELP, pq_exit, os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, say, write_output
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import STRICT_PQ_HELP, pq_exit, os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, write_output
+    from opencore.verifier import STRICT_PQ_HELP, pq_exit, os_error_text, emit, KeyNotUsable, OutputNotWritten, Parser, read_seed, receipt_cli, say, write_output
+
+
+def note_exit(code: int, r: Dict, strict: bool) -> int:
+    """pq_exit for the result of verify_note, and the line on stderr about extension lines nothing verified covers"""
+    if r["extensions_unsigned"]:
+        say("warning: extension lines not signed: the ML-DSA-44 line, the only one verified here, signs the origin, the size and "
+            "the root (extensions_unsigned, SPEC 16); give the log's Ed25519 key\n")
+    return pq_exit(code, r["pq_outcome"], strict)
 
 
 @receipt_cli
@@ -775,7 +786,7 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
             out["tiles"] = tr
             out["stato"] = tr["stato"]
         emit(json.dumps(out, ensure_ascii=False))
-        return pq_exit(0 if out["stato"] == "OK" else 1, r["pq_outcome"], a.strict_pq)
+        return note_exit(0 if out["stato"] == "OK" else 1, r, a.strict_pq)
     if a.cmd == "vkey-rfc6962":
         try:
             der = b64decode_strict(a.key_b64)
@@ -813,7 +824,7 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
         except (NoteError, OSError) as e:   # a malformed vkey or an unreadable file is the caller's error: JSON, exit 2
             emit(json.dumps({"stato": "ERRORE", "motivo": os_error_text(e)}, ensure_ascii=False)); return 2
         emit(json.dumps({k: (v if k != "text" else None) for k, v in r.items()}, ensure_ascii=False))
-        return pq_exit(0 if r["stato"] == "OK" else 1, r["pq_outcome"], a.strict_pq)
+        return note_exit(0 if r["stato"] == "OK" else 1, r, a.strict_pq)
     try:
         seed = load_seed_hex(a.key)
         if a.mldsa44:

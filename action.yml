@@ -27,6 +27,10 @@ inputs:
     description: "`true` (default) also installs cryptography >= 48 from PyPI (signatures, ML-DSA, DSSE); `false` keeps the stdlib-only hash verifier"
     required: false
     default: "true"
+  strict-pq:
+    description: "`true` adds `--strict-pq` after the command name in `args`: exit 3, and a failed step, when every check holds and the post-quantum outcome is not `protected` (0.35.0 or later; `vkey-rfc6962` and `beacon` do not take it). `false` (default): the option is not added"
+    required: false
+    default: "false"
   token:
     description: "Token used by `gh` to download the release file and read its attestation (read access to public data is enough)"
     required: false
@@ -36,7 +40,7 @@ outputs:
     description: "SHA-256 of the wheel that was verified and installed"
     value: ${{ steps.verify.outputs.wheel-sha256 }}
   exit-code:
-    description: "Exit code of cryptovalid-verify: 0 valid, 1 not valid, 2 usage, 74 a check that could not run here (the step fails unless it is 0)"
+    description: "Exit code of cryptovalid-verify: 0 valid, 1 not valid, 2 usage, 3 valid and not post-quantum `protected` (only with strict-pq), 74 a check that could not run here (the step fails unless it is 0)"
     value: ${{ steps.run.outputs.exit-code }}
 
 runs:
@@ -47,12 +51,14 @@ runs:
       env:
         V: ${{ inputs.version }}
         CRYPTO: ${{ inputs.cryptography }}
+        STRICT_PQ: ${{ inputs.strict-pq }}
         GH_TOKEN: ${{ inputs.token }}
         REPO: robertolocatelli81-dev/cryptovalid-opencore
       run: |
         set -euo pipefail
         [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version '$V' is not X.Y.Z"; exit 1; }
         case "$CRYPTO" in true|false) ;; *) echo "::error::cryptography '$CRYPTO' is neither true nor false"; exit 1;; esac
+        case "$STRICT_PQ" in true|false) ;; *) echo "::error::strict-pq '$STRICT_PQ' is neither true nor false"; exit 1;; esac
         d="$RUNNER_TEMP/cryptovalid-$V"
         rm -rf "$d" && mkdir -p "$d"
         whl="cryptovalid_opencore-$V-py3-none-any.whl"
@@ -73,12 +79,14 @@ runs:
       env:
         BIN: ${{ steps.verify.outputs.bin }}
         CV_ARGS: ${{ inputs.args }}
+        STRICT_PQ: ${{ inputs.strict-pq }}
       run: |
         set -uo pipefail
         set -f
         argv=()
         read -r -d '' -a argv <<< "$CV_ARGS" || true
         [ "${#argv[@]}" -gt 0 ] || { echo "::error::args is empty"; exit 1; }
+        if [ "$STRICT_PQ" = true ]; then argv=("${argv[0]}" --strict-pq "${argv[@]:1}"); fi
         rc=0
         "$BIN" "${argv[@]}" || rc=$?
         echo "exit-code=$rc" >> "$GITHUB_OUTPUT"

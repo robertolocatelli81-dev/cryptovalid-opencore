@@ -25,7 +25,11 @@ Closed by construction. `parse_integrity(value, grammar)` returns the hash expre
 code, in this order: `not_text` (not a str), `empty` (no hash expression), `grammar` (an expression outside the
 grammar: a character, a missing "-", padding not at the end, more than two "="), `alg_not_recognised` (a hash-algo
 outside sha256/sha384/sha512, which the grammar does not admit either), `digest_length` (the base64 decodes to another
-length than the algorithm's 32/48/64 bytes, or is not decodable). Options are kept and not interpreted (SRI defines none).
+length than the algorithm's 32/48/64 bytes, or is not decodable), `not_canonical` (since 0.35.0: those bytes spelled in
+another way than RFC 4648 §4 encodes them, i.e. without the padding, in the URL-safe alphabet, with unused bits that are
+not zero). The matching algorithm of both versions, read again on 2026-12-29, base64-encodes the digest of the bytes and
+asks for "a case-sensitive match for expectedValue": such a text is in the grammar and matches nothing. Options are kept
+and not interpreted (SRI defines none).
 
 Where the format and the SRI matching algorithm differ, and why this module refuses: the matching algorithm (REC
 §3.3.3 "parse metadata" and §3.3.5 "does response match metadataList"; Level 2 §3.3.2, §3.3.4) skips every token it
@@ -51,7 +55,7 @@ _B64 = {"sri-2016": re.compile(r"[A-Za-z0-9+/]+={0,2}"), "sri-l2": re.compile(r"
 _ALG_TOKEN = re.compile(r"[A-Za-z0-9]+")
 _WSP = re.compile(r"[ \t]+")
 _VCHAR = re.compile(r"[\x21-\x7e]*")
-CODES = ("not_text", "empty", "grammar", "alg_not_recognised", "digest_length")
+CODES = ("not_text", "empty", "grammar", "alg_not_recognised", "digest_length", "not_canonical")
 
 
 def _grammar(grammar: str) -> None:
@@ -90,6 +94,9 @@ def parse_integrity(value, grammar: str) -> Dict:
             digest = None
         if digest is None or len(digest) != ALGS[alg.lower()]:
             problems.add("digest_length")
+            continue
+        if base64.b64encode(digest).decode("ascii") != b64:
+            problems.add("not_canonical")
             continue
         kept.append({"alg": alg.lower(), "digest": digest.hex(), "options": options})
     for code in CODES[2:]:                         # the closed order of the docstring
