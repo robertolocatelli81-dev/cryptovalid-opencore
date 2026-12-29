@@ -511,8 +511,10 @@ its vectors do not change.
 v0.24 (2026-12-29, cryptovalid-opencore 0.35.0) puts ML-DSA beside Ed25519 on every signature this package makes (§36: pack
 format 1.3, `sig_domain` /3 of an archive, tree head `cryptovalid_sth/2`, RFC 9338 countersignature and RFC 9964 algorithms
 for COSE and JWS) and names the post-quantum outcome of a verification (§37: `pq_outcome`, `--strict-pq` with exit 3, the
-migration of the default exit). Additive: every document written without an ML-DSA key is the one of v0.23, and every
-document of v0.23 keeps its verdict and its exit. A verifier of v0.23 refuses the new forms by name (`format_unsupported`,
+migration of the default exit); it reads C2SP tlog-proofs (§38) and says when nothing verified covers the extension lines
+of a checkpoint (§16 rule 5). Every document written without an ML-DSA key is the one of v0.23, and a document of v0.23
+keeps its verdict and its exit, but for two that are now refused: a ledger entry whose `signature_pq` or `signer_pq` is
+present and null, empty or 0 (some verifiers already refused it), and a C2SP note with non-canonical base64 (§38 rule 5). A verifier of v0.23 refuses the new forms by name (`format_unsupported`,
 `..._signature_domain_mismatch`). The ledger format (§2–§5) and its vectors do not change.
 
 ## 7. Conformance (normative)
