@@ -43,6 +43,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
 import base64
+import hashlib
 import json
 import os
 import sys
@@ -61,6 +62,9 @@ VDS_RFC9162_SHA256 = 1          # COSE Verifiable Data Structure Algorithms regi
 LABEL_RECEIPTS, LABEL_VDS, LABEL_VDP = 394, 395, 396
 PROOF_INCLUSION, PROOF_CONSISTENCY = -1, -2
 COSE_ALG_EDDSA = -8
+COSE_ALG_MLDSA65 = -49          # RFC 9964 §3: pure ML-DSA-65, the empty context
+KTY_AKP = 7                     # RFC 9964 §4: COSE key type "AKP"
+L_PQ_KID = "cryptovalid.pq-kid"   # protected, private label (SPEC §36): the thumbprint of the ML-DSA-65 key that signs beside
 
 
 # ── minimal CBOR (RFC 8949) for: unsigned/negative ints, bytes, text, arrays, maps, bool/null ────
@@ -186,6 +190,27 @@ def _order_problem(pub: bytes, sig: bytes):
     return _o.strict_problem(pub, sig)   # a key or a signature of another length: key_not_decodable / r_not_decodable
 
 
+def _signer():
+    try:
+        import signer
+    except ImportError:   # python3 -m opencore.<module> from the parent directory
+        from opencore import signer
+    return signer
+
+
+def _pq_raw(public_key_b64: str) -> bytes:
+    """The 1952 bytes of an ML-DSA-65 public key in strict base64; ValueError otherwise."""
+    raw = _signer()._b64_strict(public_key_b64, _signer().PQ_PK_LEN)
+    if raw is None:
+        raise ValueError("a post-quantum key is the strict base64 of a 1952-byte ML-DSA-65 public key")
+    return raw
+
+
+def cose_pq_kid(public_key_b64: str) -> bytes:
+    """COSE Key Thumbprint (RFC 9679 §3, SHA-256) of the AKP key of ML-DSA-65: kty, alg and pub (RFC 9964 §6)."""
+    return hashlib.sha256(cbor_encode({1: KTY_AKP, 3: COSE_ALG_MLDSA65, -1: _pq_raw(public_key_b64)})).digest()
+
+
 def _load_sk(keyfile: str):
     Ed25519PrivateKey, _, ser = _ed()
     sk = Ed25519PrivateKey.from_private_bytes(read_seed(keyfile))   # SPEC §5 step 0
@@ -193,27 +218,68 @@ def _load_sk(keyfile: str):
     return sk, pk
 
 
-def _sth_payload(tree_size: int, root_hex: str, ts: str) -> bytes:
-    return json.dumps({"kind": "cryptovalid_sth/1", "root_sha256": root_hex, "tree_size": tree_size, "ts": ts},
-                      sort_keys=True, separators=(",", ":")).encode()
+STH_KIND, STH_KIND_2 = "cryptovalid_sth/1", "cryptovalid_sth/2"   # /2: Ed25519 and ML-DSA-65 (SPEC §36 rule 6)
 
 
-def signed_tree_head(leaves: List[bytes], keyfile: str) -> Dict:
+def _sth_payload(tree_size: int, root_hex: str, ts: str, pq_pubkey_b64: Optional[str] = None) -> bytes:
+    p = {"kind": STH_KIND, "root_sha256": root_hex, "tree_size": tree_size, "ts": ts}
+    if pq_pubkey_b64 is not None:
+        p.update(kind=STH_KIND_2, log_pq_pubkey_b64=pq_pubkey_b64)
+    return json.dumps(p, sort_keys=True, separators=(",", ":")).encode()
+
+
+def signed_tree_head(leaves: List[bytes], keyfile: str, pq_backend=None) -> Dict:
     """Tree head REALLY signed (until 2026-09-13 `cryptovalid_merkle.signed_tree_head` returned an unsigned
-    root: a misnomer, now renamed there). Signature: Ed25519 over the canonical STH payload."""
+    root: a misnomer, now renamed there). Signature: Ed25519 over the canonical STH payload; with `pq_backend`
+    (signer.pq_backend_from_args) ML-DSA-65 over the same bytes too, which name its key (kind cryptovalid_sth/2)."""
     sk, pk = _load_sk(keyfile)
     ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
     root = M.mth(leaves).hex()
+    if pq_backend is not None:
+        pq = pq_backend.public_key_b64
+        payload = _sth_payload(len(leaves), root, ts, pq)
+        return {"kind": STH_KIND_2, "tree_size": len(leaves), "root_sha256": root, "ts": ts, "log_pubkey_hex": pk,
+                "log_pq_pubkey_b64": pq, "signature_pq_hex": _signer().pq_sign(pq_backend, payload).hex(),
+                "signature_hex": sk.sign(payload).hex()}
     sig = sk.sign(_sth_payload(len(leaves), root, ts))
-    return {"kind": "cryptovalid_sth/1", "tree_size": len(leaves), "root_sha256": root, "ts": ts,
+    return {"kind": STH_KIND, "tree_size": len(leaves), "root_sha256": root, "ts": ts,
             "signature_hex": sig.hex(), "log_pubkey_hex": pk}
 
 
-def verify_sth(sth: Dict, trusted_pubkey_hex: Optional[str] = None) -> Dict:
+def verify_sth(sth: Dict, trusted_pubkey_hex: Optional[str] = None, trusted_pq_pubkey_b64: Optional[str] = None) -> Dict:
+    """SPEC §36 rule 6: the Ed25519 signature, then the ML-DSA-65 one of a cryptovalid_sth/2; `trusted_pq_pubkey_b64` makes
+    it required. `pq_outcome` is the one of §37."""
+    if trusted_pq_pubkey_b64 is not None:
+        _pq_raw(trusted_pq_pubkey_b64)   # the caller's key: ValueError when it is not one
+    r = _verify_sth_ed(sth, trusted_pubkey_hex)
+    if sth.get("kind") != STH_KIND_2:
+        r["pq_outcome"] = "failed" if trusted_pq_pubkey_b64 else "none"
+        if trusted_pq_pubkey_b64 and r["ok"]:
+            r.update(ok=False, why="pq_missing: the tree head carries no ML-DSA-65 signature, and a key is trusted")
+        return r
+    sg, pq, sig = _signer(), sth.get("log_pq_pubkey_b64"), sth.get("signature_pq_hex")
+    why = None
+    if not (isinstance(sig, str) and len(sig) == 2 * sg.PQ_SIG_LEN and set(sig) <= set("0123456789abcdef")):
+        why = "pq_layer_malformed"
+    else:
+        try:
+            why = sg.pq_problem(pq, _sth_payload(sth["tree_size"], sth["root_sha256"], sth["ts"], pq), bytes.fromhex(sig))
+        except (KeyError, TypeError, ValueError):
+            why = "pq_layer_malformed"
+    if why is None and trusted_pq_pubkey_b64 and pq != trusted_pq_pubkey_b64:
+        why = "pq_signer_mismatch"
+    r["pq_outcome"] = ("protected" if trusted_pq_pubkey_b64 else "not_checked") if why is None else (
+        "not_checked" if why == "pq_unverifiable" else "failed")
+    if why is not None and r["ok"] and (why != "pq_unverifiable" or trusted_pq_pubkey_b64):
+        r.update(ok=False, why=f"ML-DSA-65 signature of the tree head: {why}")
+    return r
+
+
+def _verify_sth_ed(sth: Dict, trusted_pubkey_hex: Optional[str] = None) -> Dict:
     """The STH signature is checked against the TRUSTED log key given by the relying party (the key
     inside the STH is informative only — trusting it would let anyone forge a tree head)."""
     _, Ed25519PublicKey, _ = _ed()
-    if sth.get("kind") != "cryptovalid_sth/1":     # the signed payload fixes this kind: a head that declares another is not ours
+    if sth.get("kind") not in (STH_KIND, STH_KIND_2):     # the signed payload fixes this kind: a head that declares another is not ours
         return {"ok": False, "why": f"unsupported tree head kind {sth.get('kind')!r}"}
     pk = trusted_pubkey_hex or sth.get("log_pubkey_hex")
     if not trusted_pubkey_hex:
@@ -227,18 +293,20 @@ def verify_sth(sth: Dict, trusted_pubkey_hex: Optional[str] = None) -> Dict:
         if why is not None:
             return {"ok": False, "signature_valid": False, "why": f"STH signature invalid: {why}"}
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(pk)).verify(
-            bytes.fromhex(sth["signature_hex"]), _sth_payload(sth["tree_size"], sth["root_sha256"], sth["ts"]))
+            bytes.fromhex(sth["signature_hex"]), _sth_payload(sth["tree_size"], sth["root_sha256"], sth["ts"],
+                                                              sth["log_pq_pubkey_b64"] if sth["kind"] == STH_KIND_2 else None))
         return {"ok": bool(trusted_pubkey_hex), "signature_valid": True, "why": note}
     except Exception:  # noqa: BLE001
         return {"ok": False, "signature_valid": False, "why": "STH signature invalid"}
 
 
 # ── receipts ───────────────────────────────────────────────────────────────────────────────
-def inclusion_receipt(ledger_path: str, index: int, keyfile: str, tsa_url: Optional[str] = None, tsa_certs=None) -> Dict:
+def inclusion_receipt(ledger_path: str, index: int, keyfile: str, tsa_url: Optional[str] = None, tsa_certs=None,
+                      pq_backend=None) -> Dict:
     leaves = M.leaves_from_ledger(ledger_path)
     if not (0 <= index < len(leaves)):
         raise IndexError(f"index {index} outside the ledger ({len(leaves)} entries)")
-    sth = signed_tree_head(leaves, keyfile)
+    sth = signed_tree_head(leaves, keyfile, pq_backend)
     path = [h.hex() for h in M.inclusion_proof(index, leaves)]
     import io
     entry = [json_loads(l) for l in io.StringIO(read_text_regular(ledger_path)) if l.strip()][index]   # SPEC §5 step 0
@@ -253,7 +321,7 @@ def inclusion_receipt(ledger_path: str, index: int, keyfile: str, tsa_url: Optio
     return r
 
 
-def consistency_receipt(old_sth: Dict, ledger_path: str, keyfile: str) -> Dict:
+def consistency_receipt(old_sth: Dict, ledger_path: str, keyfile: str, pq_backend=None) -> Dict:
     leaves = M.leaves_from_ledger(ledger_path)
     n1, n2 = int(old_sth["tree_size"]), len(leaves)
     if n1 == 0:
@@ -262,7 +330,7 @@ def consistency_receipt(old_sth: Dict, ledger_path: str, keyfile: str) -> Dict:
     if n2 < n1:
         return {"kind": KIND, "proof_type": "consistency", "ok": False,
                 "why": f"ledger SHRANK: {n1} → {n2} (truncation)", "tree_size_1": n1, "tree_size_2": n2}
-    sth = signed_tree_head(leaves, keyfile)
+    sth = signed_tree_head(leaves, keyfile, pq_backend)
     path = [h.hex() for h in M.consistency_proof(n1, leaves)] if 0 < n1 < n2 else []
     return {"kind": KIND, "proof_type": "consistency", "vds": "RFC9162_SHA256",
             "tree_size_1": n1, "tree_size_2": n2, "root_1": old_sth["root_sha256"], "root_2": sth["root_sha256"],
@@ -270,7 +338,15 @@ def consistency_receipt(old_sth: Dict, ledger_path: str, keyfile: str) -> Dict:
 
 
 def verify_receipt(r: Dict, trusted_pubkey_hex: str, leaf_canonical: Optional[bytes] = None,
-                   trusted_root_1_hex: Optional[str] = None) -> Dict:
+                   trusted_root_1_hex: Optional[str] = None, trusted_pq_pubkey_b64: Optional[str] = None) -> Dict:
+    """The checks of `_verify_receipt`, and `pq_outcome` (SPEC §37), the one of its tree head."""
+    seen: Dict = {}
+    out = _verify_receipt(r, trusted_pubkey_hex, leaf_canonical, trusted_root_1_hex, trusted_pq_pubkey_b64, seen)
+    return {**out, "pq_outcome": seen.get("pq_outcome", "failed" if trusted_pq_pubkey_b64 else "none")}
+
+
+def _verify_receipt(r: Dict, trusted_pubkey_hex: str, leaf_canonical: Optional[bytes],
+                    trusted_root_1_hex: Optional[str], trusted_pq_pubkey_b64: Optional[str], seen: Dict) -> Dict:
     """Offline verification, fail-closed (council 14/09):
     Inclusion: `leaf_canonical` (the relying party's OWN entry, canonical bytes) is REQUIRED — a receipt only
     proves the inclusion of the leaf you hand it, never of a leaf it names itself; `tree_size` must equal the
@@ -286,7 +362,8 @@ def verify_receipt(r: Dict, trusted_pubkey_hex: str, leaf_canonical: Optional[by
     sth = r.get("sth") or {}
     if not isinstance(sth, dict):
         return {"ok": False, "why": "STH: not a JSON object"}
-    s = verify_sth(sth, trusted_pubkey_hex)
+    s = verify_sth(sth, trusted_pubkey_hex, trusted_pq_pubkey_b64)
+    seen["pq_outcome"] = s["pq_outcome"]
     if not s.get("ok"):
         return {"ok": False, "why": f"STH: {s.get('why')}"}
     try:
@@ -414,10 +491,24 @@ def _sig_structure(protected: bytes, payload: bytes) -> bytes:
     return cbor_encode(["Signature1", protected, b"", payload])
 
 
-def to_cose(r: Dict, keyfile: str) -> bytes:
-    """COSE Receipt: protected {alg: EdDSA, vds: 1, kid: log key}; unprotected {vdp: {-1: [ts, idx, path]}}
-    or {-2: [ts1, ts2, path]}; payload = tree root (bytes); signature Ed25519 over Sig_structure."""
+def to_cose_pq(r: Dict, pq_backend) -> bytes:
+    """The second Receipt of SPEC §36 rule 6: the bytes `to_cose` signs with Ed25519, signed with ML-DSA-65 (alg -49)."""
+    return _to_cose(r, {1: COSE_ALG_MLDSA65, 4: cose_pq_kid(pq_backend.public_key_b64)}, lambda m: _signer().pq_sign(pq_backend, m))
+
+
+def to_cose(r: Dict, keyfile: str, pq_backend=None) -> bytes:
+    """The Ed25519 COSE Receipt of `_to_cose`; with `pq_backend` its protected header names the key of `to_cose_pq`."""
     sk, pk = _load_sk(keyfile)
+    header = {1: COSE_ALG_EDDSA, 4: bytes.fromhex(pk)}
+    if pq_backend is not None:
+        header[L_PQ_KID] = cose_pq_kid(pq_backend.public_key_b64)
+    return _to_cose(r, header, sk.sign)
+
+
+def _to_cose(r: Dict, header: Dict, sign) -> bytes:
+    """COSE Receipt: protected {alg: EdDSA, vds: 1, kid: log key}; unprotected {vdp: {-1: [ts, idx, path]}}
+    or {-2: [ts1, ts2, path]}; payload = tree root (bytes); signature over Sig_structure."""
+    protected = cbor_encode({**header, LABEL_VDS: VDS_RFC9162_SHA256})
     # RFC 9942 §5.2/5.3 (IANA, checked 2026-09-13): each proof type is an ARRAY OF BSTR, every bstr being the
     # CBOR encoding of the proof structure [tree-size, leaf-index, inclusion-path] / [size-1, size-2, path]
     if r["proof_type"] == "inclusion":
@@ -430,11 +521,9 @@ def to_cose(r: Dict, keyfile: str) -> bytes:
         # from its own trusted root_1 and the path (council 14/09: it was attached and never recomputed)
         proof = {PROOF_CONSISTENCY: [cbor_encode([r["tree_size_1"], r["tree_size_2"], [bytes.fromhex(h) for h in r["consistency_path"]]])]}
         payload = bytes.fromhex(r["root_2"])
-        protected = cbor_encode({1: COSE_ALG_EDDSA, LABEL_VDS: VDS_RFC9162_SHA256, 4: bytes.fromhex(pk)})
-        sig = sk.sign(_sig_structure(protected, payload))
+        sig = sign(_sig_structure(protected, payload))
         return b"\xd2" + cbor_encode([protected, {LABEL_VDP: proof}, None, sig])   # payload nil = detached
-    protected = cbor_encode({1: COSE_ALG_EDDSA, LABEL_VDS: VDS_RFC9162_SHA256, 4: bytes.fromhex(pk)})
-    sig = sk.sign(_sig_structure(protected, payload))
+    sig = sign(_sig_structure(protected, payload))
     return b"\xd2" + cbor_encode([protected, {LABEL_VDP: proof}, payload, sig])     # tag 18 = COSE_Sign1
 
 
@@ -464,8 +553,34 @@ def cose_crit_problem(protected: Dict, unprotected: Dict, understood: frozenset)
     return None
 
 
-def verify_cose(cose: bytes, trusted_pubkey_hex: str, leaf_hash_hex: Optional[str] = None,
-                trusted_root_1_hex: Optional[str] = None) -> Dict:
+def _pq_verify(pq_pubkey_b64: str, sig, message: bytes) -> None:
+    """ValueError with the reason when `sig` is not an ML-DSA-65 signature of `message` under the key."""
+    why = _signer().pq_problem(pq_pubkey_b64, message, sig)
+    if why is not None:
+        raise ValueError(why)
+
+
+def verify_cose(cose: bytes, trusted_pubkey_hex: Optional[str], leaf_hash_hex: Optional[str] = None,
+                trusted_root_1_hex: Optional[str] = None, trusted_pq_pubkey_b64: Optional[str] = None) -> Dict:
+    """One COSE Receipt. With `trusted_pq_pubkey_b64` it must be the ML-DSA-65 one (alg -49) under that key, and the
+    Ed25519 one is refused (`pq_missing`): check the two receipts of a tree head with two calls. `pq_outcome`: SPEC §37."""
+    if trusted_pq_pubkey_b64 is not None:
+        _pq_raw(trusted_pq_pubkey_b64)
+    out = _verify_cose(cose, trusted_pubkey_hex, leaf_hash_hex, trusted_root_1_hex, trusted_pq_pubkey_b64)
+    if trusted_pq_pubkey_b64:
+        out["pq_outcome"] = "protected" if out["ok"] else "failed"
+    else:
+        try:
+            ph = cbor_decode(cbor_decode(cose[1:])[0])
+            carried = ph.get(1) == COSE_ALG_MLDSA65 or L_PQ_KID in ph
+        except Exception:  # noqa: BLE001 — not a receipt: refused above
+            carried = False
+        out["pq_outcome"] = "not_checked" if carried else "none"
+    return out
+
+
+def _verify_cose(cose: bytes, trusted_pubkey_hex: Optional[str], leaf_hash_hex: Optional[str],
+                 trusted_root_1_hex: Optional[str], pq: Optional[str]) -> Dict:
     _, Ed25519PublicKey, _ = _ed()
     try:
         if cose[:1] != b"\xd2":
@@ -475,19 +590,31 @@ def verify_cose(cose: bytes, trusted_pubkey_hex: str, leaf_hash_hex: Optional[st
         crit = cose_crit_problem(ph, unprotected, COSE_CRIT_RECEIPT)
         if crit:
             return {"ok": False, "why": crit}
-        if ph.get(1) != COSE_ALG_EDDSA or ph.get(LABEL_VDS) != VDS_RFC9162_SHA256:
+        if ph.get(LABEL_VDS) != VDS_RFC9162_SHA256 or ph.get(1) not in (COSE_ALG_EDDSA, COSE_ALG_MLDSA65):
             return {"ok": False, "why": "unsupported alg/vds"}
-        if ph.get(4) != bytes.fromhex(trusted_pubkey_hex):
-            return {"ok": False, "why": "kid differs from the trusted log key"}
-        pk = Ed25519PublicKey.from_public_bytes(bytes.fromhex(trusted_pubkey_hex))
-        why = _order_problem(bytes.fromhex(trusted_pubkey_hex), sig if isinstance(sig, bytes) else b"")
-        if why is not None:   # 0.22.0: small/mixed-order log key or small-order R (NEMESIS 19/10/2026)
-            return {"ok": False, "why": f"signature invalid: {why}"}
+        if pq is not None and ph[1] != COSE_ALG_MLDSA65:
+            return {"ok": False, "why": "pq_missing: an ML-DSA-65 key is trusted and this receipt is signed with Ed25519"}
+        if ph[1] == COSE_ALG_MLDSA65:
+            if pq is None:
+                return {"ok": False, "why": "an ML-DSA-65 receipt: pass trusted_pq_pubkey_b64 (the log's ML-DSA-65 key)"}
+            if ph.get(4) != cose_pq_kid(pq):
+                return {"ok": False, "why": "kid differs from the trusted log key"}
+            def check(m):
+                _pq_verify(pq, sig, m)
+        else:
+            if not trusted_pubkey_hex or ph.get(4) != bytes.fromhex(trusted_pubkey_hex):
+                return {"ok": False, "why": "kid differs from the trusted log key"}
+            pk = Ed25519PublicKey.from_public_bytes(bytes.fromhex(trusted_pubkey_hex))
+            why = _order_problem(bytes.fromhex(trusted_pubkey_hex), sig if isinstance(sig, bytes) else b"")
+            if why is not None:   # 0.22.0: small/mixed-order log key or small-order R (NEMESIS 19/10/2026)
+                return {"ok": False, "why": f"signature invalid: {why}"}
+            def check(m):
+                pk.verify(sig, m)
         vdp = unprotected.get(LABEL_VDP) or {}          # proofs live in the UNPROTECTED header (RFC 9942): not signed
         if PROOF_INCLUSION in vdp:
             if payload is None:
                 return {"ok": False, "why": "inclusion receipt with detached payload not supported by this verifier"}
-            pk.verify(sig, _sig_structure(protected, payload))
+            check(_sig_structure(protected, payload))
             ts, idx, path = cbor_decode(vdp[PROOF_INCLUSION][0])
             if not (type(ts) is int and type(idx) is int and ts >= 0 and idx >= 0 and isinstance(path, list)):
                 return {"ok": False, "why": "malformed inclusion proof: tree-size and leaf-index are uint (RFC 9942)"}   # audit V1 #9
@@ -507,7 +634,7 @@ def verify_cose(cose: bytes, trusted_pubkey_hex: str, leaf_hash_hex: Optional[st
             new_root = roots[1] if payload is None else payload
             if payload is not None and payload != roots[1]:
                 return {"ok": False, "why": "attached payload differs from the recomputed root_2"}
-            pk.verify(sig, _sig_structure(protected, new_root))      # detached: the payload is the RECOMPUTED root
+            check(_sig_structure(protected, new_root))      # detached: the payload is the RECOMPUTED root
             return {"ok": True, "proof": "consistency", "sizes_from_unsigned_proof": [n1, n2], "root_2": new_root.hex(),
                     "why": "signature valid over the root_2 recomputed from your root_1 and the path (append-only growth)"}
         return {"ok": False, "why": "no proof in vdp"}
@@ -519,9 +646,9 @@ def verify_cose(cose: bytes, trusted_pubkey_hex: str, leaf_hash_hex: Optional[st
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import emit, Parser, read_input_text, read_text_regular, receipt_cli, write_output, read_seed
+    from verifier import STRICT_PQ_HELP, pq_exit, emit, Parser, read_input_text, read_text_regular, receipt_cli, write_output, read_seed
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import emit, Parser, read_input_text, read_text_regular, receipt_cli, write_output, read_seed
+    from opencore.verifier import STRICT_PQ_HELP, pq_exit, emit, Parser, read_input_text, read_text_regular, receipt_cli, write_output, read_seed
 
 
 @receipt_cli
@@ -540,17 +667,28 @@ def main(argv: Optional[List[str]] = None) -> int:
     c = sub.add_parser("consistency"); c.add_argument("old_sth_json"); c.add_argument("ledger"); c.add_argument("keyfile")
     v = sub.add_parser("verify"); v.add_argument("receipt_json"); v.add_argument("trusted_pubkey_hex")
     v.add_argument("--entry-json", help="inclusion: file with YOUR entry (JSON object)"); v.add_argument("--trusted-root-1", help="consistency: YOUR previous root (hex)")
+    b.add_argument("--cose-pq", help="write the ML-DSA-65 COSE_Sign1 (alg -49, RFC 9964) to this file (SPEC §36; needs --pq-key or --pq-kms)")
+    for s in (a, b, c):
+        s.add_argument("--pq-key", help="ML-DSA-65 key file (signer.py keygen --pq): the tree head is signed with both keys")
+        s.add_argument("--pq-kms", help="AWS KMS key id/ARN/alias with KeySpec ML_DSA_65, instead of --pq-key")
+    v.add_argument("--trusted-pq-pubkey", help="ML-DSA-65 log key (base64) the tree head must also be signed with")
+    v.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     args = p.parse_args(argv)
+    pq = _signer().pq_backend_from_args(args.pq_key, args.pq_kms) if args.cmd != "verify" else None
     if args.cmd == "sth":
-        emit(json.dumps(signed_tree_head(M.leaves_from_ledger(args.ledger), args.keyfile), indent=1)); return 0
+        emit(json.dumps(signed_tree_head(M.leaves_from_ledger(args.ledger), args.keyfile, pq), indent=1)); return 0
     if args.cmd == "inclusion":
-        r = inclusion_receipt(args.ledger, args.index, args.keyfile, args.tsa, args.tsa_cert)
+        if args.cose_pq and pq is None:
+            p.error("--cose-pq needs --pq-key or --pq-kms")
+        r = inclusion_receipt(args.ledger, args.index, args.keyfile, args.tsa, args.tsa_cert, pq)
         if args.cose:
-            write_output(args.cose, to_cose(r, args.keyfile))   # 0.20.3: whole, or exit 74
+            write_output(args.cose, to_cose(r, args.keyfile, pq if args.cose_pq else None))   # 0.20.3: whole, or exit 74
+        if args.cose_pq:
+            write_output(args.cose_pq, to_cose_pq(r, pq))
         emit(json.dumps(r, indent=1)); return 0
     if args.cmd == "consistency":
         old = json_loads(read_input_text(args.old_sth_json))   # SPEC §5 step 0: a regular file or a pipe, bounded
-        r = consistency_receipt(old.get("sth", old), args.ledger, args.keyfile)
+        r = consistency_receipt(old.get("sth", old), args.ledger, args.keyfile, pq)
         emit(json.dumps(r, indent=1)); return 0 if r.get("ok", True) else 1
     def _no_dup(pairs):   # SPEC v0.13 §21 rule 2: a key written twice is refused (until 0.27.0 the last value was read)
         seen = {}
@@ -566,6 +704,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         except (OSError, ValueError, RecursionError) as e:
             return None, f"{what} unreadable: " + ("duplicate_key" if str(e) == "duplicate_key" else type(e).__name__)
         return (obj, None) if isinstance(obj, dict) else (None, f"{what} is not a JSON object")
+    if args.trusted_pq_pubkey is not None:
+        try:
+            _pq_raw(args.trusted_pq_pubkey)
+        except ValueError as e:
+            p.error(f"--trusted-pq-pubkey: {e}")
     rcpt, why = _load(args.receipt_json, "receipt")
     if why:
         emit(json.dumps({"ok": False, "why": why}, indent=1)); return 1
@@ -575,8 +718,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if why:
             emit(json.dumps({"ok": False, "why": why}, indent=1)); return 1
         leaf = M.canonical(entry)
-    res = verify_receipt(rcpt, args.trusted_pubkey_hex, leaf_canonical=leaf, trusted_root_1_hex=args.trusted_root_1)
-    emit(json.dumps(res, indent=1)); return 0 if res["ok"] else 1
+    res = verify_receipt(rcpt, args.trusted_pubkey_hex, leaf_canonical=leaf, trusted_root_1_hex=args.trusted_root_1,
+                         trusted_pq_pubkey_b64=args.trusted_pq_pubkey)
+    emit(json.dumps(res, indent=1)); return pq_exit(0 if res["ok"] else 1, res["pq_outcome"], args.strict_pq)
 
 
 if __name__ == "__main__":

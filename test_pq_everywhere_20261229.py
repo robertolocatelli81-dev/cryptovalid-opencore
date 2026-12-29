@@ -9,6 +9,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cryptovalid_checkpoint as C
 import cryptovalid_ingest as I
+import cryptovalid_jws as J
+import cryptovalid_receipt as R
+import cryptovalid_scitt as SC
 import cryptovalid_tip as T
 import evidence_pack as EP
 import signer
@@ -534,6 +537,255 @@ class TestFrontEnd(Keys):
         self.assertEqual(M.t_verify_archive(args)["result"]["pq_outcome"], "not_checked")
         r = M.t_verify_archive(dict(args, expected_pq_pubkey_b64=[self.pq_pk]))["result"]
         self.assertEqual((r["ok"], r["pq_outcome"]), (True, "protected"))
+
+
+@NEEDS_PQ
+class TestCoseAndJose(Keys):
+    CTY = "application/json"
+
+    def test_thumbprints_of_rfc_9964(self):
+        """Appendix A of RFC 9964: the ML-DSA-65 key of the all-zero seed and its two thumbprints"""
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+        pub = base64.b64encode(mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32)).public_key().public_bytes_raw()).decode()
+        self.assertEqual(J.pq_kid(pub), "Suiu29qbfuaBaR4Ats-c6XQBePB_OpAxAwcTR_0KXVM")
+        self.assertEqual(R.cose_pq_kid(pub).hex(), "b788acf242f1f1d6532926d816e76e1636874267f2a48c84c4e65789ab80cc02")
+
+    # ── SCITT ──
+    def statement(self, pq=True):
+        return SC.signed_statement(b'{"a":1}', self.CTY, "https://issuer.example", "s", self.ed,
+                                   pq_backend=signer.FilePQBackend(self.pq) if pq else None)
+
+    def issuer(self, cose, pin=True):
+        r = SC.verify_signed_statement(cose, self.ed_pk, issuer_pq_pubkey_b64=self.pq_pk if pin else None)
+        return r["ok"], r["pq_outcome"], (r["why"] or "").split(":")[0]
+
+    def edit(self, cose, fn):
+        parts = R.cbor_decode(cose[1:])
+        fn(parts)
+        return SC.TAG_COSE_SIGN1 + R.cbor_encode(parts)
+
+    def test_statement(self):
+        plain, good = self.statement(False), self.statement()
+        self.assertEqual(R.cbor_decode(plain[1:])[1], {})
+        self.assertNotIn(SC.L_PQ_KID, R.cbor_decode(R.cbor_decode(plain[1:])[0]))
+        self.assertEqual(self.issuer(plain, False)[:2], (True, "none"))
+        self.assertEqual(self.issuer(plain), (False, "failed", "pq_missing"))
+        self.assertEqual(self.issuer(good)[:2], (True, "protected"))
+        self.assertEqual(self.issuer(good, False)[:2], (True, "not_checked"))
+        r = SC.verify_signed_statement(good, self.ed_pk, issuer_pq_pubkey_b64=self.pq2_pk)
+        self.assertEqual((r["ok"], r["pq_outcome"], r["why"].split(":")[0]), (False, "failed", "pq_signer_mismatch"))
+
+    def test_statement_layer_taken_off_or_changed(self):
+        good = self.statement()
+        off = self.edit(good, lambda p: p[1].clear())                  # RFC 9943: a TS may empty the unprotected header
+        self.assertEqual(self.issuer(off, False)[:2], (True, "not_checked"))
+        self.assertEqual(self.issuer(off), (False, "failed", "pq_missing"))
+        def flip(p):
+            p[1][11][2] = p[1][11][2][:-1] + bytes([p[1][11][2][-1] ^ 1])
+        self.assertEqual(self.issuer(self.edit(good, flip)), (False, "failed", "bad_pq_signature"))
+        def two(p):
+            p[1][11] = [[R.cbor_encode({1: -8, 4: b"witness"}), {}, bytes(64)], p[1][11]]
+        self.assertEqual(self.issuer(self.edit(good, two))[:2], (True, "protected"))     # another's countersignature beside it
+        def swap(p):                                                                     # from another statement of the same Issuer
+            other = SC.signed_statement(b"x", self.CTY, "https://issuer.example", "s", self.ed, pq_backend=signer.FilePQBackend(self.pq))
+            p[1][11] = R.cbor_decode(other[1:])[1][11]
+        self.assertEqual(self.issuer(self.edit(good, swap)), (False, "failed", "bad_pq_signature"))
+        for bad in (1, b"x", [], [b"x"], [b"x", {}], [b"", {}, 1], [b"\xff", {}, b""], {}, None, [1]):
+            r = self.issuer(self.edit(good, lambda p: p[1].__setitem__(11, bad)))
+            self.assertEqual(r[0], False, bad)
+            self.assertEqual(r[1], "failed", bad)
+
+    def test_the_declaration_is_signed_by_ed25519(self):
+        def undeclare(p):
+            h = R.cbor_decode(p[0]); h.pop(SC.L_PQ_KID); p[0] = R.cbor_encode(h); p[1].clear()
+        self.assertFalse(self.issuer(self.edit(self.statement(), undeclare), False)[0])
+
+    def ts(self, statement_pq, ts_pq):
+        led = os.path.join(self.d, "ts.jsonl")
+        cose = self.statement(statement_pq)
+        reg = SC.register(cose, led, self.ed_pk, issuer_pq_pubkey_b64=self.pq_pk if statement_pq else None)
+        rs = SC.receipts(led, reg["index"], self.ed2, "https://ts.example", pq_backend=signer.FilePQBackend(self.pq2) if ts_pq else None)
+        return cose, rs
+
+    def transparent(self, cose, rs, issuer=False, ts=False):
+        r = SC.verify_transparent_statement(SC.transparent_statement(cose, rs) if rs else cose, self.ed_pk, self.ed2_pk,
+                                            issuer_pq_pubkey_b64=self.pq_pk if issuer else None, ts_pq_pubkey_b64=self.pq2_pk if ts else None)
+        return r["ok"], r["pq_outcome"]
+
+    def test_transparent_statement(self):
+        cose, rs = self.ts(True, True)
+        self.assertEqual(len(rs), 2)
+        self.assertEqual([R.cbor_decode(R.cbor_decode(x[1:])[0])[1] for x in rs], [-8, -49])
+        self.assertEqual(self.transparent(cose, rs, True, True), (True, "protected"))
+        self.assertEqual(self.transparent(cose, rs), (True, "not_checked"))
+        self.assertEqual(self.transparent(cose, rs, True), (True, "not_checked"))
+        self.assertEqual(self.transparent(cose, rs, False, True), (True, "not_checked"))
+        # each layer taken off, alone and with the other
+        self.assertEqual(self.transparent(cose, rs[:1], True, True), (False, "failed"))
+        self.assertEqual(self.transparent(cose, rs[1:], True, True), (False, "protected"))   # the EdDSA receipt is required too
+        self.assertEqual(self.transparent(cose, rs[:1]), (True, "not_checked"))        # the EdDSA receipt names the key
+        bare = self.edit(cose, lambda p: p[1].clear())
+        self.assertEqual(self.transparent(bare, rs, True, True)[0], False)
+        self.assertEqual(self.transparent(bare, rs[:1], True, True), (False, "failed"))
+        self.assertEqual(self.transparent(bare, rs, False, True), (True, "not_checked"))
+        forged = self.edit(rs[1], lambda p: p.__setitem__(3, p[3][:-1] + bytes([p[3][-1] ^ 1])))
+        self.assertEqual(self.transparent(cose, [rs[0], forged], True, True), (False, "failed"))
+        self.assertEqual(self.transparent(cose, rs[:0], True, True), (False, "failed"))
+
+    def test_transparent_statement_with_one_layer(self):
+        cose, rs = self.ts(True, False)
+        self.assertEqual(len(rs), 1)
+        self.assertEqual(self.transparent(cose, rs, True), (True, "partial"))
+        cose, rs = self.ts(False, True)
+        self.assertEqual(self.transparent(cose, rs, False, True), (True, "partial"))
+        cose, rs = self.ts(False, False)
+        self.assertEqual(self.transparent(cose, rs), (True, "none"))
+        self.assertEqual(self.transparent(cose, rs, False, True), (False, "failed"))
+
+    def test_scitt_command_line(self):
+        f = {n: os.path.join(self.d, n) for n in ("st", "signed", "led", "ts")}
+        with open(f["st"], "wb") as h:
+            h.write(b"{}")
+        self.assertEqual(run(SC.main, "sign", f["st"], "--cty", self.CTY, "--iss", "i", "--sub", "s", "--key", self.ed, "--pq-key", self.pq,
+                             "--out", f["signed"])[0], 0)
+        self.assertEqual(run(SC.main, "register", f["signed"], "--ledger", f["led"], "--issuer-pubkey", self.ed_pk, "--issuer-pq-pubkey", self.pq2_pk,
+                             "--ts-key", self.ed2, "--ts-iss", "t", "--out", f["ts"])[0], 2)
+        self.assertFalse(os.path.exists(f["led"]))
+        self.assertEqual(run(SC.main, "register", f["signed"], "--ledger", f["led"], "--issuer-pubkey", self.ed_pk, "--issuer-pq-pubkey", self.pq_pk,
+                             "--ts-key", self.ed2, "--ts-pq-key", self.pq2, "--ts-iss", "t", "--out", f["ts"])[0], 0)
+        base = ("verify", f["ts"], "--issuer-pubkey", self.ed_pk, "--ts-pubkey", self.ed2_pk)
+        code, doc, err = run(SC.main, *base)
+        self.assertEqual((code, doc["pq_outcome"], err.startswith("warning: post-quantum")), (0, "not_checked", True))
+        self.assertEqual(run(SC.main, *base, "--strict-pq")[0], 3)
+        self.assertEqual(run(SC.main, *base, "--strict-pq", "--issuer-pq-pubkey", self.pq_pk, "--ts-pq-pubkey", self.pq2_pk)[0], 0)
+        self.assertEqual(run(SC.main, *base, "--issuer-pq-pubkey", "AAAA")[0], 2)
+
+    # ── cryptovalid_receipt ──
+    def test_tree_head(self):
+        leaves = R.M.leaves_from_ledger(self.plain)
+        be = signer.FilePQBackend(self.pq)
+        def v(h, pq=None):
+            r = R.verify_sth(h, self.ed_pk, pq)
+            return r["ok"], r["pq_outcome"]
+        old, new = R.signed_tree_head(leaves, self.ed), R.signed_tree_head(leaves, self.ed, be)
+        self.assertEqual((old["kind"], new["kind"]), ("cryptovalid_sth/1", "cryptovalid_sth/2"))
+        self.assertEqual((v(old), v(old, self.pq_pk)), ((True, "none"), (False, "failed")))
+        self.assertEqual((v(new), v(new, self.pq_pk), v(new, self.pq2_pk)), ((True, "not_checked"), (True, "protected"), (False, "failed")))
+        for n in (1, 2, 3):
+            for off in itertools.combinations(("log_pq_pubkey_b64", "signature_pq_hex", "signature_hex"), n):
+                self.assertFalse(v({k: x for k, x in new.items() if k not in off})[0], off)
+        down = dict({k: x for k, x in new.items() if "pq" not in k}, kind="cryptovalid_sth/1")
+        self.assertFalse(v(down)[0])                                     # the Ed25519 signature is over the kind and the key
+        flip = dict(new, signature_pq_hex=("0" if new["signature_pq_hex"][0] != "0" else "1") + new["signature_pq_hex"][1:])
+        self.assertEqual(v(flip), (False, "failed"))
+        for bad in (None, 1, "", new["signature_pq_hex"].upper(), new["signature_pq_hex"][:-2]):
+            self.assertEqual(v(dict(new, signature_pq_hex=bad)), (False, "failed"))
+        with self.assertRaises(ValueError):
+            v(new, "AAAA")
+
+    def test_receipts_json_and_cose(self):
+        be = signer.FilePQBackend(self.pq)
+        leaf = R.M.leaves_from_ledger(self.plain)[1]
+        rc = R.inclusion_receipt(self.plain, 1, self.ed, pq_backend=be)
+        def v(pq):
+            r = R.verify_receipt(rc, self.ed_pk, leaf, trusted_pq_pubkey_b64=pq)
+            return r["ok"], r["pq_outcome"]
+        self.assertEqual((v(None), v(self.pq_pk), v(self.pq2_pk)), ((True, "not_checked"), (True, "protected"), (False, "failed")))
+        ed, pq = R.to_cose(rc, self.ed, be), R.to_cose_pq(rc, be)
+        lh = R.M.leaf_hash(leaf).hex()
+        def c(x, pin, key=None):
+            r = R.verify_cose(x, key or self.ed_pk, lh, trusted_pq_pubkey_b64=pin)
+            return r["ok"], r["pq_outcome"]
+        self.assertEqual((c(ed, None), c(ed, self.pq_pk)), ((True, "not_checked"), (False, "failed")))
+        self.assertEqual((c(pq, None), c(pq, self.pq_pk), c(pq, self.pq2_pk)), ((False, "not_checked"), (True, "protected"), (False, "failed")))
+        self.assertEqual(c(R.to_cose(rc, self.ed), None), (True, "none"))
+        self.assertEqual(c(self.edit(pq, lambda p: p.__setitem__(3, bytes(3309))), self.pq_pk), (False, "failed"))
+        # consistency: the detached root
+        led = os.path.join(self.d, "grow.jsonl")
+        ing = I.Ingestor(self.d, prefix="g", batch_size=1, fsync=False)
+        ing.append({"a": 1}); led = ing._seg_path(0); old = R.signed_tree_head(R.M.leaves_from_ledger(led), self.ed)
+        ing.append({"a": 2}); ing.append({"a": 3}); ing.close(seal=False)
+        cr = R.consistency_receipt(old, led, self.ed, be)
+        x = R.verify_cose(R.to_cose_pq(cr, be), None, trusted_root_1_hex=old["root_sha256"], trusted_pq_pubkey_b64=self.pq_pk)
+        self.assertEqual((x["ok"], x["pq_outcome"], x["root_2"]), (True, "protected", cr["root_2"]))
+
+    def test_receipt_command_line(self):
+        f = {n: os.path.join(self.d, n) for n in ("r", "e", "c", "cpq")}
+        self.assertEqual(run(R.main, "inclusion", self.plain, "0", self.ed, "--cose-pq", f["cpq"])[0], 2)
+        code, doc, _ = run(R.main, "inclusion", self.plain, "0", self.ed, "--pq-key", self.pq, "--cose", f["c"], "--cose-pq", f["cpq"])
+        self.assertEqual(code, 0)
+        write(f["r"], doc)
+        with open(self.plain, encoding="utf-8") as h:
+            write(f["e"], json.loads(h.readline()))
+        base = ("verify", f["r"], self.ed_pk, "--entry-json", f["e"])
+        self.assertEqual(run(R.main, *base)[0], 0)
+        self.assertEqual(run(R.main, *base, "--strict-pq")[0], 3)
+        self.assertEqual(run(R.main, *base, "--strict-pq", "--trusted-pq-pubkey", self.pq_pk)[0], 0)
+        self.assertEqual(run(R.main, *base, "--trusted-pq-pubkey", self.pq2_pk)[0], 1)
+        self.assertEqual(run(R.main, *base, "--trusted-pq-pubkey", "AAAA")[0], 2)
+        with open(f["cpq"], "rb") as h:
+            r = R.verify_cose(h.read(), None, doc["leaf_sha256"], trusted_pq_pubkey_b64=self.pq_pk)
+        self.assertEqual((r["ok"], r["pq_outcome"]), (True, "protected"))
+
+    def test_monitor(self):
+        import cryptovalid_monitor as MO
+        st = os.path.join(self.d, "state.json")
+        self.assertEqual(run(MO.main, self.plain, st, "--pq-key", self.pq)[0], 2)
+        self.assertEqual(run(MO.main, self.plain, st, "--keyfile", self.ed, "--pq-key", self.pq)[0], 0)
+        self.assertEqual(read(st)["sth"]["kind"], "cryptovalid_sth/2")
+        audit = (self.plain, st, "--trusted-pubkey", self.ed_pk, "--trusted-pq-pubkey")
+        self.assertEqual(run(MO.main, *audit, self.pq_pk)[0], 0)
+        code, doc, _ = run(MO.main, *audit, self.pq2_pk)
+        self.assertEqual((code, "pq_signer_mismatch" in doc["alerts"][0]), (2, True))
+
+    # ── JWS and ACTA ──
+    def test_jws(self):
+        e = {"idx": 0, "data": {"a": 1}}
+        self.assertEqual(J.sign_entry(e, self.ed).count("."), 2)
+        good = J.sign_entry(e, self.ed, pq_backend=signer.FilePQBackend(self.pq))
+        def v(doc, pq=None):
+            r = J.verify(doc if isinstance(doc, str) else json.dumps(doc), self.ed_pk, pq)
+            return r["ok"], r["pq_outcome"]
+        self.assertEqual((v(good), v(good, self.pq_pk), v(good, self.pq2_pk)), ((True, "not_checked"), (True, "protected"), (False, "failed")))
+        self.assertEqual(J.verify(good, self.ed_pk)["record"], e)
+        d = json.loads(good); a, b = d["signatures"]
+        header = json.loads(J._b64u_dec(b["protected"]))
+        self.assertEqual((header["alg"], header["kid"]), ("ML-DSA-65", J.pq_kid(self.pq_pk)))
+        self.assertEqual(v(dict(d, signatures=[b, a]), self.pq_pk), (True, "protected"))      # the order says nothing
+        off = dict(d, signatures=[a])
+        compact = f"{a['protected']}.{d['payload']}.{a['signature']}"
+        for x in (off, compact):                                                          # the EdDSA header still names the key
+            self.assertEqual((v(x), v(x, self.pq_pk)), ((True, "not_checked"), (False, "failed")))
+        self.assertFalse(v(dict(d, signatures=[b]), self.pq_pk)[0])
+        self.assertFalse(v(dict(d, signatures=[]))[0])
+        other = json.loads(J.sign_entry({"idx": 1}, self.ed, pq_backend=signer.FilePQBackend(self.pq)))
+        self.assertEqual(v(dict(d, signatures=[a, other["signatures"][1]]), self.pq_pk), (False, "failed"))
+        self.assertEqual(v(dict(d, signatures=[a, a]))[0], False)
+        self.assertEqual(v(dict(d, signatures=[dict(a, header={}), b]))[0], False)
+        self.assertEqual(v(good[:-1] + ',"payload":"e30"}')[0], False)
+        r = J.verify(json.dumps(dict(d, extra=1)), self.ed_pk, self.pq_pk)                 # RFC 7515 7.2.1: ignored, and named here
+        self.assertEqual((r["ok"], r["ignored"]), (True, ["extra"]))
+        f = os.path.join(self.d, "j")
+        with open(f, "w", encoding="utf-8") as h:
+            h.write(good)
+        for args, code in (((), 0), (("--strict-pq",), 3), (("--strict-pq", "--trusted-pq-pubkey", self.pq_pk), 0),
+                           (("--trusted-pq-pubkey", self.pq2_pk), 1), (("--trusted-pq-pubkey", "AAAA"), 2)):
+            self.assertEqual(run(J.main, "verify", f, self.ed_pk, *args)[0], code, args)
+
+    def test_acta(self):
+        import cryptovalid_acta as A
+        out = os.path.join(self.d, "r.json")
+        code, doc, err = run(A.main, "sign", "--pq-key", self.pq, "--tool", "t", "--decision", "allow", "--out", out)
+        self.assertEqual(code, 0, (doc, err))
+        kid, rec = J.pq_kid(self.pq_pk), read(out)
+        self.assertEqual((doc["kid"], rec["payload"]["issuer_id"], rec["signature"]["alg"]), (kid, kid, "ML-DSA-65"))
+        self.assertEqual(A.verify_receipt(rec, {kid: self.pq_pk})["outcome"], "valid")
+        self.assertEqual(A.verify_receipt(rec, {kid: self.pq2_pk})["outcome"], "invalid")
+        rec["payload"]["decision"] = "deny"
+        self.assertEqual(A.verify_receipt(rec, {kid: self.pq_pk})["outcome"], "invalid")
+        self.assertEqual(run(A.main, "sign", "--tool", "t", "--decision", "allow", "--out", out)[0], 2)
+        with self.assertRaisesRegex(ValueError, "issuer_id"):
+            A.sign_receipt_pq({"issuer_id": "x"}, signer.FilePQBackend(self.pq))
 
 
 if __name__ == "__main__":

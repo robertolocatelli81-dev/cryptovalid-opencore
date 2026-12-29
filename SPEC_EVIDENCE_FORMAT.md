@@ -3463,13 +3463,18 @@ NIST IR 8547 deprecates EdDSA after 2030 and disallows it after 2035, and eviden
    names the same thumbprint under the text label `cryptovalid.pq-kid`. RFC 9943 lets a Transparency Service empty the
    unprotected header, so a statement whose countersignature is gone is `not_checked`, not refused; under a pinned issuer key it is refused
    (`pq_missing`). A Transparency Service gives a second Receipt with alg -49 in the same label 394, and its EdDSA Receipt
-   names the thumbprint in the same way; under a pinned ML-DSA TS key one of each algorithm must verify.
+   names the thumbprint in the same way; under a pinned ML-DSA TS key one of each algorithm must verify. Countersignatures by
+   other keys are passed over: RFC 9338 lets anyone add one.
 6. **`cryptovalid_receipt`.** A hybrid tree head has `kind` `cryptovalid_sth/2`: `log_pq_pubkey_b64` is inside the signed
-   payload, `signature_pq_hex` beside `signature_hex`; both are required. As COSE, a second Receipt with alg -49.
+   payload, `signature_pq_hex` beside `signature_hex`; both are required. As COSE, a second Receipt with alg -49 (its `kid` the COSE
+   thumbprint), and the EdDSA one names it as in rule 5; a COSE Receipt has one signature, so each of the two is checked by a
+   call of its own. `cryptovalid_monitor` signs and reads the same tree heads.
 7. **JWS and ACTA.** With an ML-DSA key `cryptovalid_jws` writes the general JSON serialization (RFC 7515 §7.2.1) with two
    signatures, EdDSA and ML-DSA-65 (RFC 9964), the protected header of the first naming the JWK thumbprint of the second
-   (`cryptovalid_pq_kid`). An ACTA receipt has one signature: `cryptovalid_acta` signs a receipt with `ML-DSA-65` (draft
-   §5.9) as a second receipt of the same decision, under its own `issuer_id`.
+   (`cryptovalid_pq_kid`). One signature of each algorithm at most; members that are not understood are ignored, as RFC 7515
+   says, and named in the receipt; an unprotected `header` is refused. An ACTA receipt has one signature: `cryptovalid_acta` signs a receipt with `ML-DSA-65` (draft
+   §5.9) as a second receipt of the same decision, under its own `issuer_id` (the draft defines the `kid` of an Ed25519 key only: here the
+   JWK thumbprint).
 8. **Go.** `cvappend -pq-tipkey` signs the tip with ML-DSA-65 too (Go 1.27 or later; an older build refuses the option).
 
 ## 37. The post-quantum outcome (NORMATIVE since v0.24, 2026-12-29)
@@ -3477,7 +3482,9 @@ NIST IR 8547 deprecates EdDSA after 2030 and disallows it after 2035, and eviden
 Measured on 0.34.0: a hybrid ledger verified with no ML-DSA key gave `ok: true` and exit 0, and only `pq_protected`, deep in
 the receipt, told it from a ledger whose layer had been checked.
 
-1. **`pq_outcome`**, a member of every receipt of a signed object, from a closed vocabulary. The first line that applies:
+1. **`pq_outcome`**, a member of the receipt of every signed object of §36 rules 2 to 7 and of a signed ledger or tip, from
+   a closed vocabulary (not of ACTA and of the receipts of other formats read here, whose one signature names its
+   algorithm). The first line that applies:
 
    | value | when |
    |---|---|

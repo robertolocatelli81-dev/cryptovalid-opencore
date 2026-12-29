@@ -31,6 +31,7 @@ if __name__ == "__main__":   # 0.20.3: run as a command, never write the bytecod
                 return self.source_to_code(self.get_data(path), path)
         _L0210.get_code = _get_code_0210
 import base64
+import hashlib
 import re
 import json
 import os
@@ -69,9 +70,31 @@ def _ed():
     return Ed25519PrivateKey, Ed25519PublicKey, serialization
 
 
-def sign_entry(entry: Dict, keyfile: str, x5c: Optional[List[str]] = None) -> str:
+PQ_ALG = "ML-DSA-65"                # RFC 9964 §3, the JOSE name
+H_PQ_KID = "cryptovalid_pq_kid"     # SPEC §36 rule 7: in the EdDSA header, the thumbprint of the ML-DSA-65 key beside it
+
+
+def _signer():
+    try:
+        import signer
+    except ImportError:   # python3 -m opencore.<module> from the parent directory
+        from opencore import signer
+    return signer
+
+
+def pq_kid(public_key_b64: str) -> str:
+    """JWK Thumbprint (RFC 7638, SHA-256) of the AKP key of ML-DSA-65: alg, kty and pub (RFC 9964 §6)."""
+    raw = _signer()._b64_strict(public_key_b64, _signer().PQ_PK_LEN)
+    if raw is None:
+        raise ValueError("a post-quantum key is the strict base64 of a 1952-byte ML-DSA-65 public key")
+    jwk = json.dumps({"alg": PQ_ALG, "kty": "AKP", "pub": _b64u(raw)}, sort_keys=True, separators=(",", ":"))
+    return _b64u(hashlib.sha256(jwk.encode("ascii")).digest())
+
+
+def sign_entry(entry: Dict, keyfile: str, x5c: Optional[List[str]] = None, pq_backend=None) -> str:
     """JWS compact of the record's CANONICAL form (same bytes the ledger hashes). x5c: list of base64 DER
-    certificates (leaf first), passed through untouched — a qualified certificate makes it JAdES-relevant."""
+    certificates (leaf first), passed through untouched — a qualified certificate makes it JAdES-relevant. With `pq_backend`
+    (signer.pq_backend_from_args) the general JSON serialization with two signatures, EdDSA and ML-DSA-65 (SPEC §36 rule 7)."""
     Ed25519PrivateKey, _, ser = _ed()
     sk = Ed25519PrivateKey.from_private_bytes(read_seed(keyfile))   # SPEC §5 step 0
     pk = sk.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw).hex()
@@ -84,10 +107,17 @@ def sign_entry(entry: Dict, keyfile: str, x5c: Optional[List[str]] = None) -> st
                 raise ValueError("x5c: a private key where a certificate goes")
             base64.b64decode(c, validate=True)     # must be standard base64 (RFC 7515 §4.1.6), not base64url
         header["x5c"] = x5c
+    if pq_backend is not None:
+        header[H_PQ_KID] = pq_kid(pq_backend.public_key_b64)
     h = _b64u(json.dumps(header, sort_keys=True, separators=(",", ":")).encode())
     p = _b64u(M.canonical(entry))
     sig = sk.sign(f"{h}.{p}".encode("ascii"))
-    return f"{h}.{p}.{_b64u(sig)}"
+    if pq_backend is None:
+        return f"{h}.{p}.{_b64u(sig)}"
+    h2 = _b64u(json.dumps({"alg": PQ_ALG, "typ": "JOSE+JSON", "kid": header[H_PQ_KID], "cty": header["cty"]}, sort_keys=True, separators=(",", ":")).encode())
+    sig2 = _signer().pq_sign(pq_backend, f"{h2}.{p}".encode("ascii"))
+    return json.dumps({"payload": p, "signatures": [{"protected": h, "signature": _b64u(sig)}, {"protected": h2, "signature": _b64u(sig2)}]},
+                      separators=(",", ":"))
 
 
 class _DuplicateKey(ValueError):
@@ -106,34 +136,104 @@ def _no_duplicate_keys(pairs):
 SUPPORTED_CRIT: frozenset = frozenset()   # JOSE extensions this verifier understands when listed in "crit": none
 
 
-def verify(jws: str, trusted_pubkey_hex: Optional[str] = None) -> Dict:
+def _header(h: str) -> tuple:
+    """(protected header, None) or (None, the refusal), before any signature is checked."""
+    # RFC 7515 §10.12 (read at rfc-editor.org on 2026-11-20): "JWS parsers MUST either reject JWSs with duplicate
+    # Header Parameter names" or keep the lexically last; rejected here (SPEC v0.13 §21 rule 2)
+    try:
+        header = json_loads(_b64u_dec(h), object_pairs_hook=_no_duplicate_keys)
+    except _DuplicateKey as e:
+        return None, {"ok": False, "why": f"header_duplicate_key: {e}"[:160]}
+    if not isinstance(header, dict):
+        return None, {"ok": False, "why": "header_not_an_object"}
+    # RFC 7515 §4.1.11 + Appendix E: a critical extension that is not understood makes the JWS invalid; an empty,
+    # non-list, non-string or duplicated "crit" breaks the producer rules (recipients MAY reject: we do). No
+    # critical extension is supported here (fleet audit 04/11/2026: crit=["zz-ext"] was accepted). These refusals
+    # come before the signature check, so they say nothing about the signature (no `signature_valid`, like `alg`).
+    if "crit" in header:
+        crit = header["crit"]
+        if (not isinstance(crit, list) or not crit or not all(isinstance(n, str) for n in crit)
+                or len(set(crit)) != len(crit)):
+            return None, {"ok": False, "why": "crit_malformed"}
+        unsupported = [n for n in crit if n not in SUPPORTED_CRIT]
+        if unsupported:
+            # the names come from anyone, before the signature: ascii, or a lone surrogate stops the receipt (exit 74)
+            return None, {"ok": False, "why": "crit_unsupported:"
+                          + ",".join(unsupported)[:120].encode("ascii", "backslashreplace").decode("ascii")}
+    return header, None
+
+
+def _split_general(jws: str) -> tuple:
+    """RFC 7515 §7.2.1: (the EdDSA signature as a compact JWS, (protected, payload, signature) of the ML-DSA-65 one or None,
+    names not understood), or ValueError. One signature of each algorithm at most; members not understood are ignored, as
+    the RFC says, and named; an unprotected `header` is not a form this module reads."""
+    doc = json_loads(jws, object_pairs_hook=_no_duplicate_keys)
+    if not isinstance(doc, dict) or not isinstance(doc.get("payload"), str) or not isinstance(doc.get("signatures"), list) or not doc["signatures"]:
+        raise ValueError("jws_json_malformed: payload and signatures are required (RFC 7515 7.2.1)")
+    ignored, by_alg = sorted(set(doc) - {"payload", "signatures"}), {}
+    for s in doc["signatures"]:
+        if not isinstance(s, dict) or not isinstance(s.get("protected"), str) or not isinstance(s.get("signature"), str) or "header" in s:
+            raise ValueError("jws_json_malformed: each signature has protected and signature, and no unprotected header")
+        header, refusal = _header(s["protected"])
+        if refusal:
+            raise ValueError(refusal["why"])
+        alg = header.get("alg")
+        ignored += sorted("signatures." + k for k in set(s) - {"protected", "signature"})
+        if alg not in ("EdDSA", PQ_ALG):
+            ignored.append(f"signature with alg {alg!r}")
+        elif alg in by_alg:
+            raise ValueError(f"jws_json_malformed: two {alg} signatures")
+        else:
+            by_alg[alg] = (header, s["protected"], s["signature"])
+    if "EdDSA" not in by_alg:
+        raise ValueError("no EdDSA signature")
+    ed = by_alg["EdDSA"]
+    return f"{ed[1]}.{doc['payload']}.{ed[2]}", by_alg.get(PQ_ALG), [ascii(x)[1:-1][:120] for x in ignored]
+
+
+def verify(jws: str, trusted_pubkey_hex: Optional[str] = None, trusted_pq_pubkey_b64: Optional[str] = None) -> Dict:
+    """Compact, or the general JSON serialization `sign_entry` writes with an ML-DSA-65 key. `trusted_pq_pubkey_b64` makes the
+    ML-DSA-65 signature required; `pq_outcome` is the one of SPEC §37. The EdDSA signature: `_verify_compact`."""
+    want = pq_kid(trusted_pq_pubkey_b64) if trusted_pq_pubkey_b64 is not None else None
+    pq, ignored = None, []
+    if isinstance(jws, str) and jws.lstrip()[:1] == "{":
+        try:
+            jws, pq, ignored = _split_general(jws)
+        except (ValueError, RecursionError) as e:
+            why = str(e) if type(e) is ValueError else f"jws_json_malformed: {type(e).__name__}"
+            return {"ok": False, "why": why[:200], "pq_outcome": "failed" if want else "none"}
+    r = dict(_verify_compact(jws, trusted_pubkey_hex))
+    if ignored:
+        r["ignored"] = ignored
+    declared = r.get("header", {}).get(H_PQ_KID)
+    why = None
+    if want is None:
+        r["pq_outcome"] = "not_checked" if pq is not None or declared is not None else "none"
+        return r
+    if pq is None:
+        why = "pq_missing"
+    elif pq[0].get("kid") != want or (declared is not None and declared != want):
+        why = "pq_signer_mismatch"
+    else:
+        try:
+            why = _signer().pq_problem(trusted_pq_pubkey_b64, f"{pq[1]}.{jws.split('.')[1]}".encode("ascii"), _b64u_dec(pq[2]))
+        except (ValueError, IndexError):
+            why = "malformed_pq_field"
+    r["pq_outcome"] = "protected" if why is None else "not_checked" if why == "pq_unverifiable" else "failed"
+    if why is not None and r["ok"]:
+        r.update(ok=False, why=f"ML-DSA-65 signature: {why}")
+    return r
+
+
+def _verify_compact(jws: str, trusted_pubkey_hex: Optional[str] = None) -> Dict:
     """Verifies the EdDSA signature; the key must be the TRUSTED one given by the relying party (`kid` in the
     header is informative). Returns the decoded record and the header (x5c passed back for CA validation)."""
     _, Ed25519PublicKey, _ = _ed()
     try:
         h, p, s = jws.split(".")
-        # RFC 7515 §10.12 (read at rfc-editor.org on 2026-11-20): "JWS parsers MUST either reject JWSs with duplicate
-        # Header Parameter names" or keep the lexically last; rejected here (SPEC v0.13 §21 rule 2)
-        try:
-            header = json_loads(_b64u_dec(h), object_pairs_hook=_no_duplicate_keys)
-        except _DuplicateKey as e:
-            return {"ok": False, "why": f"header_duplicate_key: {e}"[:160]}
-        if not isinstance(header, dict):
-            return {"ok": False, "why": "header_not_an_object"}
-        # RFC 7515 §4.1.11 + Appendix E: a critical extension that is not understood makes the JWS invalid; an empty,
-        # non-list, non-string or duplicated "crit" breaks the producer rules (recipients MAY reject: we do). No
-        # critical extension is supported here (fleet audit 04/11/2026: crit=["zz-ext"] was accepted). These refusals
-        # come before the signature check, so they say nothing about the signature (no `signature_valid`, like `alg`).
-        if "crit" in header:
-            crit = header["crit"]
-            if (not isinstance(crit, list) or not crit or not all(isinstance(n, str) for n in crit)
-                    or len(set(crit)) != len(crit)):
-                return {"ok": False, "why": "crit_malformed"}
-            unsupported = [n for n in crit if n not in SUPPORTED_CRIT]
-            if unsupported:
-                # the names come from anyone, before the signature: ascii, or a lone surrogate stops the receipt (exit 74)
-                return {"ok": False, "why": "crit_unsupported:"
-                        + ",".join(unsupported)[:120].encode("ascii", "backslashreplace").decode("ascii")}
+        header, refusal = _header(h)
+        if refusal:
+            return refusal
         if header.get("alg") != "EdDSA":
             return {"ok": False, "why": f"alg not supported: {header.get('alg')!r}"}
         kid = header.get("kid")
@@ -163,9 +263,9 @@ except ImportError:   # python3 -m opencore.<module> from the parent directory
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, read_seed
+    from verifier import STRICT_PQ_HELP, pq_exit, emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, read_seed
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, read_seed
+    from opencore.verifier import STRICT_PQ_HELP, pq_exit, emit, Parser, private_key_shape, read_input_text, read_text_regular, receipt_cli, read_seed
 
 
 @receipt_cli
@@ -174,13 +274,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("sign"); a.add_argument("ledger"); a.add_argument("index", type=int); a.add_argument("keyfile"); a.add_argument("--x5c", nargs="+")
     v = sub.add_parser("verify"); v.add_argument("jws_file"); v.add_argument("trusted_pubkey_hex")
+    a.add_argument("--pq-key", help="ML-DSA-65 key file (signer.py keygen --pq): the general JSON serialization with two signatures (SPEC §36)")
+    a.add_argument("--pq-kms", help="AWS KMS key id/ARN/alias with KeySpec ML_DSA_65, instead of --pq-key")
+    v.add_argument("--trusted-pq-pubkey", help="ML-DSA-65 key (base64) whose signature is required too")
+    v.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     args = p.parse_args(argv)
     if args.cmd == "sign":
         import io
         entries = [json_loads(l) for l in io.StringIO(read_input_text(args.ledger)) if l.strip()]   # SPEC §5 step 0
-        emit(sign_entry(entries[args.index], args.keyfile, args.x5c)); return 0
-    r = verify(read_text_regular(args.jws_file).strip(), args.trusted_pubkey_hex)   # SPEC §5 step 0: never waits
-    emit(json.dumps(r, indent=1, ensure_ascii=False)); return 0 if r["ok"] else 1
+        emit(sign_entry(entries[args.index], args.keyfile, args.x5c,
+                        _signer().pq_backend_from_args(args.pq_key, args.pq_kms))); return 0
+    if args.trusted_pq_pubkey is not None:
+        try:
+            pq_kid(args.trusted_pq_pubkey)
+        except ValueError as e:
+            p.error(f"--trusted-pq-pubkey: {e}")
+    r = verify(read_text_regular(args.jws_file).strip(), args.trusted_pubkey_hex, args.trusted_pq_pubkey)   # SPEC §5 step 0: never waits
+    emit(json.dumps(r, indent=1, ensure_ascii=False)); return pq_exit(0 if r["ok"] else 1, r["pq_outcome"], args.strict_pq)
 
 
 if __name__ == "__main__":

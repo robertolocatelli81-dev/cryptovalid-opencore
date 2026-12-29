@@ -340,7 +340,7 @@ WHY = {"identity": "small_order_key", "order8": "small_order_key", "mixed": "mix
 # SPEC §35 rule 2, the rows whose refusal carries the reason: probe -> (module, function, the answer for that reason).
 # cose_receipts, dsse and the passkey assertion answer as for a broken signature; acta has its own test below.
 REFUSALS = {
-    "jws": ("cryptovalid_jws", "verify",
+    "jws": ("cryptovalid_jws", "_verify_compact",
             lambda a, w: a == {"ok": False, "signature_valid": False, "why": f"signature_invalid ({w})"}),
     "scitt_statement": ("cryptovalid_scitt", "verify_signed_statement",
                         lambda a, w: a["ok"] is False and a["why"] == f"invalid: signature_invalid ({w})"),
@@ -375,7 +375,7 @@ PROBES = {
 
 # Every function of this tree whose body calls a `.verify(` method: the probes that hold it, or why it needs none.
 POINTS = {
-    "cryptovalid_jws.verify": ["jws"],
+    "cryptovalid_jws._verify_compact": ["jws"],
     "cryptovalid_scitt.verify_signed_statement": ["scitt_statement"],
     "cryptovalid_scitt.verify_transparent_statement": ["scitt_receipt"],
     "cryptovalid_cose_receipts._verify_sig": ["cose_receipts"],
@@ -387,8 +387,8 @@ POINTS = {
     "cryptovalid_cedulon._extract": ["cedulon_extract"],
     "cryptovalid_cedulon._webauthn_ok": ["cedulon_webauthn"],
     "cryptovalid_composite.verify": ["composite"],
-    "cryptovalid_receipt.verify_sth": ["receipt_sth"],
-    "cryptovalid_receipt.verify_cose": ["receipt_cose"],
+    "cryptovalid_receipt._verify_sth_ed": ["receipt_sth"],
+    "cryptovalid_receipt.check": ["receipt_cose"],   # inside _verify_cose, after the order check
     "cryptovalid_tip.verify_tip_signature": ["tip"],
     # held by other tests since 0.21.0 / 0.22.0
     "signer.verify_ledger_signatures": "SPEC §5 step 5; test_signature_profile_20261014 (vectors ed25519_class_*)",
@@ -410,6 +410,7 @@ POINTS = {
     "cryptovalid_tsa._signed_by_pin": "X.509, rule 6: a CRL is read only under a pinned certificate whose key the core "
                                       "does not refuse (_key_refused)",
     "cryptovalid_vaara_receipt.verify_signature": "HS256, ES256, RS256, ML-DSA-65 only",
+    "signer.pq_problem": "ML-DSA-65 only (SPEC §36)",
     "signer._composite_problem": "id-MLDSA65-ECDSA-P384-SHA512 only (cc.SIGN_ALG)",
 }
 

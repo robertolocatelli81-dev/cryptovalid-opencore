@@ -58,6 +58,8 @@ ALG_EDDSA = -8
 L_ALG, L_CTY, L_KID, L_CWT = 1, 3, 4, 15
 CWT_ISS, CWT_SUB, CWT_IAT = 1, 2, 6
 L_RECEIPTS, L_VDS, L_VDP = 394, 395, 396
+L_COUNTERSIGNATURE = 11          # RFC 9338 §3.1: version 2 countersignature(s), unprotected
+L_PQ_KID = R.L_PQ_KID            # SPEC §36 rule 5
 VDS_RFC9162_SHA256, VDP_INCLUSION = 1, -1
 L_LEAF = "cryptovalid.leaf"      # unprotected, private label: the canonical entry bytes the receipt's leaf commits to
 MAX_ISS = 8192                   # RFC 9943: "The iss Claim value's length MUST be between 1 and 8192 characters"
@@ -69,6 +71,11 @@ class ScittError(ValueError):
 
 def _sig1(protected: bytes, payload: bytes, external_aad: bytes = b"") -> bytes:
     return R.cbor_encode(["Signature1", protected, external_aad, payload])
+
+
+def _countersign_structure(body_protected: bytes, sign_protected: bytes, payload: bytes, signature: bytes) -> bytes:
+    """RFC 9338 §3.3 for a COSE_Sign1: other_fields holds its signature, so the context is "CounterSignatureV2"."""
+    return R.cbor_encode(["CounterSignatureV2", body_protected, sign_protected, b"", payload, [signature]])
 
 
 def _ed():
@@ -111,9 +118,10 @@ def _holds_key(data: bytes, sk) -> bool:
 
 
 def signed_statement(payload: bytes, content_type: str, iss: str, sub: str, keyfile: str, detached: bool = False,
-                     iat: Optional[int] = None) -> bytes:
+                     iat: Optional[int] = None, pq_backend=None) -> bytes:
     """COSE_Sign1 (tag 18): protected {alg EdDSA, content type, kid = Ed25519 public key, CWT {iss, sub, iat}};
-    payload attached, or detached (nil) when the Statement is stored elsewhere (RFC 9943 Fig. 4)."""
+    payload attached, or detached (nil) when the Statement is stored elsewhere (RFC 9943 Fig. 4). With `pq_backend`
+    (signer.pq_backend_from_args) an ML-DSA-65 countersignature is added and its key named in the protected header (SPEC §36)."""
     _check_claims(iss, sub)
     if not isinstance(payload, (bytes, bytearray)):
         raise ScittError("payload must be bytes")
@@ -125,9 +133,15 @@ def signed_statement(payload: bytes, content_type: str, iss: str, sub: str, keyf
     claims = {CWT_ISS: iss, CWT_SUB: sub}
     if iat is not None:
         claims[CWT_IAT] = int(iat)
-    protected = R.cbor_encode({L_ALG: ALG_EDDSA, L_CTY: content_type, L_KID: pk, L_CWT: claims})
+    header, unprotected = {L_ALG: ALG_EDDSA, L_CTY: content_type, L_KID: pk, L_CWT: claims}, {}
+    if pq_backend is not None:
+        header[L_PQ_KID] = pq_kid = R.cose_pq_kid(pq_backend.public_key_b64)
+    protected = R.cbor_encode(header)
     sig = sk.sign(_sig1(protected, bytes(payload)))
-    return TAG_COSE_SIGN1 + R.cbor_encode([protected, {}, None if detached else bytes(payload), sig])
+    if pq_backend is not None:
+        sp = R.cbor_encode({L_ALG: R.COSE_ALG_MLDSA65, L_KID: pq_kid})
+        unprotected[L_COUNTERSIGNATURE] = [sp, {}, R._signer().pq_sign(pq_backend, _countersign_structure(protected, sp, bytes(payload), sig))]
+    return TAG_COSE_SIGN1 + R.cbor_encode([protected, unprotected, None if detached else bytes(payload), sig])
 
 
 def parse_cose_sign1(cose: bytes, understood: frozenset = R.COSE_CRIT_STATEMENT) -> Tuple[bytes, Dict, Dict, Optional[bytes], bytes]:
@@ -148,10 +162,48 @@ def parse_cose_sign1(cose: bytes, understood: frozenset = R.COSE_CRIT_STATEMENT)
     return arr[0], ph, arr[1], arr[2], arr[3]
 
 
-def verify_signed_statement(cose: bytes, issuer_pubkey_hex: str, payload: Optional[bytes] = None) -> Dict:
+def _check_countersignature(pbytes: bytes, ph: Dict, uh: Dict, payload: bytes, sig: bytes, pin: Optional[str]) -> Tuple[Optional[str], str]:
+    """SPEC §36 rule 5: (why the statement is refused or None, SPEC §37 outcome) of the Issuer's ML-DSA-65 countersignature.
+    Countersignatures by other keys are nobody's claim here (RFC 9338: anyone may add one) and are passed over."""
+    declared = ph.get(L_PQ_KID)
+    if L_PQ_KID in ph and not (isinstance(declared, bytes) and len(declared) == 32):
+        return "pq_layer_malformed: cryptovalid.pq-kid is not a 32-byte thumbprint", "failed"
+    cs = uh.get(L_COUNTERSIGNATURE)
+    if isinstance(cs, list) and cs and isinstance(cs[0], bytes):   # one COSE_Countersignature, or an array of them
+        cs = [cs]
+    pq = []
+    for c in cs if isinstance(cs, list) else []:
+        if not (isinstance(c, list) and len(c) == 3 and isinstance(c[0], bytes) and isinstance(c[1], dict) and isinstance(c[2], bytes)):
+            return "pq_layer_malformed: label 11 is not a COSE_Countersignature (RFC 9338)", "failed"
+        sp = R.cbor_decode(c[0]) if c[0] else {}
+        if isinstance(sp, dict) and sp.get(L_ALG) == R.COSE_ALG_MLDSA65:
+            if R.cose_crit_problem(sp, c[1], frozenset({L_ALG, L_KID})):
+                return "pq_layer_malformed: crit of the countersignature", "failed"
+            pq.append((sp.get(L_KID), c[0], c[2]))
+    if pin is None:
+        return None, "not_checked" if declared is not None or pq else "none"
+    kid = R.cose_pq_kid(pin)
+    if declared is not None and declared != kid:
+        return "pq_signer_mismatch: the statement names another ML-DSA-65 key", "failed"
+    mine = [(sp, s) for k, sp, s in pq if k == kid]
+    if not mine:
+        return "pq_missing: no ML-DSA-65 countersignature by the trusted Issuer key", "failed"
+    for sp, s in mine:
+        why = R._signer().pq_problem(pin, _countersign_structure(pbytes, sp, payload, sig), s)
+        if why is not None:
+            return why, "not_checked" if why == "pq_unverifiable" else "failed"
+    return None, "protected"
+
+
+def verify_signed_statement(cose: bytes, issuer_pubkey_hex: str, payload: Optional[bytes] = None,
+                            issuer_pq_pubkey_b64: Optional[str] = None) -> Dict:
     """Fail-closed: the Issuer key is the relying party's (kid inside the message is never trusted by itself); the
-    protected header must carry alg EdDSA and CWT iss/sub; a detached payload must be supplied."""
-    out = {"ok": False, "why": None, "iss": None, "sub": None, "content_type": None, "payload_sha256": None}
+    protected header must carry alg EdDSA and CWT iss/sub; a detached payload must be supplied. `issuer_pq_pubkey_b64`: the
+    Issuer's ML-DSA-65 key, whose countersignature is then required (SPEC §36 rule 5); `pq_outcome` is the one of §37."""
+    if issuer_pq_pubkey_b64 is not None:
+        R._pq_raw(issuer_pq_pubkey_b64)
+    out = {"ok": False, "why": None, "iss": None, "sub": None, "content_type": None, "payload_sha256": None,
+           "pq_outcome": "failed" if issuer_pq_pubkey_b64 else "none"}
     _, EdPub, _, InvalidSignature = _ed()
     try:
         pbytes, ph, uh, pl, sig = parse_cose_sign1(cose)
@@ -174,6 +226,9 @@ def verify_signed_statement(cose: bytes, issuer_pubkey_hex: str, payload: Option
         if why is not None:
             raise ValueError(f"signature_invalid ({why})")
         EdPub.from_public_bytes(pk).verify(sig, _sig1(pbytes, pl))
+        why, out["pq_outcome"] = _check_countersignature(pbytes, ph, uh, pl, sig, issuer_pq_pubkey_b64)
+        if why is not None:
+            out["why"] = why; return out
         out.update(ok=True, why="Issuer signature valid; CWT iss/sub present", iss=cwt[CWT_ISS], sub=cwt[CWT_SUB],
                    content_type=ph.get(L_CTY), payload_sha256=hashlib.sha256(pl).hexdigest())
         return out
@@ -182,11 +237,12 @@ def verify_signed_statement(cose: bytes, issuer_pubkey_hex: str, payload: Option
 
 
 # ── Transparency Service: registration, receipts, transparent statements ─────────────────────────────────────────
-def register(cose: bytes, ledger_path: str, issuer_pubkey_hex: str, payload: Optional[bytes] = None) -> Dict:
+def register(cose: bytes, ledger_path: str, issuer_pubkey_hex: str, payload: Optional[bytes] = None,
+             issuer_pq_pubkey_b64: Optional[str] = None) -> Dict:
     """Register a Signed Statement: verify it (a TS MUST NOT register what it cannot validate — §4), then append to
     the ledger an entry whose data binds the statement: {"scitt": {"statement_sha256", "iss", "sub", "content_type"}}.
     The ledger is the hash-chained JSONL of this repository (idx, ts, data, prev_hash, self_hash). Returns the index."""
-    v = verify_signed_statement(cose, issuer_pubkey_hex, payload)
+    v = verify_signed_statement(cose, issuer_pubkey_hex, payload, issuer_pq_pubkey_b64)
     if not v["ok"]:
         raise ScittError(f"registration refused: {v['why']}")
     sid = statement_id(cose)
@@ -210,6 +266,13 @@ def receipt(ledger_path: str, index: int, ts_keyfile: str, ts_iss: str, ts_sub: 
     CWT {iss = the TS, sub}} — the CWT Claims RFC 9943 requires in a Receipt — payload = signed tree root, unprotected
     {vdp: {-1: [bstr .cbor [tree-size, leaf-index, path]]}, "cryptovalid.leaf": canonical entry bytes}; the root payload
     is detached by default (RFC 9942 §4.4 SHOULD) — a verifier recomputes it — or attached with detached=False."""
+    return receipts(ledger_path, index, ts_keyfile, ts_iss, ts_sub, detached)[0]
+
+
+def receipts(ledger_path: str, index: int, ts_keyfile: str, ts_iss: str, ts_sub: Optional[str] = None, detached: bool = True,
+             pq_backend=None) -> List[bytes]:
+    """The EdDSA Receipt of `receipt`; with `pq_backend` it names the ML-DSA-65 key of the TS and a second Receipt, signed
+    with that key (alg -49, RFC 9964), follows it (SPEC §36 rule 5)."""
     _check_claims(ts_iss, ts_sub or ts_iss)
     leaves = M.leaves_from_ledger(ledger_path)
     if not (0 <= index < len(leaves)):
@@ -217,11 +280,18 @@ def receipt(ledger_path: str, index: int, ts_keyfile: str, ts_iss: str, ts_sub: 
     sk, pk = _load_sk(ts_keyfile)
     root = M.mth(leaves)
     path = M.inclusion_proof(index, leaves)
-    protected = R.cbor_encode({L_ALG: ALG_EDDSA, L_VDS: VDS_RFC9162_SHA256, L_KID: pk, L_CWT: {CWT_ISS: ts_iss, CWT_SUB: ts_sub or ts_iss}})
-    sig = sk.sign(_sig1(protected, root))
+    common = {L_VDS: VDS_RFC9162_SHA256, L_CWT: {CWT_ISS: ts_iss, CWT_SUB: ts_sub or ts_iss}}
+    header = {**common, L_ALG: ALG_EDDSA, L_KID: pk}
+    if pq_backend is not None:
+        header[L_PQ_KID] = R.cose_pq_kid(pq_backend.public_key_b64)
+    protected = R.cbor_encode(header)
+    signed = [(protected, sk.sign(_sig1(protected, root)))]
+    if pq_backend is not None:
+        protected = R.cbor_encode({**common, L_ALG: R.COSE_ALG_MLDSA65, L_KID: header[L_PQ_KID]})
+        signed.append((protected, R._signer().pq_sign(pq_backend, _sig1(protected, root))))
     unprotected = {L_VDP: {VDP_INCLUSION: [R.cbor_encode([len(leaves), index, list(path)])]}, L_LEAF: leaves[index]}
     # RFC 9942 §4.4: the payload (the root) SHOULD be detached — the verifier recomputes it from the leaf and the path
-    return TAG_COSE_SIGN1 + R.cbor_encode([protected, unprotected, None if detached else root, sig])
+    return [TAG_COSE_SIGN1 + R.cbor_encode([p, unprotected, None if detached else root, s]) for p, s in signed]
 
 
 def _root_from_inclusion(m: int, n: int, leaf: bytes, proof: List[bytes]) -> Optional[bytes]:
@@ -256,15 +326,19 @@ def transparent_statement(cose: bytes, receipts: List[bytes]) -> bytes:
 
 
 def verify_transparent_statement(cose: bytes, issuer_pubkey_hex: str, ts_pubkey_hex: str, payload: Optional[bytes] = None,
-                                 expected_ts_iss: Optional[str] = None) -> Dict:
+                                 expected_ts_iss: Optional[str] = None, issuer_pq_pubkey_b64: Optional[str] = None,
+                                 ts_pq_pubkey_b64: Optional[str] = None) -> Dict:
     """Relying-party check, offline and fail-closed: (1) the Issuer signature and CWT claims of the Signed Statement;
     (2) at least one Receipt whose TS signature verifies with the TRUSTED TS key, whose CWT iss is the expected TS,
     whose leaf (the canonical ledger entry, given unsigned in the receipt) binds THIS statement's SHA-256, and whose
     RFC 6962 inclusion path rebuilds the root the TS signed. A receipt naming another statement, another root or
-    another key does not count."""
-    out = {"ok": False, "why": None, "statement": None, "receipts": []}
-    st = verify_signed_statement(cose, issuer_pubkey_hex, payload)
-    out["statement"] = st
+    another key does not count. `issuer_pq_pubkey_b64` and `ts_pq_pubkey_b64` (SPEC §36 rule 5) require the Issuer's
+    ML-DSA-65 countersignature, and an ML-DSA-65 Receipt of the TS beside the EdDSA one."""
+    if ts_pq_pubkey_b64 is not None:
+        R._pq_raw(ts_pq_pubkey_b64)
+    st = verify_signed_statement(cose, issuer_pubkey_hex, payload, issuer_pq_pubkey_b64)
+    ts_layer = "failed" if ts_pq_pubkey_b64 else "none"
+    out = {"ok": False, "why": None, "statement": st, "receipts": [], "pq_outcome": verifier_pq_outcome([st["pq_outcome"], ts_layer])}
     if not st["ok"]:
         out["why"] = f"signed statement: {st['why']}"; return out
     try:
@@ -276,21 +350,27 @@ def verify_transparent_statement(cose: bytes, issuer_pubkey_hex: str, ts_pubkey_
     if not isinstance(recs, list) or not recs or not all(isinstance(r, bytes) for r in recs):
         out["why"] = "no receipts (label 394) in the unprotected header"; return out
     _, EdPub, _, InvalidSignature = _ed()
-    good = 0
+    good = good_pq = 0
+    ts_layer = "none"
     for i, rb in enumerate(recs):
         res = {"index": i, "ok": False, "why": None}
         out["receipts"].append(res)
         try:
             rp, rph, ruh, rpl, rsig = parse_cose_sign1(rb, R.COSE_CRIT_SCITT_RECEIPT)
-            if rph.get(L_ALG) != ALG_EDDSA or rph.get(L_VDS) != VDS_RFC9162_SHA256:
+            pq = rph.get(L_ALG) == R.COSE_ALG_MLDSA65
+            if not (pq or rph.get(L_ALG) == ALG_EDDSA) or rph.get(L_VDS) != VDS_RFC9162_SHA256:
                 res["why"] = "unsupported alg/vds"; continue
+            if pq or L_PQ_KID in rph:
+                ts_layer = "not_checked"
+            if pq and ts_pq_pubkey_b64 is None:
+                res["why"] = "an ML-DSA-65 receipt, and no ML-DSA-65 key of the TS is trusted: not checked"; continue
             cwt = rph.get(L_CWT)
             if not isinstance(cwt, dict) or not isinstance(cwt.get(CWT_ISS), str) or not isinstance(cwt.get(CWT_SUB), str):
                 res["why"] = "receipt lacks CWT Claims iss/sub (RFC 9943 §6)"; continue
             if expected_ts_iss is not None and cwt[CWT_ISS] != expected_ts_iss:
                 res["why"] = f"receipt iss {cwt[CWT_ISS]!r} is not the expected TS"; continue
             tpk = bytes.fromhex(ts_pubkey_hex)
-            if rph.get(L_KID) != tpk:
+            if rph.get(L_KID) != (R.cose_pq_kid(ts_pq_pubkey_b64) if pq else tpk):
                 res["why"] = "receipt kid differs from the trusted TS key"; continue
             leaf_canon = ruh.get(L_LEAF)
             if not isinstance(leaf_canon, bytes):
@@ -320,17 +400,30 @@ def verify_transparent_statement(cose: bytes, issuer_pubkey_hex: str, ts_pubkey_
                 res["why"] = "inclusion path does not rebuild a root"; continue
             if rpl is not None and rpl != recomputed:
                 res["why"] = "inclusion path does not rebuild the signed root"; continue
-            why = _edo.strict_problem(tpk, rsig)   # 0.33.0, SPEC §35: before the library's equation
-            if why is not None:
-                raise ValueError(f"signature_invalid ({why})")
-            EdPub.from_public_bytes(tpk).verify(rsig, _sig1(rp, recomputed))
+            if pq:
+                R._pq_verify(ts_pq_pubkey_b64, rsig, _sig1(rp, recomputed))
+            else:
+                why = _edo.strict_problem(tpk, rsig)   # 0.33.0, SPEC §35: before the library's equation
+                if why is not None:
+                    raise ValueError(f"signature_invalid ({why})")
+                EdPub.from_public_bytes(tpk).verify(rsig, _sig1(rp, recomputed))
             res.update(ok=True, why="TS signature valid over the root rebuilt from the leaf and the path; the leaf binds this statement",
                        tree_size=n, leaf_index=idx, ts_iss=cwt[CWT_ISS], signed_root=recomputed.hex(), payload_detached=rpl is None)
-            good += 1
+            if pq:
+                res["alg"] = "ML-DSA-65"; good_pq += 1
+            else:
+                good += 1
         except Exception as e:  # noqa: BLE001 — every hostile receipt is a refused receipt, never a crash
             res["why"] = f"invalid: {e if isinstance(e, (ScittError, ValueError)) else type(e).__name__}"
-    out["ok"] = good > 0
-    out["why"] = f"{good} of {len(recs)} receipt(s) valid" if good else "no valid receipt"
+    out["ok"] = good > 0 and (good_pq > 0 or ts_pq_pubkey_b64 is None)
+    out["why"] = f"{good + good_pq} of {len(recs)} receipt(s) valid" if out["ok"] else (
+        "pq_missing: no valid ML-DSA-65 receipt of the trusted TS" if good else "no valid receipt")
+    if ts_pq_pubkey_b64 is not None:
+        ts_layer = "protected" if good_pq else "failed"
+    layers = [st["pq_outcome"], ts_layer]
+    out["pq_outcome"] = verifier_pq_outcome(layers)
+    if out["pq_outcome"] == "protected" and "none" in layers:   # the Issuer's layer, or the TS's, and not the other
+        out["pq_outcome"] = "partial"
     return out
 
 
@@ -339,9 +432,9 @@ def _read_bytes(path: str) -> bytes:
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74
-    from verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, write_output, read_seed
+    from verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, write_output, read_seed, STRICT_PQ_HELP, pq_exit, pq_outcome as verifier_pq_outcome
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.verifier import os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, write_output, read_seed
+    from opencore.verifier import STRICT_PQ_HELP, pq_exit, pq_outcome as verifier_pq_outcome, os_error_text, nonempty, append_line, emit, file_lock, open_regular, OutputNotWritten, Parser, read_input, read_regular, receipt_cli, refuse_directory, write_output, read_seed
 
 
 @receipt_cli
@@ -355,21 +448,30 @@ def main(argv=None) -> int:
     r.add_argument("--statement", type=nonempty, help="the Statement bytes when the payload is detached")
     v = sub.add_parser("verify"); v.add_argument("transparent"); v.add_argument("--issuer-pubkey", required=True); v.add_argument("--ts-pubkey", required=True)
     v.add_argument("--ts-iss"); v.add_argument("--statement", type=nonempty)
+    s.add_argument("--pq-key", help="the Issuer's ML-DSA-65 key file (signer.py keygen --pq): a countersignature is added (SPEC §36)")
+    s.add_argument("--pq-kms", help="AWS KMS key id/ARN/alias with KeySpec ML_DSA_65, instead of --pq-key")
+    r.add_argument("--ts-pq-key", help="the TS's ML-DSA-65 key file: a second receipt is added (SPEC §36)")
+    r.add_argument("--ts-pq-kms", help="AWS KMS key id/ARN/alias with KeySpec ML_DSA_65, instead of --ts-pq-key")
+    for c in (r, v):
+        c.add_argument("--issuer-pq-pubkey", help="the Issuer's ML-DSA-65 key (base64): its countersignature is required")
+    v.add_argument("--ts-pq-pubkey", help="the TS's ML-DSA-65 key (base64): an ML-DSA-65 receipt is required beside the EdDSA one")
+    v.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "sign":
             refuse_directory(a.out, a.key)
             pl = _read_bytes(a.statement)
-            cose = signed_statement(pl, a.cty, a.iss, a.sub, a.key, detached=a.detached)
+            cose = signed_statement(pl, a.cty, a.iss, a.sub, a.key, detached=a.detached,
+                                    pq_backend=R._signer().pq_backend_from_args(a.pq_key, a.pq_kms))
             write_output(a.out, cose)   # 0.20.3: whole at --out, or exit 74
             emit(json.dumps({"stato": "OK", "bytes": len(cose), "sha256": hashlib.sha256(cose).hexdigest()})); return 0
         if a.cmd == "register":
             refuse_directory(a.out, a.ts_key)   # 0.20.3: before the ledger line, never after it
             cose = _read_bytes(a.signed)
             pl = _read_bytes(a.statement) if a.statement else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
-            reg = register(cose, a.ledger, a.issuer_pubkey, pl)
-            rc = receipt(a.ledger, reg["index"], a.ts_key, a.ts_iss)
-            ts = transparent_statement(cose, [rc])
+            pq = R._signer().pq_backend_from_args(a.ts_pq_key, a.ts_pq_kms)   # an unusable key stops before the ledger line
+            reg = register(cose, a.ledger, a.issuer_pubkey, pl, a.issuer_pq_pubkey)
+            ts = transparent_statement(cose, receipts(a.ledger, reg["index"], a.ts_key, a.ts_iss, pq_backend=pq))
             try:   # 0.20.3: whole at --out, or exit 74 — and the line says the statement IS in the ledger
                 write_output(a.out, ts)
             except OutputNotWritten as e:
@@ -378,8 +480,8 @@ def main(argv=None) -> int:
             emit(json.dumps({"stato": "OK", **reg, "transparent_bytes": len(ts)})); return 0
         ts = read_regular(a.transparent)   # SPEC §5 step 0: opened once without blocking
         pl = read_regular(a.statement) if a.statement else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
-        res = verify_transparent_statement(ts, a.issuer_pubkey, a.ts_pubkey, pl, a.ts_iss)
-        emit(json.dumps(res, ensure_ascii=False)); return 0 if res["ok"] else 1
+        res = verify_transparent_statement(ts, a.issuer_pubkey, a.ts_pubkey, pl, a.ts_iss, a.issuer_pq_pubkey, a.ts_pq_pubkey)
+        emit(json.dumps(res, ensure_ascii=False)); return pq_exit(0 if res["ok"] else 1, res["pq_outcome"], a.strict_pq)
     except OutputNotWritten:
         raise
     except (ScittError, OSError, ValueError) as e:

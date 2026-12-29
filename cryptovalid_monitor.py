@@ -92,7 +92,8 @@ def find_matches(ledger_path: str, patterns: List[str], since_index: int = 0) ->
 
 
 def run(ledger_path: str, state_path: str, keyfile: Optional[str] = None, max_silence_h: Optional[float] = None,
-        trusted_pubkey_hex: Optional[str] = None, sth_path: Optional[str] = None, match: Optional[List[str]] = None) -> Dict:
+        trusted_pubkey_hex: Optional[str] = None, sth_path: Optional[str] = None, match: Optional[List[str]] = None,
+        pq_backend=None, trusted_pq_pubkey_b64: Optional[str] = None) -> Dict:
     """One monitor run. Returns a verdict dict with `ok`, `alerts`, `tree_size`, `root_sha256`.
     Three modes, stated plainly (council 14/09, rounds 2-3):
       * WRITER (keyfile): the saved head is verified on load against the log key; a state without a signed
@@ -101,7 +102,9 @@ def run(ledger_path: str, state_path: str, keyfile: Optional[str] = None, max_si
         NEVER writes an unsigned state — the baseline advances only with a signed head for the current tree
         given via `sth_path` (published by the writer), verified here. Without it the baseline stays where it
         was (reported, not an alert).
-      * NONE (no key): the state is trusted blindly — declared limit."""
+      * NONE (no key): the state is trusted blindly — declared limit.
+    `pq_backend` (writer) signs the saved head with ML-DSA-65 too (SPEC §36 rule 6), and `trusted_pq_pubkey_b64` requires that
+    signature in the heads that are read; the first run of a writer that gains an ML-DSA-65 key reads a head without it."""
     alerts: List[str] = []
     stato_auth = ("auditor without a private key: the state cannot be signed (declared limit)" if (trusted_pubkey_hex and not keyfile)
                   else "signed with the log key" if keyfile else "not authenticated (no key: declared limit)")
@@ -130,7 +133,7 @@ def run(ledger_path: str, state_path: str, keyfile: Optional[str] = None, max_si
                 alerts.append("STATE UNSIGNED: baseline without a signed tree head under a trusted log key")
                 stato_auth = "state without a signed STH"
             else:
-                v = R.verify_sth(sth, pk_trusted)
+                v = R.verify_sth(sth, pk_trusted, trusted_pq_pubkey_b64)
                 if not v.get("ok"):
                     alerts.append(f"STATE TAMPERED: saved tree head signature invalid ({v.get('why')})")
                     stato_auth = "the state's STH is NOT valid"
@@ -190,7 +193,7 @@ def run(ledger_path: str, state_path: str, keyfile: Optional[str] = None, max_si
                  "ledger": verdict["ledger"]}
         scrivi = True
         if keyfile:
-            sth = R.signed_tree_head(leaves, keyfile)
+            sth = R.signed_tree_head(leaves, keyfile, pq_backend)
             state.update({"sth": sth, "log_pubkey_hex": sth["log_pubkey_hex"]})
         elif trusted_pubkey_hex:
             # AUDITOR: never degrade the baseline to an unsigned one (round 3: it did). Advance only with a
@@ -205,7 +208,7 @@ def run(ledger_path: str, state_path: str, keyfile: Optional[str] = None, max_si
                         sth_ext = None
                 except (ValueError, OSError):
                     sth_ext = None
-            if sth_ext and R.verify_sth(sth_ext, trusted_pubkey_hex).get("ok") and int(sth_ext["tree_size"]) == n2 and sth_ext["root_sha256"] == root2:
+            if sth_ext and R.verify_sth(sth_ext, trusted_pubkey_hex, trusted_pq_pubkey_b64).get("ok") and int(sth_ext["tree_size"]) == n2 and sth_ext["root_sha256"] == root2:
                 state.update({"sth": sth_ext, "log_pubkey_hex": trusted_pubkey_hex})
             elif prev and prev.get("sth") and int(prev["tree_size"]) == n2 and prev["root_sha256"] == root2:
                 state.update({"sth": prev["sth"], "log_pubkey_hex": prev.get("log_pubkey_hex")})   # unchanged tree: keep the signed head
@@ -234,9 +237,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--sth-file", help="auditor: signed tree head for the current tree, published by the writer")
     p.add_argument("--match", action="append", default=[], metavar="REGEX",
                    help="identity/subject search over the canonical entries (repeatable); new matches = entries appended since the last green state")
+    p.add_argument("--pq-key", help="ML-DSA-65 key file (signer.py keygen --pq): the state's tree head is signed with both keys (needs --keyfile)")
+    p.add_argument("--trusted-pq-pubkey", help="ML-DSA-65 log key (base64) the tree heads read must also be signed with")
     a = p.parse_args(argv)
+    if a.pq_key and not a.keyfile:
+        p.error("--pq-key needs --keyfile (both keys sign the tree head, SPEC §36)")
+    if a.trusted_pq_pubkey and not (a.trusted_pubkey or a.keyfile):
+        p.error("--trusted-pq-pubkey needs --trusted-pubkey or --keyfile (hybrid = both keys pinned)")
     try:
-        v = run(a.ledger, a.state, a.keyfile, a.max_silence_h, a.trusted_pubkey, a.sth_file, a.match or None)
+        import signer
+        v = run(a.ledger, a.state, a.keyfile, a.max_silence_h, a.trusted_pubkey, a.sth_file, a.match or None,
+                signer.pq_backend_from_args(a.pq_key), a.trusted_pq_pubkey)
     except (ValueError, OSError) as e:   # OSError: SPEC §5 step 0, a path that is not a regular file
         emit(json.dumps({"ok": False, "error": V.os_error_text(e)})); return 2
     emit(json.dumps(v, indent=1))

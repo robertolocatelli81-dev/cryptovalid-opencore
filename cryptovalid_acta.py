@@ -36,7 +36,8 @@ implements, transcribed from the draft:
   §5.8   policy_digest = "sha256:" + hex(SHA-256(JCS({construction: "acta-policy-digest-v1", engine, files: [{name, sha256}]
          sorted by name}))) — every file hashed over its exact bytes; recomputed by the verifier from the policy bytes.
   §5.9   alg agility: "EdDSA" (MTI), "ML-DSA-65" (FIPS 204) and "ES256" are read against the declared alg; any other alg, or
-         ML-DSA-65 on a host without it, is undecidable (`unsupported_algorithm`). Only EdDSA is emitted.
+         ML-DSA-65 on a host without it, is undecidable (`unsupported_algorithm`). EdDSA is emitted, and since 0.35.0 ML-DSA-65 with
+         an ML-DSA-65 key: a receipt has one signature, so it is a receipt of its own (SPEC v0.24 §36 rule 7).
   §8.5   a carried key (a public_key, verification_key or verification_jwk member of the signed bytes) is never used: with
          no key from the relying party the outcome is undecidable (`embedded_key_rejected`); with one, a carried key that
          is not that key makes the receipt invalid (`key_mismatch`).
@@ -440,6 +441,19 @@ def sign_receipt(payload: Dict[str, Any], seed_hex: str, kid: Optional[str] = No
         raise ValueError("the signing input never contains a signature member (§5.2)")
     sig = sk.sign(jcs(payload))
     return {"payload": payload, "signature": {"alg": "EdDSA", "kid": kid, "sig": sig.hex()}}
+
+
+def sign_receipt_pq(payload: Dict[str, Any], pq_backend, kid: Optional[str] = None) -> Dict[str, Any]:
+    """§5.1 and §5.9 with ML-DSA-65: pure mode, empty context, over JCS(payload). §2.1.1 defines the kid of an Ed25519 key
+    only: here it defaults to the JWK Thumbprint of the key (RFC 7638, RFC 9964 §6), and MUST equal payload.issuer_id."""
+    import cryptovalid_jws
+    kid = kid or cryptovalid_jws.pq_kid(pq_backend.public_key_b64)
+    if payload.get("issuer_id") != kid:
+        raise ValueError("payload.issuer_id MUST equal signature.kid (§2.2)")
+    if "signature" in payload:
+        raise ValueError("the signing input never contains a signature member (§5.2)")
+    sig = cryptovalid_jws._signer().pq_sign(pq_backend, jcs(payload))
+    return {"payload": payload, "signature": {"alg": "ML-DSA-65", "kid": kid, "sig": sig.hex()}}
 
 
 # ── verify ───────────────────────────────────────────────────────────────────────────────────
@@ -1148,7 +1162,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = Parser(prog="cryptovalid-acta", description=DRAFT)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sign", help="sign a protectmcp:decision receipt")
-    s.add_argument("--key", required=True, help="Ed25519 seed file (hex) — the cryptovalid signer keyfile")
+    sk = s.add_mutually_exclusive_group(required=True)
+    sk.add_argument("--key", help="Ed25519 seed file (hex) — the cryptovalid signer keyfile")
+    sk.add_argument("--pq-key", help="ML-DSA-65 key file (signer.py keygen --pq): the receipt is signed with ML-DSA-65 (§5.9); for both, "
+                                     "sign twice with the same --issued-at")
     s.add_argument("--tool", required=True); s.add_argument("--decision", required=True, choices=DECISIONS)
     s.add_argument("--policy-dir", type=nonempty, help="directory of policy files: policy_digest per §5.8"); s.add_argument("--policy-ext", default=".cedar")
     s.add_argument("--session"); s.add_argument("--reason"); s.add_argument("--previous", help="preceding signed receipt (JSON file)")
@@ -1177,13 +1194,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         if a.cmd == "policy-digest":
             emit(policy_digest_from_dir(a.policy_dir, a.engine, a.ext)); return 0
         if a.cmd == "sign":
-            seed = seed_of(read_key_text(a.key, lambda p: read_regular(p, 4096))).hex()      # a FIFO/device seed file no longer blocks
-            pub = pubkey_from_seed(seed); kid = issuer_kid(pub)
+            if a.pq_key:  # classe-ok: C35 verifier.Parser refuses the empty value of every free-string option at parse time
+                import cryptovalid_jws
+                pq = cryptovalid_jws._signer().pq_backend_from_args(a.pq_key)
+                kid = cryptovalid_jws.pq_kid(pq.public_key_b64)
+                def sign(payload):
+                    return sign_receipt_pq(payload, pq, kid)
+            else:
+                seed = seed_of(read_key_text(a.key, lambda p: read_regular(p, 4096))).hex()      # a FIFO/device seed file no longer blocks
+                kid = issuer_kid(pubkey_from_seed(seed))
+                def sign(payload):
+                    return sign_receipt(payload, seed, kid)
             prev = None
             if a.previous:  # classe-ok: C35 verifier.Parser refuses the empty value of every free-string option at parse time
                 prev = load_json_strict(a.previous, "--previous")
             pd = policy_digest_from_dir(a.policy_dir, "cedar", a.policy_ext) if a.policy_dir else None  # classe-ok: C34 type=nonempty refuses the empty value at parse time
-            rec = sign_receipt(decision_payload(a.tool, a.decision, kid, a.issued_at, pd, a.session, a.reason, prev), seed, kid)
+            rec = sign(decision_payload(a.tool, a.decision, kid, a.issued_at, pd, a.session, a.reason, prev))
             write_output(a.out, json.dumps(rec, indent=2) + "\n")   # 0.20.3: whole at --out (temporary + rename), or exit 74
             emit(json.dumps({"ok": True, "kid": kid, "hash": receipt_hash(rec)})); return 0
         if a.cmd == "verify":
