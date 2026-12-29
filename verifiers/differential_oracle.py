@@ -601,15 +601,23 @@ def pq_outcome_oracle(available, tmp):
     raw[5] ^= 1
     entries = {"hybrid": lines, "broken": [dict(e, signature_pq=base64.b64encode(bytes(raw)).decode()) if i == 1 else e for i, e in enumerate(lines)],
                "null": [dict(e, signature_pq=None, signer_pq=None) if i == 1 else e for i, e in enumerate(lines)],
+               "half_key": without(without(lines, pq_fields[:1]), pq_fields, 1), "half_signature": without(without(lines, pq_fields[1:]), pq_fields, 1),
                "some": without(lines, pq_fields, 1), "stripped": without(lines, pq_fields), "unsigned": without(lines, all_fields)}
-    tips = {"hybrid": TIP_CASE["tip_hybrid"], "broken": TIP_CASE["tip_hybrid_bad_pq"], "stripped": TIP_CASE["tip_classical"], "absent": None}
+    def half(name):
+        t = json.loads(TIP_CASE["tip_hybrid"])
+        del t[name]
+        return json.dumps(t)
+    tips = {"hybrid": TIP_CASE["tip_hybrid"], "broken": TIP_CASE["tip_hybrid_bad_pq"], "stripped": TIP_CASE["tip_classical"], "absent": None,
+            "half_key": half("signature_pq_hex"), "half_signature": half("log_pq_pubkey_b64")}
     rank = ("failed", "not_checked", "protected", "none")
 
     def worst(*layers):
         return next(x for x in rank if x in layers + ("none",))
     entry_layer = {"hybrid": ("not_checked", "protected"), "broken": ("failed", "failed"), "null": ("failed", "failed"),
+                   "half_key": ("failed", "failed"), "half_signature": ("failed", "failed"),
                    "some": ("not_checked", "failed"), "stripped": ("none", "failed"), "unsigned": ("none", "failed")}
-    tip_layer = {"hybrid": ("not_checked", "protected"), "broken": ("not_checked", "failed"), "stripped": ("none", "failed"), "absent": ("none", "failed")}
+    tip_layer = {"hybrid": ("not_checked", "protected"), "broken": ("not_checked", "failed"), "stripped": ("none", "failed"), "absent": ("none", "failed"),
+                 "half_key": ("not_checked",) * 2, "half_signature": ("not_checked",) * 2}   # refused for its form, FAIL, before any ML-DSA check
     n = wrong = 0
     p = os.path.join(tmp, "pq.jsonl")
 
@@ -633,7 +641,7 @@ def pq_outcome_oracle(available, tmp):
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
         want = {k: worst(entry_layer[en][pe], tip_layer[tn][pt]) for k in ("go", "java") if k in available}
-        carried_e, carried_t = en in ("hybrid", "broken", "null", "some"), tn in ("hybrid", "broken")
+        carried_e, carried_t = en not in ("stripped", "unsigned"), tn not in ("stripped", "absent")
         want["js"] = "not_checked" if carried_e or carried_t else "none"                 # no ML-DSA-65: never protected
         want.update({k: "not_checked" if carried_e else "none" for k in ("rust", "swift") if k in available})   # nor a tip
         args = {k: (["-pubkey", pk, "-pq-pubkey", pq] if pe else []) + (["-trusted-pubkey", pk, "-trusted-pq-pubkey", pq] if pt else []) for k in ("go", "java")}

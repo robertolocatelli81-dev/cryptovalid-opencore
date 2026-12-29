@@ -81,6 +81,20 @@ class Cross(unittest.TestCase):
             path = [os.path.join(VEC, v["input"])]
             rc, o = _run(argv + (flags + path if first else path + flags))
             c = o.get("composite") or {}
+            # SPEC §37 rule 1, the composite layer alone; a ledger that also carries ML-DSA-65 fields is never `protected`
+            # here, since no key for them is given
+            reasons = [x["reason"] for x in v["composite"]["failures"]]
+            layer = "failed" if reasons else {"absent": "none", "pinned": "protected"}.get(v["composite"]["status"], "not_checked")
+            with open(path[0], encoding="utf-8") as f:
+                text = f.read()
+            other = '"signature_pq"' in text or '"signer_pq"' in text
+            with self.subTest(v["input"], outcome=layer):
+                got = o.get("pq_outcome") or "none"
+                if supported and not other:
+                    self.assertEqual(got, layer)
+                else:
+                    self.assertNotEqual(got, "protected")
+                    self.assertTrue(got != "none" or layer == "none" or not supported)
             with self.subTest(v["input"]):
                 have = sorted(c.get("composite_failures") or [])
                 want = sorted(f"idx {x['idx']}: {x['reason']}" for x in v["composite"]["failures"])
