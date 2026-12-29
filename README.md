@@ -154,7 +154,7 @@ moved to the core in the same way, because it now signs the composite layer of a
 | `cryptovalid_net.py` | the one rule every module follows when it opens a URL: schemes closed per caller (https; plain http only where the caller allows it), a loopback endpoint never asked through a proxy (since 2026-11-15) |
 | `cryptovalid_merkle.py` (SPEC §9, §14) | RFC 6962 inclusion and consistency proofs; the tiles of C2SP tiled logs (tlog-tiles, static-ct-api: hash tiles, partial tiles, data tiles, entry bundles) checked against a checkpoint (since 2026-11-15) |
 | `cryptovalid_checkpoint.py` (SPEC §13) | C2SP checkpoints and signed notes: Ed25519, ECDSA, Ed25519 and ML-DSA-44 cosignatures, and the RFC 6962 signatures of static CT logs (type 0x05, since 2026-11-15) |
-| `evidence_pack.py`, `verify_evidence.py` (`auto`, `pack`, `ledger`; `checkpoint`, `tiles`, `vkey-rfc6962` since 2026-11-15) | auditor bundle and the `cryptovalid-verify` front-end |
+| `evidence_pack.py`, `verify_evidence.py` (`auto`, `pack`, `ledger`; `checkpoint`, `tiles`, `vkey-rfc6962` since 2026-11-15, `tlog-proof` since 0.35.0) | auditor bundle and the `cryptovalid-verify` front-end |
 | `conformance.py`, `spec/vectors/`, `verifiers/` | conformance vectors and the JS, Go, Java, Rust and Swift verifiers |
 
 | Experimental | Modules |
@@ -295,10 +295,11 @@ rules and the norm behind each one: SPEC §23.
 ```bash
 cryptovalid-verify vkey-rfc6962 --name <origin> --key-b64 <key of the CT log list entry>   # vkey of a static CT log
 cryptovalid-verify checkpoint checkpoint.txt --vkey <vkey>                                 # SPEC §13
+cryptovalid-verify tlog-proof a.tlog-proof --leaf entry.bin --vkey <vkey> --witness-vkey <vkey>   # SPEC §38 (since 0.35.0)
 cryptovalid-verify tiles log_dir/ --vkey <vkey> --profile static-ct-api                    # SPEC §14 (or tlog-tiles)
 ```
 
-The same commands as `python3 cryptovalid_checkpoint.py verify|tiles|vkey-rfc6962`, run by the same code. `auto` on a
+The same commands as `python3 cryptovalid_checkpoint.py verify|tiles|tlog-proof|vkey-rfc6962`, run by the same code. `auto` on a
 checkpoint file or on a directory holding `tile/` names the command to run: it has no trusted key to verify them with.
 
 ## Guarantees and assumptions

@@ -6,6 +6,8 @@
 // torchwood.ReadTileEntry, and every entry is hashed with tlog.RecordHash against its level-0 hash.
 //
 //	usage: cvtile-oracle <dir> <size> <root-base64> <static-ct-api|tlog-tiles> [entries]
+//	       cvtile-oracle tlog-proof <file> <leaf-hash-hex> <origin> <log-vkey> [witness-vkey]   (SPEC §38, 2026-12-29:
+//	       torchwood.VerifyProof; the log and, when given, the witness must both have signed)
 //	exit 0 = VERIFIED (the tiles give that root; with "entries", every entry hashes to its leaf and, for static CT,
 //	carries its own index); exit 1 = not verified (the reason is printed); exit 2 = usage.
 package main
@@ -14,6 +16,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +25,7 @@ import (
 
 	"filippo.io/sunlight"
 	"filippo.io/torchwood"
+	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
 )
 
@@ -85,7 +89,34 @@ func fail(format string, a ...any) {
 	os.Exit(1)
 }
 
+func tlogProof(args []string) {
+	proof, err := os.ReadFile(args[0])
+	leaf, err2 := hex.DecodeString(args[1])
+	logKey, err3 := note.NewVerifier(args[3])
+	if err != nil || err2 != nil || err3 != nil || len(leaf) != tlog.HashSize {
+		fmt.Println("usage: tlog-proof", err, err2, err3)
+		os.Exit(2)
+	}
+	parts := []torchwood.Policy{torchwood.OriginPolicy(args[2]), torchwood.SingleVerifierPolicy(logKey)}
+	if len(args) == 5 {
+		w, err := torchwood.NewCosignatureVerifier(args[4])
+		if err != nil {
+			fmt.Println("usage: witness key", err)
+			os.Exit(2)
+		}
+		parts = append(parts, torchwood.SingleVerifierPolicy(w))
+	}
+	if err := torchwood.VerifyProof(torchwood.ThresholdPolicy(len(parts), parts...), tlog.Hash(leaf), proof); err != nil {
+		fail("%v", err)
+	}
+	fmt.Println("VERIFIED")
+}
+
 func main() {
+	if (len(os.Args) == 6 || len(os.Args) == 7) && os.Args[1] == "tlog-proof" {
+		tlogProof(os.Args[2:])
+		return
+	}
 	if len(os.Args) < 5 || len(os.Args) > 6 || (len(os.Args) == 6 && os.Args[5] != "entries") ||
 		(os.Args[4] != "static-ct-api" && os.Args[4] != "tlog-tiles") {
 		fmt.Println("usage: cvtile-oracle <dir> <size> <root-base64> <static-ct-api|tlog-tiles> [entries]")

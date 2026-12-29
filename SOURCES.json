@@ -121,6 +121,20 @@
       "why": "spec/vectors/cctv-ed25519/ (the last commit that changed the file; copied at b88c4b2, SHA256SUMS)"
     },
     {
+      "id": "c2sp-tlog-proof",
+      "kind": "github-commit",
+      "ref": "C2SP/C2SP@main:tlog-proof.md",
+      "pinned": "09f3e519fe79bcbdccadcf821182e3b488a14d71",
+      "why": "the form read by verify_tlog_proof (SPEC §38)"
+    },
+    {
+      "id": "c2sp-tlog-cosignature",
+      "kind": "github-commit",
+      "ref": "C2SP/C2SP@main:tlog-cosignature.md",
+      "pinned": "b2dd9892338af7009733a4575a6da05811ffae6c",
+      "why": "ML-DSA-44 cosignatures of checkpoints (SPEC §13, §36)"
+    },
+    {
       "id": "aac-cll-ed25519-vectors",
       "kind": "github-commit",
       "ref": "action-state-group/agent-action-capsule@main:vectors/cross-language/cll-ed25519-vectors.json",

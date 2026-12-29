@@ -39,7 +39,7 @@ Before 1.0 the code of the core moves into the package and the flat core modules
 ## 2. Command line
 
 - The command `cryptovalid-verify` and its sub-commands `auto`, `pack`, `ledger`, `checkpoint`, `tiles`,
-  `vkey-rfc6962`. (`archive`, `ap2`, `cldma` are experimental.)
+  `tlog-proof`, `vkey-rfc6962`. (`archive`, `ap2`, `cldma` are experimental.)
 - The documented commands of the core files run from a clone: `python3 verifier.py`, `python3 signer.py`,
   `python3 evidence_pack.py`, `python3 cryptovalid_tip.py`, `python3 conformance.py`.
 - **Exit status: `0` the evidence is valid for what could be checked here, `1` it is not, `2` usage error, `74` the

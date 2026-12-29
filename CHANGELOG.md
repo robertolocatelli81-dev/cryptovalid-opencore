@@ -35,6 +35,14 @@ the form of 0.34.0.
 - JWS: general JSON serialization of RFC 7515 with two signatures. ACTA: a receipt signed with `ML-DSA-65`.
 - Go: `cvappend -pq-tipkey` (Go 1.27 or later; an older build refuses it by name).
 
+**C2SP tlog-proof, read** (SPEC §38): `cryptovalid-verify tlog-proof` and `cryptovalid_checkpoint.verify_tlog_proof` check that
+an entry is in the tree of a checkpoint signed by a trusted log and cosigned by the witnesses asked for, offline. Proofs are
+not written. The test asks the same questions to `filippo.io/torchwood` `VerifyProof`.
+
+**A verdict changes in C2SP notes too** (SPEC §38 rule 5): base64 whose unused bits are not zero is refused in signature lines,
+checkpoint roots, verifier keys and witness proofs. signed-note and tlog-checkpoint say decoders MUST reject it; 0.34.0
+read it, as `golang.org/x/mod/sumdb/note` does.
+
 **With 0.34.0** (measured on files of both versions). What 0.34.0 wrote is verified here with the same verdict (the null
 layer above aside). In the other direction 0.34.0 refuses a pack 1.3, an archive with `/3` heads, a tree head `/2` and a JWS
 with two signatures; it verifies a SCITT statement or receipt, a checkpoint and a ledger tip by their Ed25519 signature

@@ -3512,3 +3512,25 @@ the receipt, told it from a ledger whose layer had been checked.
    `not_checked` where another gives `protected` or `failed`; it never gives `protected` in their place. Rust and Swift read no tip:
    their outcome is the one of the entries alone. The differential oracle compares it over every pair (entries, tip) of a
    layer that holds, is broken, is on some entries, is taken off or is absent, under every set of pins.
+
+## 38. Transparency log proofs, C2SP tlog-proof (NORMATIVE since v0.24, 2026-12-29)
+
+Read only: `cryptovalid_checkpoint.verify_tlog_proof`, `cryptovalid-verify tlog-proof`. The form is `c2sp.org/tlog-proof@v1`
+as in C2SP/C2SP at commit `09f3e519fe79bcbdccadcf821182e3b488a14d71` (2026-11-11).
+
+1. **Form, closed.** Lines end with LF. `c2sp.org/tlog-proof@v1`; at most one line `extra <base64>`; `index <decimal>`, ASCII digits,
+   no leading zero, below 2^63; zero or more lines of base64 of 32 bytes; an empty line; the checkpoint, verbatim. Base64 is
+   the canonical one of RFC 4648 §3.5 with padding. Anything else is `malformed`. The file holds at most 1 MiB.
+2. **What the caller gives.** The leaf, as its bytes (hashed as RFC 6962 §2.1, `SHA-256(0x00 || leaf)`) or as its leaf hash; the
+   log's keys; the origin, when it is not the name of those keys; the witnesses' keys and how many must have cosigned (all
+   the names given, when not said). Nothing of these is taken from the proof.
+3. **Steps.** The checkpoint verifies under a log key (§13) and its origin is the expected one; with witnesses, §16 applies
+   as it is (a log is not its own witness, a witness counts once by name); `index` is below the tree size
+   (`index_outside_tree`); the inclusion proof leads from the leaf hash to the checkpoint's root (`inclusion_proof_invalid`),
+   with the length its position asks for (§21 rule 1). The first that fails is the reason.
+4. **Said in the receipt.** `extra_b64` with `extra_authenticated: false`: no signature covers it. `witnesses`: the names that
+   cosigned; without witness keys the list is empty, and the log alone vouches for its tree. `pq_outcome` of §37 for the note.
+   The timestamps of the cosignatures are not judged.
+5. **Canonical base64 in notes too (since v0.24).** signed-note and tlog-checkpoint say "decoders MUST reject non-canonical
+   encodings". Signature lines, the root of a checkpoint, verifier keys and witness proofs whose unused bits are not zero
+   are refused; they were read until 0.34.0. golang.org/x/mod/sumdb/note reads them: a divergence in the refusing direction.

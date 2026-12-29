@@ -88,12 +88,15 @@ _B64_STRICT = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9
 
 
 def b64decode_strict(s: str) -> bytes:
-    """Standard base64 exactly as Go's encoding/base64 accepts it: full quanta, padding only inside the last one.
-    Python's validate=True lets an extra '=' open a new quantum (and 3.9 is laxer still): a note Go would call
-    malformed must not open here (round 8)."""
+    """Canonical standard base64: full quanta, padding only inside the last one, its unused bits zero (RFC 4648 §3.5).
+    C2SP signed-note and tlog-checkpoint: "decoders MUST reject non-canonical encodings"; Go's encoding/base64, and so
+    golang.org/x/mod/sumdb/note, ignores the unused bits, as this did until 0.35.0 (SPEC §38 rule 5)."""
     if not isinstance(s, str) or not _B64_STRICT.fullmatch(s):
         raise ValueError("not strict standard base64")
-    return base64.b64decode(s, validate=True)
+    raw = base64.b64decode(s, validate=True)
+    if base64.b64encode(raw).decode("ascii") != s:
+        raise ValueError("not canonical base64: the unused bits of its last character are not zero")
+    return raw
 
 
 def _ed():
@@ -571,6 +574,91 @@ def verify_note(note: bytes, vkeys: List[str]) -> Dict:
     return out
 
 
+# ── C2SP tlog-proof (SPEC §38) ──
+TLOG_PROOF_HEADER = b"c2sp.org/tlog-proof@v1"
+
+
+def parse_tlog_proof(b: bytes) -> Dict:
+    """{extra: bytes or None, index, proof: [32 bytes], checkpoint: bytes} of a c2sp.org/tlog-proof@v1; NoteError otherwise"""
+    def b64(line: bytes, what: str) -> bytes:
+        try:
+            return b64decode_strict(line.decode("ascii"))
+        except ValueError:
+            raise NoteError(f"malformed: {what} is not canonical base64") from None
+    head, sep, checkpoint = b.partition(b"\n\n")
+    lines = head.split(b"\n")
+    if lines.pop(0) != TLOG_PROOF_HEADER:
+        raise NoteError("malformed: the first line is not c2sp.org/tlog-proof@v1")
+    extra = b64(lines.pop(0)[6:], "extra") if lines and lines[0].startswith(b"extra ") else None
+    m = re.fullmatch(rb"index (0|[1-9][0-9]{0,18})", lines.pop(0)) if lines else None
+    if m is None or int(m.group(1)) >= 2 ** 63:
+        raise NoteError("malformed: no line `index <decimal without leading zeros, below 2^63>` where it goes")
+    proof = [b64(x, "a proof line") for x in lines]
+    if any(len(x) != 32 for x in proof):
+        raise NoteError("malformed: a proof line is not a 32-byte hash")
+    if not sep:
+        raise NoteError("malformed: no empty line before the checkpoint")
+    return {"extra": extra, "index": int(m.group(1)), "proof": proof, "checkpoint": checkpoint}
+
+
+def verify_tlog_proof(proof: bytes, leaf_hash: bytes, log_vkeys: List[str], origin: Optional[str] = None,
+                      witness_vkeys: Optional[List[str]] = None, min_witnesses: Optional[int] = None) -> Dict:
+    """SPEC §38: `leaf_hash` (cryptovalid_merkle.leaf_hash of the entry) is in the tree of a checkpoint signed by one of
+    `log_vkeys` for `origin` (default: their name) and cosigned by `min_witnesses` of `witness_vkeys` (default: every
+    name given). The caller's own arguments raise NoteError; the proof never does."""
+    import cryptovalid_merkle as M
+    import cryptovalid_witness as W
+    if not isinstance(leaf_hash, bytes) or len(leaf_hash) != 32:
+        raise NoteError("the leaf hash is 32 bytes")
+    log_vkeys, witness_vkeys = W._log_key_list(log_vkeys), list(witness_vkeys or [])
+    names = {parse_vkey(k)[0] for k in log_vkeys}
+    if origin is None and len(names) != 1:
+        raise NoteError("log keys of different names need the origin")
+    origin = next(iter(names)) if origin is None else origin
+    if min_witnesses is None:
+        min_witnesses = len({parse_vkey(k, strict=False)[0] for k in witness_vkeys})
+    if min_witnesses and not witness_vkeys:
+        raise NoteError("min_witnesses without a witness key")
+    if witness_vkeys and (isinstance(min_witnesses, bool) or not isinstance(min_witnesses, int) or min_witnesses < 1):
+        raise NoteError("min_witnesses must be an integer >= 1 when witness keys are given")
+    out = {"stato": "NON_VALIDA", "motivo": None, "origin": origin, "index": None, "tree_size": None, "root_sha256": None,
+           "witnesses": [], "extra_b64": None, "extra_authenticated": False, "pq_outcome": "none"}
+    try:
+        p = parse_tlog_proof(proof)
+    except NoteError as e:
+        out["motivo"] = str(e)
+        return out
+    out["index"] = p["index"]
+    out["extra_b64"] = None if p["extra"] is None else base64.b64encode(p["extra"]).decode("ascii")
+    r = verify_note(p["checkpoint"], log_vkeys + witness_vkeys)
+    out["pq_outcome"] = r["pq_outcome"]
+    if witness_vkeys:
+        w = W.verify_witnessed(p["checkpoint"], log_vkeys, witness_vkeys, min_witnesses, expected_origin=origin)
+        out["witnesses"] = w["witnesses"]
+        if w["stato"] != "OK":
+            out.update(stato=w["stato"], motivo=w["motivo"])
+            return out
+    elif r["stato"] != "OK":
+        out.update(stato=r["stato"], motivo=r["motivo"])
+        return out
+    try:
+        cp = parse_checkpoint(r["text"])
+    except NoteError as e:
+        out["motivo"] = f"checkpoint text: {e}"
+        return out
+    if cp["origin"] != origin:
+        out["motivo"] = f"checkpoint origin {cp['origin']!r} is not the expected {origin!r}"
+    elif W._unsigned_extensions(r["verified"], cp):
+        out["motivo"] = "extension lines not covered by the log's signature (ML-DSA-44 does not sign them)"
+    elif p["index"] >= cp["size"]:
+        out["motivo"] = f"index_outside_tree: index {p['index']}, tree of {cp['size']}"
+    elif not M.verify_inclusion_hash(p["index"], cp["size"], leaf_hash, p["proof"], cp["root"]):
+        out["motivo"] = "inclusion_proof_invalid: the leaf hash and the proof do not give the checkpoint's root"
+    else:
+        out.update(stato="OK", tree_size=cp["size"], root_sha256=cp["root"].hex())
+    return out
+
+
 # ── ledger → checkpoint ────────────────────────────────────────────────────────────────────────────────────────────
 def ledger_checkpoint(ledger_path: str, origin: str) -> Tuple[str, List[bytes]]:
     """Checkpoint text of a cryptovalid ledger: size = number of entries, root = RFC 6962 MTH of the canonical entries."""
@@ -643,7 +731,32 @@ def main(argv=None, prog=None, cmd_name=None) -> int:
     t.add_argument("--no-entries", action="store_true", help="check the hash tiles only, not the data tiles / entry bundles")
     t.add_argument("--entries-encoding", choices=("auto", "gzip", "identity"), default="auto",
                    help="data tiles / entry bundles on disk: auto = gzip when they start with 1f 8b (default)")
+    q = sub.add_parser("tlog-proof", help="verify a C2SP tlog-proof: an entry is in the tree of a signed checkpoint (SPEC §38)", **own)
+    q.add_argument("proof", help="the .tlog-proof file (a regular file of at most 1 MiB)")
+    q.add_argument("--leaf", help="the file holding the entry's bytes, exactly as logged")
+    q.add_argument("--leaf-hash", help="in the place of --leaf: SHA-256(0x00 || entry), 64 lowercase hex characters")
+    q.add_argument("--vkey", action="append", required=True, help="a trusted key of the log (repeatable, for rotation)")
+    q.add_argument("--origin", help="the checkpoint origin expected (default: the name of the log's key)")
+    q.add_argument("--witness-vkey", action="append", default=[], help="a trusted witness key (repeatable)")
+    q.add_argument("--min-witnesses", help="how many of the witnesses must have cosigned (default: all)")
+    q.add_argument("--strict-pq", action="store_true", help=STRICT_PQ_HELP)
     a = ap.parse_args(argv)
+    if a.cmd == "tlog-proof":
+        if (a.leaf is None) == (a.leaf_hash is None):
+            q.error("one of the arguments --leaf and --leaf-hash is required, and not both")
+        if a.leaf_hash is not None and not re.fullmatch(r"[0-9a-f]{64}", a.leaf_hash):
+            q.error("argument --leaf-hash: 64 lowercase hex characters")
+        if a.min_witnesses is not None and not re.fullmatch(r"[1-9][0-9]{0,3}", a.min_witnesses):
+            q.error("argument --min-witnesses: a number from 1 to 9999")
+        try:
+            from cryptovalid_merkle import leaf_hash
+            h = bytes.fromhex(a.leaf_hash) if a.leaf is None else leaf_hash(read_note_file(a.leaf, 64 << 20))
+            r = verify_tlog_proof(read_note_file(a.proof), h, a.vkey, a.origin, a.witness_vkey,
+                                  None if a.min_witnesses is None else int(a.min_witnesses))
+        except (NoteError, OSError) as e:
+            emit(json.dumps({"stato": "ERRORE", "motivo": os_error_text(e)}, ensure_ascii=False)); return 2
+        emit(json.dumps(r, ensure_ascii=False))
+        return pq_exit(0 if r["stato"] == "OK" else 1, r["pq_outcome"], a.strict_pq)
     if a.cmd == "tiles":
         import cryptovalid_merkle as M
         try:

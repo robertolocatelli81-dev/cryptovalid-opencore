@@ -132,7 +132,7 @@ class EveryOption(unittest.TestCase):
                 if a.option_strings and a.nargs != 0:
                     kinds.setdefault(type(a).__name__, []).append((name, a.option_strings[-1]))
         self.assertEqual(sorted(kinds), ["_AppendAction", "_Once"], {k: v[:3] for k, v in kinds.items()})
-        self.assertEqual((len(kinds["_Once"]), len(kinds["_AppendAction"])), (181, 25))
+        self.assertEqual((len(kinds["_Once"]), len(kinds["_AppendAction"])), (185, 27))
         p = V.Parser(prog="t")
         p.add_argument("--key")
         p.add_argument("--limit", type=float, default=2.0)     # a default is not a first value

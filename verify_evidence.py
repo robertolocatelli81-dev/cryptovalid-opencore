@@ -148,6 +148,7 @@ CHECKS = {
 }
 # SPEC §23 rule 1: commands whose checks are run by their own modules, not by the layers above
 _OWN_CHECKS = {"checkpoint": "SPEC §13 (cryptovalid_checkpoint.py)", "tiles": "SPEC §14 (cryptovalid_checkpoint.py)",
+               "tlog-proof": "SPEC §38 (cryptovalid_checkpoint.py)",
                "vkey-rfc6962": "SPEC §13 (prints a key, checks nothing)", "beacon": "SPEC §18-§19 (cryptovalid_beacon.py)"}
 
 
@@ -962,12 +963,13 @@ _COMMANDS = {
     "cldma": "CLDMA committed attestation (experimental)",
     "checkpoint": "C2SP checkpoint or signed note, verified against trusted vkeys (SPEC §13; options: --help)",
     "tiles": "C2SP tiles of a log directory, with its checkpoint (SPEC §14; options: --help)",
+    "tlog-proof": "C2SP tlog-proof: an entry is in the tree of a signed checkpoint (SPEC §38; options: --help)",
     "vkey-rfc6962": "print the vkey (type 0x05) of a static CT log from its public key (SPEC §13)",
     "beacon": "a 'not before' bound from the NIST Randomness Beacon inside a payment entry, and its window\n"
               "               with an evidence pack's RFC 3161 token (SPEC §18-§19; options: --help)",
 }
 # SPEC §13-§14: the commands of cryptovalid_checkpoint.py, run by its own code (cryptovalid-verify name -> its command)
-_C2SP_COMMANDS = {"checkpoint": "verify", "tiles": "tiles", "vkey-rfc6962": "vkey-rfc6962"}
+_C2SP_COMMANDS = {"checkpoint": "verify", "tiles": "tiles", "tlog-proof": "tlog-proof", "vkey-rfc6962": "vkey-rfc6962"}
 _COMMANDS_HELP = ("commands:\n" + "".join(f"  {k:<12} {v}\n" for k, v in _COMMANDS.items())
                   + "\nexit status: 0 the evidence is valid for what could be checked here, 1 it is not, 2 usage error,\n"
                     "3 with --strict-pq: valid, and the post-quantum outcome is not `protected` (SPEC §37),\n"

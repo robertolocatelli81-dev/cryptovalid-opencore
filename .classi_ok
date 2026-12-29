@@ -3,14 +3,14 @@ C76 cldma_confidential.py:160 public signature, kept: the prover opens the total
 C9 cryptovalid_acta.py:463 no cryptography here: the verification then answers that the signature is not verifiable
 C116 cryptovalid_acta.py:1144 tries PEM, then DER; a key neither reads goes on unchanged to the material check, which refuses it
 C111 cryptovalid_beacon.py:680 os.fdopen on a descriptor this function just made on a regular file: it fails only without memory
-C9 cryptovalid_checkpoint.py:412 None = no ML-DSA here: every caller refuses, or reports the layer as not verifiable
-C9 cryptovalid_checkpoint.py:416 None = no ML-DSA here: every caller refuses, or reports the layer as not verifiable
+C9 cryptovalid_checkpoint.py:415 None = no ML-DSA here: every caller refuses, or reports the layer as not verifiable
+C9 cryptovalid_checkpoint.py:419 None = no ML-DSA here: every caller refuses, or reports the layer as not verifiable
 C9 cryptovalid_cose_receipts.py:511 routing only: the path taken on None refuses the receipt with its own stage
 C9 cryptovalid_kms.py:852 the text added to an HTTP error that is raised anyway
 C72 cryptovalid_kms.py:201 verifier.open_regular, on the line before, refuses a FIFO, a device and a folder
 C9 cryptovalid_lotl.py:106 None is a ValueError in _certs; among the pointers it only leaves out a signer, never adds one
 C9 cryptovalid_mcp.py:87 no provenance hash: the reply says null
-C9 cryptovalid_merkle.py:430 the tile is absent: the caller asks for the full one, then refuses
+C9 cryptovalid_merkle.py:434 the tile is absent: the caller asks for the full one, then refuses
 C9 cryptovalid_tsa.py:509 None or an empty list is refused by every caller, or adds no certificate to those pinned
 C9 cryptovalid_tsa.py:559 None or an empty list is refused by every caller, or adds no certificate to those pinned
 C113 cryptovalid_tsa.py:1029 the OIDs of RSA signatures with MD2, MD4 and MD5; every other algorithm is judged by openssl, which refuses one it does not know, and by rule 6 of the core
@@ -87,11 +87,12 @@ C96 .github/workflows/verify.yml:446 the last series pycose 1.1.0, in SOURCES.js
 C50 spec/vectors/rfc3161/make_negatives.py:38 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
 C50 verifiers/pack_states_bench.py:70 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
 C155 tools/fuzz_readers.py:66 the fuzzer's own oracle: no answer from it is a line the comparison skips; the readers under test have their own depth
-C159 cryptovalid_checkpoint.py:620 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:625 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:630 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:633 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:636 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:708 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:713 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:718 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:721 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:724 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:734 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
 C159 cryptovalid_receipt.py:662 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
 C159 cryptovalid_receipt.py:663 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
 C159 cryptovalid_receipt.py:667 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)

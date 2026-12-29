@@ -75,6 +75,11 @@ def inclusion_proof(m, leaves):
 
 
 def verify_inclusion(m, n, leaf_data, proof, root):
+    """verify_inclusion_hash of a leaf given by its bytes"""
+    return verify_inclusion_hash(m, n, leaf_hash(leaf_data), proof, root)
+
+
+def verify_inclusion_hash(m, n, h, proof, root):
     """Third-party verification, RFC 9162 §2.1.3.2 (Experimental, December 2021; read at rfc-editor.org on 2026-11-20).
     SPEC v0.13 §21 rule 1: step 4a, "If sn is 0, then stop the iteration and fail the proof verification", is applied:
     a proof longer than the path of (m, n) fails. Until 0.27.0 it was not: the inclusion proof of leaf 5 of a tree of 8
@@ -83,7 +88,6 @@ def verify_inclusion(m, n, leaf_data, proof, root):
     algorithm. A leaf index or a tree size that is not a non-negative integer fails too."""
     if not all(isinstance(x, int) and not isinstance(x, bool) for x in (m, n)) or not 0 <= m < n:
         return False
-    h = leaf_hash(leaf_data)
     fn, sn = m, n - 1
     for p in proof:
         if sn == 0:

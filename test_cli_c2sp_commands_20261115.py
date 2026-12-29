@@ -138,7 +138,7 @@ class TestInstalledCommands(unittest.TestCase):
     def test_help_lists_and_opens_them(self):
         rc, out, _ = _run("verify_evidence.py", ["--help"])
         self.assertEqual(rc, 0)
-        for cmd in ("checkpoint", "tiles", "vkey-rfc6962"):
+        for cmd in ("checkpoint", "tiles", "tlog-proof", "vkey-rfc6962"):
             self.assertRegex(out, rf"(?m)^  {cmd} +\S")
             rc, sub, err = _run("verify_evidence.py", [cmd, "--help"])
             self.assertEqual((rc, err), (0, ""))
@@ -164,7 +164,7 @@ class TestInstalledCommands(unittest.TestCase):
         self.assertIn("cryptovalid-verify checkpoint: error: the following arguments are required: --vkey", err)
 
     def test_a_c2sp_command_after_double_dash_is_a_usage_error(self):   # was a KeyError traceback, exit 1
-        for cmd in ("checkpoint", "tiles", "vkey-rfc6962"):
+        for cmd in ("checkpoint", "tiles", "tlog-proof", "vkey-rfc6962"):
             rc, out, err = _run("verify_evidence.py", ["--", cmd, ROME])
             self.assertEqual((rc, out), (2, ""), err)
             self.assertIn(f"{cmd} takes its own options and must come first", err)
