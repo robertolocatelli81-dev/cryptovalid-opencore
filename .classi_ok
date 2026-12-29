@@ -87,12 +87,12 @@ C96 .github/workflows/verify.yml:441 the last series pycose 1.1.0, in SOURCES.js
 C50 spec/vectors/rfc3161/make_negatives.py:38 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
 C50 verifiers/pack_states_bench.py:70 every folder goes through cnf_path (test_platforms_20261124.py), or the same escape written in place, before it is in the file
 C155 tools/fuzz_readers.py:66 the fuzzer's own oracle: no answer from it is a line the comparison skips; the readers under test have their own depth
-C159 cryptovalid_checkpoint.py:711 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:716 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:721 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:724 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:722 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
 C159 cryptovalid_checkpoint.py:727 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
-C159 cryptovalid_checkpoint.py:737 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:732 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:735 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:738 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
+C159 cryptovalid_checkpoint.py:748 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
 C159 cryptovalid_receipt.py:662 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
 C159 cryptovalid_receipt.py:663 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
 C159 cryptovalid_receipt.py:667 verifier.Parser sets allow_abbrev=False for itself and its subparsers (test_silent_cli_20261226.py walks every parser)
