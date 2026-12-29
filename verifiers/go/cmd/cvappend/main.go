@@ -2,7 +2,8 @@
 // (data not admissible, a torn last line, a lock or read error), 2 usage or data, 74 (0.20.3) = the line could not be
 // written whole (truncated back: nothing recorded), or the -tipkey tip could not be written (the entry is appended), or
 // the entry is appended but its self_hash could not be printed (stdout full or a reader gone).
-// -tipkey <seed.hex>: also sign the chain tip (<ledger>.tip.json) under the same lock (tip.go).
+// -tipkey <seed.hex>: also sign the chain tip (<ledger>.tip.json) under the same lock (tip.go). -pq-tipkey <file>: with an
+// ML-DSA-65 key too (hybrid tip, Go >= 1.27).
 package main
 
 import (
@@ -44,8 +45,9 @@ func onceString(name, usage string) *string {
 func main() {
 	signal.Ignore(syscall.SIGPIPE) // a reader that is gone is an EPIPE error, not a silent SIGPIPE death
 	tipkey := onceString("tipkey", "Ed25519 seed (hex file): sign the chain tip after the append")
+	pqTipkey := onceString("pq-tipkey", "ML-DSA-65 key (file of signer.py keygen --pq): sign the tip with it too (needs -tipkey)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: cvappend [-tipkey seed.hex] <ledger.jsonl> [RFC3339-ts] < data.json")
+		fmt.Fprintln(os.Stderr, "usage: cvappend [-tipkey seed.hex [-pq-tipkey key.pq]] <ledger.jsonl> [RFC3339-ts] < data.json")
 	}
 	flag.Parse()
 	if flag.NArg() < 1 || flag.NArg() > 2 {
@@ -58,6 +60,10 @@ func main() {
 			os.Exit(2)
 		}
 	})
+	if *pqTipkey != "" && *tipkey == "" { // hybrid means both: an ML-DSA signature alone is no tip
+		fmt.Fprintln(os.Stderr, "usage: -pq-tipkey needs -tipkey")
+		os.Exit(2)
+	}
 	ts := time.Now()
 	if flag.NArg() > 1 {
 		t, err := time.Parse(time.RFC3339, flag.Arg(1))
@@ -93,7 +99,14 @@ func main() {
 			fmt.Fprintln(os.Stderr, kerr)
 			os.Exit(2)
 		}
-		h, err = cv.AppendSigned(flag.Arg(0), ts, data, "sha256", key)
+		var pqKey *cv.PQTipKey
+		if *pqTipkey != "" {
+			if pqKey, kerr = cv.LoadPQTipKey(*pqTipkey); kerr != nil {
+				fmt.Fprintln(os.Stderr, kerr)
+				os.Exit(2)
+			}
+		}
+		h, err = cv.AppendSignedPQ(flag.Arg(0), ts, data, "sha256", key, pqKey)
 	} else {
 		h, err = cv.Append(flag.Arg(0), ts, data, "sha256")
 	}

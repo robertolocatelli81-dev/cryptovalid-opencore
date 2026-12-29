@@ -2,12 +2,18 @@
 
 package cryptovalid
 
+import "errors"
+
 // Older toolchains have no crypto/mldsa: the post-quantum layer is declared unverifiable (protected=false when a
 // trusted ML-DSA-65 key was given — a required layer that cannot be checked is not a pass; nil when unchecked).
 
 const PQSupported = false
 
 const PQContextTip = ""
+
+func LoadPQTipKey(string) (*PQTipKey, error) {
+	return nil, errors.New("pq_unsupported: this program was built with Go < 1.27 (no crypto/mldsa); rebuild with Go >= 1.27 to sign a hybrid tip")
+}
 
 func CheckTipPQ(t *Tip, trustedPQPubkeyB64 string) (protected *bool, why string) {
 	f := false

@@ -32,9 +32,12 @@ type Verdict struct {
 	Signatures *SignatureCheck `json:"signatures,omitempty"`
 	// Composite (SPEC v0.18 §34): the composite layer, reported when an entry carries it or the caller pins / requires it
 	Composite *CompositeCheck `json:"composite,omitempty"`
-	Scope     string          `json:"scope"`
-	objects   []*Object       // the parsed entries, in order (nil where a line did not parse), for VerifySignatures
-	refused   bool            // SPEC §22 rule 9: the input holds too much; the reason is alone, nothing else is checked
+	// PQOutcome (SPEC v0.24 §37): failed | not_checked | protected | none, over the layers of the entries and of the tip;
+	// absent when no entry carries a signature field, there is no tip and no post-quantum key was given
+	PQOutcome string    `json:"pq_outcome,omitempty"`
+	Scope     string    `json:"scope"`
+	objects   []*Object // the parsed entries, in order (nil where a line did not parse), for VerifySignatures
+	refused   bool      // SPEC §22 rule 9: the input holds too much; the reason is alone, nothing else is checked
 }
 
 // TipCheck is the outcome of comparing the snapshot with a signed chain tip (tip.go).
@@ -307,7 +310,7 @@ func VerifyLedgerFull(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64,
 
 // VerifyLedgerFullComposite is VerifyLedgerFull with the composite layer of SPEC v0.18 §34: `compositePubkeyB64` pins its
 // key (base64 of 2049 bytes), `requireComposite` (which needs the pin) requires it on every entry.
-func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64, pubkeyHex, pqPubkeyB64 string, requirePQ, requireTip bool, tipNotBefore, expectLedgerID, compositePubkeyB64 string, requireComposite bool) Verdict {
+func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQPubkeyB64, pubkeyHex, pqPubkeyB64 string, requirePQ, requireTip bool, tipNotBefore, expectLedgerID, compositePubkeyB64 string, requireComposite bool) (v Verdict) {
 	// SPEC §22 rule 8: opened once without waiting (a FIFO with no writer waited without end until 2026-11-22), a
 	// regular file or a FIFO of at most 256 MiB, idle 10 s at most; a directory or a device is not read
 	f, err := openInput(ledgerPath, maxInputBytes, true)
@@ -319,7 +322,7 @@ func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQP
 		return Verdict{Verdict: "FAIL", Failures: []string{"open: " + err.Error()}, Scope: scope}
 	}
 	defer f.Close()
-	v := VerifyLedger(f)
+	v = VerifyLedger(f)
 	// what the scanner left (it stops at a line longer than maxInputBytes, from a reader without the bound) is read to the end as verifier.py reads the
 	// whole input before it parses: past the bound, or a FIFO idle, is the reason alone (nothing verified)
 	io.Copy(io.Discard, f)
@@ -362,6 +365,12 @@ func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQP
 	// 0.21.0 (SPEC v0.4 §5 step 5, signature profile): the layer is any of the four signature fields in any entry
 	// (until 0.20.3 only "signature" opened it, and without a key a layer that does not verify was reported, verdict PASS)
 	hasSig := false
+	var tipLayer string
+	defer func() {
+		if hasSig || v.Tip != nil || pqPubkeyB64 != "" || trustedPQPubkeyB64 != "" || compositePubkeyB64 != "" {
+			v.PQOutcome = pqOutcome(entriesPQLayer(v.objects, v.Signatures, pqPubkeyB64 != ""), compositePQLayer(v.Composite), tipLayer)
+		}
+	}()
 	for _, o := range v.objects {
 		if o != nil {
 			for _, k := range []string{"signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"} {
@@ -416,6 +425,12 @@ func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQP
 			return v
 		}
 	}
+	var t *Tip
+	var tipErr error
+	if tipPath != "" {
+		t, tipErr = LoadTip(tipPath)
+	}
+	tipLayer = tipPQLayer(t, nil, trustedPQPubkeyB64 != "") // before the tip is checked; again after it
 	if tipPath == "" {
 		if requireTip {
 			v.Verdict = "FAIL"
@@ -434,9 +449,8 @@ func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQP
 		}
 		return v
 	}
-	t, err := LoadTip(tipPath)
-	if err != nil {
-		tc.Why = err.Error()
+	if tipErr != nil {
+		tc.Why = tipErr.Error()
 		f := false // unreadable tip: not protected (the Python reference says false here too)
 		tc.PQProtected = &f
 	} else {
@@ -458,11 +472,85 @@ func VerifyLedgerFullComposite(ledgerPath, tipPath, trustedPubkeyHex, trustedPQP
 		}
 	}
 	v.Tip = tc
+	tipLayer = tipPQLayer(t, tc, trustedPQPubkeyB64 != "")
 	if !tc.OK {
 		v.Verdict = "FAIL"
 		v.Failures = append(v.Failures, fmt.Sprintf("entry %d: %s", v.Entries, tc.Why))
 	}
 	return v
+}
+
+// pqOutcome is SPEC §37 rule 1: the outcome of the whole from the one of each layer ("" = nothing carried there).
+func pqOutcome(layers ...string) string {
+	out := "none"
+	for _, worst := range []string{"protected", "not_checked", "failed"} {
+		for _, l := range layers {
+			if l == worst {
+				out = worst
+			}
+		}
+	}
+	return out
+}
+
+func carriesAny(entries []*Object, names ...string) bool {
+	for _, o := range entries {
+		for _, k := range names {
+			if o != nil {
+				if _, ok := o.Vals[k]; ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// entriesPQLayer: the layer signature_pq / signer_pq of the entries.
+func entriesPQLayer(entries []*Object, sc *SignatureCheck, pinned bool) string {
+	carried := carriesAny(entries, "signature_pq", "signer_pq")
+	switch {
+	case sc != nil && sc.PQStatus == "protected":
+		return "protected"
+	case sc != nil && (sc.PQStatus == "missing" || sc.PQStatus == "invalid" || sc.PQStatus == "classical_broken"):
+		return "failed"
+	case carried: // unpinned, unverifiable, partial, or an entry refused before its ML-DSA check
+		return "not_checked"
+	case pinned:
+		return "failed"
+	}
+	return ""
+}
+
+func compositePQLayer(c *CompositeCheck) string {
+	if c == nil {
+		return ""
+	}
+	for _, x := range c.Failures {
+		if !strings.HasSuffix(x, "composite_unverifiable") {
+			return "failed"
+		}
+	}
+	if c.Status == "pinned" {
+		return "protected"
+	}
+	return "not_checked"
+}
+
+// tipPQLayer: the ML-DSA-65 layer of the tip, as verifier.py _tip_pq_layer.
+func tipPQLayer(t *Tip, tc *TipCheck, pinned bool) string {
+	carried := t != nil && t.PQFieldsPresent
+	switch {
+	case tc != nil && tc.PQProtected != nil && *tc.PQProtected:
+		return "protected"
+	case !pinned && carried:
+		return "not_checked"
+	case !pinned:
+		return ""
+	case !carried || (tc != nil && strings.Contains(tc.PQWhy, "post-quantum") && !strings.Contains(tc.PQWhy, "pq_unverifiable")):
+		return "failed"
+	}
+	return "not_checked"
 }
 
 // isBlankLine: nothing but ASCII space / tab / CR (the profile's blank-line rule, identical in the five verifiers).

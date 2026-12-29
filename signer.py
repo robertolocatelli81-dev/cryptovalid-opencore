@@ -559,8 +559,14 @@ def verify_ledger_signatures(entries: List[Dict], expected_pubkey_hex: Optional[
     else:
         c_status = "pinned" if expected_composite_pubkey_b64 else "unpinned"
     # SPEC v0.24 §37: the outcome of the two post-quantum layers of an entry
+    layer_status = pq_status
+    if pq_status == "absent":
+        if any(isinstance(e, dict) and ("signature_pq" in e or "signer_pq" in e) for e in entries):
+            layer_status = "unverifiable"   # carried by an entry refused before its ML-DSA check
+        elif require:
+            layer_status = "missing"
     pq_layer = {"absent": None, "protected": "protected", "unpinned": "not_checked", "unverifiable": "not_checked",
-                "partial": "not_checked"}.get(pq_status, "failed")
+                "partial": "not_checked"}.get(layer_status, "failed")
     c_layer = {"absent": None, "pinned": "protected", "unpinned": "not_checked", "unverifiable": "not_checked"}.get(c_status, "failed")
     if c_failures and all(f["reason"] == "composite_unverifiable" for f in c_failures):
         c_layer = "not_checked"

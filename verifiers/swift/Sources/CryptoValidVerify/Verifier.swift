@@ -25,6 +25,9 @@ public struct VerifyResult: Codable, Equatable {
     /// SPEC v0.23 §17 rule 8: lines that are not a JSON object, and positions of the entries whose `idx` is not that
     /// position or not an integer (nil, omitted, when there is none)
     public var parse_errors: Int? = nil
+    /// SPEC v0.24 §37, over the entries (no tip is read here): `not_checked` when one carries an ML-DSA layer, which this
+    /// verifier never checks, else `none`; nil, omitted, when no entry carries a signature field
+    public var pq_outcome: String? = nil
     public var idx_failures: [Int]? = nil
     /// set when the input could not be read as a ledger at all (e.g. not UTF-8); nil otherwise (omitted from the JSON)
     public var error: String? = nil
@@ -172,6 +175,7 @@ public enum CryptoValidVerifier {
                             pq_not_checked: pqCount > 0 ? pqCount : nil,
                             composite_not_checked: compositeCount > 0 ? compositeCount : nil,
                             parse_errors: parseErrors > 0 ? parseErrors : nil,
+                            pq_outcome: layer ? (pqCount + compositeCount > 0 ? "not_checked" : "none") : nil,
                             idx_failures: idxFail.isEmpty ? nil : idxFail)
     }
     /// signer: exactly 64 LOWERCASE ASCII hex digits (Python signer._HEX64, JS/Java HEX64; audit V1 #12, 30/09/2026).

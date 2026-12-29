@@ -433,7 +433,7 @@ public class CvVerify {
         }
     }
     static void run(String[] args) throws Exception {
-        String ledger = null, tip = "", tpk = "", tpq = "", nb = "", lid = "", epk = "", epq = "", ecp = ""; boolean reqTip = false, reqPQ = false, reqComposite = false;
+        String ledger = null, tip = "", tpk = "", tpq = "", nb = "", lid = "", epk = "", epq = "", ecp = ""; boolean reqTip = false, reqPQ = false, reqComposite = false, strictPQ = false;
         for (int k = 0; k < args.length; k++) {
             String a = args[k];
             try {
@@ -441,7 +441,7 @@ public class CvVerify {
                     case "-tip": tip = once(tip, args, ++k); break; case "-trusted-pubkey": tpk = once(tpk, args, ++k); break; case "-trusted-pq-pubkey": tpq = once(tpq, args, ++k); break;
                     case "-tip-not-before": nb = once(nb, args, ++k); break; case "-expect-ledger-id": lid = once(lid, args, ++k); break; case "-pubkey": epk = once(epk, args, ++k); break;
                     case "-pq-pubkey": epq = once(epq, args, ++k); break; case "-require-tip": reqTip = true; break; case "-require-pq": reqPQ = true; break;
-                    case "-composite-pubkey": ecp = once(ecp, args, ++k); break; case "-require-composite": reqComposite = true; break;
+                    case "-composite-pubkey": ecp = once(ecp, args, ++k); break; case "-require-composite": reqComposite = true; break; case "-strict-pq": strictPQ = true; break;
                     default: if (a.startsWith("-") || ledger != null) { usage(); return; } ledger = a;
                 }
             } catch (ArrayIndexOutOfBoundsException e) { usage(); return; }
@@ -450,7 +450,9 @@ public class CvVerify {
         if (!lid.isEmpty() && !isHexN(lid, 64)) { usage(); return; }   // SPEC v0.9 \u00a717: a value that can match no ledger is a usage error
         if (ecp.isEmpty() ? reqComposite : b64Strict(ecp, COMPOSITE_PK) == null) { usage(); return; }   // a layer verified against the key inside the ledger is self-declared
         Map<String, Object> out = verify(ledger, tip, tpk, tpq, epk, epq, reqPQ, reqTip, nb, lid, ecp);
-        emit(j(out), "PASS".equals(out.get("verdict")) ? 0 : 1);
+        // SPEC v0.24 \u00a737 rules 2 to 4
+        if ("not_checked".equals(out.get("pq_outcome"))) System.err.println("warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, SPEC 37); give the key, or -strict-pq to exit 3");
+        emit(j(out), !"PASS".equals(out.get("verdict")) ? 1 : strictPQ && !"protected".equals(out.get("pq_outcome")) ? 3 : 0);
     }
     static final int EX_IOERR = 74;   // sysexits.h: the receipt could not be written whole (0.20.3)
     // The receipt goes to fd 1 through the FileChannel of a FileOutputStream, in a loop that sees the count: a failed write
@@ -482,11 +484,47 @@ public class CvVerify {
     // a value flag given twice: usage (the first value would be dropped: SPEC v0.9 \u00a717, NEMESIS 16/11/2026)
     static String once(String current, String[] args, int k) { if (!current.isEmpty()) usage(); return val(args, k); }
     static String val(String[] args, int k) { if (k >= args.length || args[k].isEmpty() || args[k].startsWith("-")) usage(); return args[k]; }
-    static void usage() { System.err.println("usage: java CvVerify.java <ledger.jsonl> [-tip F] [-trusted-pubkey HEX] [-trusted-pq-pubkey B64] [-require-tip] [-tip-not-before ISO] [-expect-ledger-id HEX] [-pubkey HEX] [-pq-pubkey B64] [-require-pq] [-composite-pubkey B64 [-require-composite]]"); System.exit(2); }
+    static void usage() { System.err.println("usage: java CvVerify.java <ledger.jsonl> [-tip F] [-trusted-pubkey HEX] [-trusted-pq-pubkey B64] [-require-tip] [-tip-not-before ISO] [-expect-ledger-id HEX] [-pubkey HEX] [-pq-pubkey B64] [-require-pq] [-composite-pubkey B64 [-require-composite]] [-strict-pq]"); System.exit(2); }
 
+    /** SPEC v0.24 \u00a737 rule 1: pq_outcome over the layers of the entries and of the tip, on every return of verify0 that read the file. */
     static Map<String, Object> verify(String ledgerPath, String tipPath, String tpk, String tpq, String epk, String epq, boolean reqPQ, boolean reqTip, String nb, String lid, String ecp) throws Exception {
-        Map<String, Object> v = new LinkedHashMap<>(); List<String> failures = new ArrayList<>();
         List<Obj> objects = new ArrayList<>();
+        Map<String, Object> v = verify0(objects, ledgerPath, tipPath, tpk, tpq, epk, epq, reqPQ, reqTip, nb, lid, ecp);
+        if (!v.containsKey("entries_count")) return v;   // the input was not read whole
+        boolean carried = carries(objects, "signature_pq", "signer_pq");
+        Map<?, ?> tc = (Map<?, ?>) v.get("tip"), sc = (Map<?, ?>) v.get("signatures"), cc = (Map<?, ?>) v.get("composite");
+        List<String> layers = new ArrayList<>();
+        String st = sc == null ? "absent" : (String) sc.get("pq_status");
+        if ("protected".equals(st)) layers.add("protected");
+        else if (List.of("missing", "invalid", "classical_broken").contains(st)) layers.add("failed");
+        else if (carried) layers.add("not_checked");   // unpinned, unverifiable, partial, or an entry refused before its ML-DSA check
+        else if (!epq.isEmpty()) layers.add("failed");
+        if (cc != null) {
+            boolean bad = false; for (Object f : (List<?>) cc.get("composite_failures")) if (!((String) f).endsWith("composite_unverifiable")) bad = true;
+            layers.add(bad ? "failed" : "pinned".equals(cc.get("composite_status")) ? "protected" : "not_checked");
+        }
+        String tp = !tipPath.isEmpty() ? tipPath : Files.exists(Path.of(ledgerPath + ".tip.json")) ? ledgerPath + ".tip.json" : "";
+        boolean tipCarried = false;
+        if (!tp.isEmpty()) try {
+            byte[] raw = readTipFile(Path.of(tp));
+            if (countTokens(raw) <= MAX_JSON_TOKENS && parse(raw) instanceof Obj t) tipCarried = t.vals.containsKey("signature_pq_hex") || t.vals.containsKey("log_pq_pubkey_b64");
+        } catch (Exception e) { tipCarried = false; }   // unreadable: named by checkTip
+        String pqWhy = tc == null ? "" : String.valueOf(tc.get("pq_why"));
+        if (tc != null && Boolean.TRUE.equals(tc.get("pq_protected"))) layers.add("protected");
+        else if (tpq.isEmpty()) { if (tipCarried) layers.add("not_checked"); }
+        else layers.add(!tipCarried || pqWhy.contains("post-quantum") && !pqWhy.contains("pq_unverifiable") ? "failed" : "not_checked");
+        if (tc != null || !tpq.isEmpty() || !epq.isEmpty() || !ecp.isEmpty() || carries(objects, SIG_FIELDS))
+            v.put("pq_outcome", layers.contains("failed") ? "failed" : layers.contains("not_checked") ? "not_checked" : layers.contains("protected") ? "protected" : "none");
+        return v;
+    }
+    static final String[] SIG_FIELDS = {"signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"};
+    static boolean carries(List<Obj> objects, String... names) {
+        for (Obj o : objects) if (o != null) for (String k : names) if (o.vals.containsKey(k)) return true;
+        return false;
+    }
+
+    static Map<String, Object> verify0(List<Obj> objects, String ledgerPath, String tipPath, String tpk, String tpq, String epk, String epq, boolean reqPQ, boolean reqTip, String nb, String lid, String ecp) throws Exception {
+        Map<String, Object> v = new LinkedHashMap<>(); List<String> failures = new ArrayList<>();
         boolean hashOK = true, linkOK = true; String algo = ""; String prev = GENESIS, first = ""; int i = 0, line = 0;
         List<byte[]> lines = new ArrayList<>();
         try {
@@ -553,8 +591,7 @@ public class CvVerify {
         if (!epq.isEmpty() && epk.isEmpty()) { failures.add("pq_key_without_ed25519_key: -pq-pubkey needs -pubkey (hybrid means both keys are pinned)"); v.put("verdict", "FAIL"); v.put("scope", SCOPE); return v; }
         // 0.21.0 (SPEC v0.4 \u00a75 step 5, signature profile): the layer is any of the four signature fields in any entry (until
         // 0.20.3 only "signature"), and a layer that does not verify is a FAIL with or without a key (until 0.20.3 only with -pubkey)
-        boolean hasSig = false;
-        for (Obj o : objects) if (o != null && (o.vals.containsKey("signature") || o.vals.containsKey("signer") || o.vals.containsKey("signature_pq") || o.vals.containsKey("signer_pq") || o.vals.containsKey("signature_composite") || o.vals.containsKey("signer_composite"))) { hasSig = true; break; }
+        boolean hasSig = carries(objects, SIG_FIELDS);
         if (hasSig || !epk.isEmpty() || !epq.isEmpty()) {
             Map<String, Object> sc = signatures(objects, epk, epq, reqPQ);
             v.put("signatures", sc);

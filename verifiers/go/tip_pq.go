@@ -6,8 +6,12 @@ package cryptovalid
 // A verifier built with an older toolchain uses tip_pq_compat.go and reports pq_unverifiable, never a silent green.
 
 import (
+	"bytes"
 	"crypto/mldsa"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
+	"errors"
 )
 
 const PQSupported = true
@@ -15,6 +19,32 @@ const PQSupported = true
 // PQContextTip: the profile signs with the EMPTY FIPS 204 context (0.13.0 — the JDK 24-27 ML-DSA API has no context,
 // AWS KMS RAW signing is the empty context; entries and tips are separated by message format instead).
 const PQContextTip = ""
+
+// LoadPQTipKey reads the file `signer.py keygen --pq` writes: base64 of the PKCS#8 DER of an ML-DSA-65 private key.
+func LoadPQTipKey(path string) (*PQTipKey, error) {
+	raw, err := readKeyFile(path)
+	if err != nil {
+		return nil, err
+	}
+	bad := errors.New("post-quantum tip key: expected the base64 PKCS#8 of an ML-DSA-65 private key (signer.py keygen --pq)")
+	der, err := base64.StdEncoding.Strict().DecodeString(string(bytes.TrimSpace(raw)))
+	if err != nil {
+		return nil, bad
+	}
+	k, err := x509.ParsePKCS8PrivateKey(der)
+	key, ok := k.(*mldsa.PrivateKey)
+	if err != nil || !ok || key.PublicKey().Parameters() != mldsa.MLDSA65() {
+		return nil, bad
+	}
+	pub := key.PublicKey()
+	return &PQTipKey{PublicB64: base64.StdEncoding.EncodeToString(pub.Bytes()), sign: func(msg []byte) ([]byte, error) {
+		sig, err := key.Sign(nil, msg, &mldsa.Options{}) // empty context
+		if err == nil {
+			err = mldsa.Verify(pub, msg, sig, nil) // the signer checks its own fresh signature, as cryptovalid_tip.write_tip
+		}
+		return sig, err
+	}}, nil
+}
 
 // CheckTipPQ verifies the ML-DSA-65 signature of a hybrid tip against the TRUSTED post-quantum key.
 // protected: true = verified against the trusted key; false = absent, invalid, foreign or missing-when-required;

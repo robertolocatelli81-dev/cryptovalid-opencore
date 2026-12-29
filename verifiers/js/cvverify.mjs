@@ -639,6 +639,11 @@ export function verifyLedger(text, opts = {}) {
   const composite = verifyComposite(entries, compositePubkey, requireComposite);
   const compositeFail = composite.composite_failures.length > 0;
   if (compositeFail) errors.push({ error: `composite_failed: the composite layer does not verify (${composite.composite_status})` });
+  // SPEC v0.24 §37: no ML-DSA-65 key can be pinned here, so an ML-DSA layer that is carried is not_checked, never protected
+  const pqLayers = [];
+  if (entries.some((e) => has(e, "signature_pq") || has(e, "signer_pq")) || (tip !== null && typeof tip === "object" && (own(tip, "signature_pq_hex") || own(tip, "log_pq_pubkey_b64")))) pqLayers.push("not_checked");
+  if (composite.composite_status !== "absent") pqLayers.push(composite.composite_failures.some((f) => !f.endsWith("composite_unverifiable")) ? "failed" : composite.composite_status === "pinned" ? "protected" : "not_checked");
+  const pq_outcome = ["failed", "not_checked", "protected"].find((x) => pqLayers.includes(x)) ?? "none";
   const verdictPass = chainIntegrity && !pinnedSigFail && !layerSigFail && !compositeFail;
   const receiptPayload = Buffer.from(canon({ algorithm: use, chain_integrity: chainIntegrity, entries: entries.length,
     hash_failures_idx: hashFailures.map((f) => f.idx), link_failures_idx: linkFailures.map((f) => f.idx),
@@ -646,7 +651,7 @@ export function verifyLedger(text, opts = {}) {
   return {
     verdict: verdictPass ? "PASS" : "FAIL", chain_integrity: chainIntegrity, algorithm: use,
     entries: entries.length, hash_failures_idx: hashFailures.map((f) => f.idx), link_failures_idx: linkFailures.map((f) => f.idx),
-    errors, schema_failures: schemaFailures, signatures, ...(composite.composite_status === "absent" ? {} : { composite }), tip: tipCheck, verifier: "cvverify.mjs (independent, Node stdlib)",
+    errors, schema_failures: schemaFailures, signatures, ...(composite.composite_status === "absent" ? {} : { composite }), tip: tipCheck, ...(layer || tip !== null || compositePubkey ? { pq_outcome } : {}), verifier: "cvverify.mjs (independent, Node stdlib)",
     independent_receipt_sha256: createHash("sha256").update(receiptPayload).digest("hex"), // this impl's own fingerprint, NOT the reference receipt
   };
 }
@@ -719,11 +724,11 @@ if (argv[0] === "--conformance") {
   // one grammar (21/09/2026, found on cra-evidence: an unknown flag, a value flag without a value or with "", a second positional
   // were silently taken as the ledger path and the constraint the operator asked for vanished): usage error, exit 2, no verdict
   const VALUE_FLAGS = new Set(["--algo", "--pubkey", "--tip", "--trusted-pubkey", "--tip-not-before", "--expect-ledger-id", "--composite-pubkey"]);
-  const usage = () => { console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] [--composite-pubkey b64 [--require-composite]] | --conformance <vectors_dir>"); process.exit(2); };
+  const usage = () => { console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] [--composite-pubkey b64 [--require-composite]] [--strict-pq] | --conformance <vectors_dir>"); process.exit(2); };
   const opts = {};
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--require-tip" || a === "--require-composite") { opts[a] = true; continue; }
+    if (a === "--require-tip" || a === "--require-composite" || a === "--strict-pq") { opts[a] = true; continue; }
     if (VALUE_FLAGS.has(a)) { const v = argv[i + 1]; if (v === undefined || v === "" || v.startsWith("-") || Object.prototype.hasOwnProperty.call(opts, a)) usage(); opts[a] = v; i++; continue; }   // given twice: usage (the first value would be dropped, SPEC v0.9 §17)
     usage();   // unknown flag, --flag=value form, or a second positional
   }
@@ -769,10 +774,11 @@ if (argv[0] === "--conformance") {
       }
     }
     const r = verifyLedger(text, { algo, pubkey, tip, trustedPubkey, requireTip, tipNotBefore, expectLedgerId, compositePubkey, requireComposite });
-    emitReceipt(r, r.verdict === "PASS" ? 0 : 1);   // exit code after the write is drained (see emitReceipt)
+    if (r.pq_outcome === "not_checked") console.error("warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, SPEC 37); --strict-pq gives exit 3");
+    emitReceipt(r, r.verdict !== "PASS" ? 1 : opts["--strict-pq"] && r.pq_outcome !== "protected" ? 3 : 0);   // SPEC §37 rule 3; exit code after the write is drained (see emitReceipt)
   });
 } else {
-  console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] [--composite-pubkey b64 [--require-composite]] | --conformance <vectors_dir>");
+  console.error("usage: node cvverify.mjs <ledger.jsonl> [--algo A] [--pubkey hex] [--tip f] [--trusted-pubkey hex] [--require-tip] [--tip-not-before iso] [--expect-ledger-id hex] [--composite-pubkey b64 [--require-composite]] [--strict-pq] | --conformance <vectors_dir>");
   process.exit(2);
 }
 }

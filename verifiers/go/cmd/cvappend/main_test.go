@@ -267,7 +267,7 @@ func TestWhatIsNotDoneIsRefused(t *testing.T) {
 		code        int
 	}{
 		{"-tipkey\n\nL", `{}`, 2}, {"-tipkey=\nL", `{}`, 2}, {"-tipkey=--\nL", `{}`, 2}, {"-tipkey\n-x\nL", `{}`, 2},
-		{"-tipkey\nS\n-tipkey\nS\nL", `{}`, 2},
+		{"-tipkey\nS\n-tipkey\nS\nL", `{}`, 2}, {"-pq-tipkey\nS\nL", `{}`, 2}, {"-tipkey\nS\n-pq-tipkey\n\nL", `{}`, 2}, {"-tipkey\nS\n-pq-tipkey\nS\nL", `{}`, 2},
 		{"L\n2026-10-12T00:00:00Z\nx", `{}`, 2}, {"L\n", `{}`, 2}, {"L", `{"a":1}{"b":2}`, 2}, {"L", `{} x`, 2},
 		{"L", "{} \n", 0}, {"-tipkey\nS\nL", `{}`, 0},
 	} {

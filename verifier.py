@@ -1915,7 +1915,8 @@ def _tip_pq_layer(tip_doc, tip_check: Optional[Dict], pinned: bool) -> Optional[
         return "protected"
     if not pinned:
         return "not_checked" if carried else None
-    checked = "post-quantum" in str((tip_check or {}).get("error", ""))   # the ML-DSA check ran and refused
+    why = str((tip_check or {}).get("error", ""))
+    checked = "post-quantum" in why and "pq_unverifiable" not in why   # the ML-DSA check ran and refused
     return "failed" if checked or not carried else "not_checked"
 
 

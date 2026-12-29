@@ -42,6 +42,9 @@ pub struct VerifyResult {
     /// 0.21.0 (SPEC v0.4 §5 step 5): entries carrying a signature field (signature, signer, signature_pq, signer_pq),
     /// which this verifier does not check; written in the receipt only when it is not zero
     pub signatures_not_checked: usize,
+    /// SPEC v0.24 §37, over the entries (this verifier reads no tip): `not_checked` when one carries an ML-DSA layer it
+    /// cannot check under a pinned key; None, and not in the receipt, when no entry carries a signature field
+    pub pq_outcome: Option<&'static str>,
     /// SPEC §34: the composite layer, when an entry carries it or the caller pins its key
     #[cfg(feature = "composite")]
     pub composite: Option<composite::CompositeResult>,
@@ -189,6 +192,19 @@ pub fn verify_ledger_composite(text: &str, algo: Option<&str>, composite_pin: Op
     let composite_ok = composite.failures.is_empty();
     #[cfg(not(feature = "composite"))]
     let composite_ok = composite_pin.is_none();
+    let carries = |names: &[&str]| entries.iter().any(|e| names.iter().any(|k| e.contains_key(*k)));
+    #[cfg(feature = "composite")]
+    let composite_layer = match composite.status {
+        "absent" => "none",
+        _ if composite.failures.iter().any(|f| !f.ends_with("composite_unverifiable")) => "failed",
+        "pinned" => "protected",
+        _ => "not_checked",
+    };
+    #[cfg(not(feature = "composite"))]
+    let composite_layer = if carries(&["signature_composite", "signer_composite"]) { "not_checked" } else { "none" };
+    let pq_outcome = if composite_layer != "failed" && carries(&["signature_pq", "signer_pq"]) { "not_checked" } else { composite_layer };
+    let signed = carries(&["signature", "signer", "signature_pq", "signer_pq", "signature_composite", "signer_composite"]);
+    let pq_outcome = (signed || composite_pin.is_some()).then_some(pq_outcome);
     VerifyResult {
         verdict: if chain && composite_ok { "PASS" } else { "FAIL" }.into(),
         chain_integrity: chain,
@@ -200,6 +216,7 @@ pub fn verify_ledger_composite(text: &str, algo: Option<&str>, composite_pin: Op
         parse_errors,
         idx_failures,
         signatures_not_checked,
+        pq_outcome,
         #[cfg(feature = "composite")]
         composite: (composite.status != "absent").then_some(composite),
     }
@@ -221,6 +238,7 @@ impl VerifyResult {
         } else {
             String::new()
         };
+        let outcome = self.pq_outcome.map_or(String::new(), |o| format!("\"pq_outcome\":\"{o}\","));
         #[cfg(not(feature = "composite"))]
         let composite = "";
         // reasons and valid base64 only: nothing to escape
@@ -232,8 +250,8 @@ impl VerifyResult {
             )
         });
         format!(
-            "{{\"algorithm\":\"{}\",\"chain_integrity\":{},{}\"entries\":{},\"hash_failures_idx\":[{}],\"link_failures_idx\":[{}],\"schema_failures_idx\":[{}]{}{},\"verdict\":\"{}\"}}",
-            self.algorithm, self.chain_integrity, composite, self.entries, idxs(&self.hash_failures_idx), idxs(&self.link_failures_idx), idxs(&self.schema_failures_idx), unread, not_checked, self.verdict
+            "{{\"algorithm\":\"{}\",\"chain_integrity\":{},{}\"entries\":{},\"hash_failures_idx\":[{}],\"link_failures_idx\":[{}],{}\"schema_failures_idx\":[{}]{}{},\"verdict\":\"{}\"}}",
+            self.algorithm, self.chain_integrity, composite, self.entries, idxs(&self.hash_failures_idx), idxs(&self.link_failures_idx), outcome, idxs(&self.schema_failures_idx), unread, not_checked, self.verdict
         )
     }
 }

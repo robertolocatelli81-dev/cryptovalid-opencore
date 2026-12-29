@@ -1,5 +1,6 @@
 // cvverify — CLI wrapper. Usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256] [--pubkey hex]
-// Exit 0 = PASS, 1 = FAIL, 2 = usage or FILE_ERROR, 74 = the receipt was not written whole (stdout full, closed or a
+// Exit 0 = PASS, 1 = FAIL, 2 = usage or FILE_ERROR, 3 = with --strict-pq, the checks hold (this verifier has no ML-DSA, so the
+// post-quantum outcome is never `protected`: SPEC §37), 74 = the receipt was not written whole (stdout full, closed or a
 // reader gone; 0.20.3), whatever the verdict.
 import Foundation
 import CryptoValidVerify
@@ -43,7 +44,7 @@ func emit(_ receipt: String, _ code: Int32) -> Never {
     exit(code)
 }
 
-let usageText = "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256] [--pubkey hex]\n"
+let usageText = "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256] [--pubkey hex] [--strict-pq]\n"
 // fputs, not FileHandle.standardError.write: that traps (SIGILL, exit 132) when stderr is full or closed, and with stderr
 // closed fd 2 may be the file the shell opened for stdout (0.20.3); the exit stays 2
 func usage() -> Never { _ = fputs(usageText, stderr); _ = fflush(stderr); exit(2) }
@@ -55,9 +56,11 @@ func usage() -> Never { _ = fputs(usageText, stderr); _ = fflush(stderr); exit(2
 let args = Array(CommandLine.arguments.dropFirst())
 guard let path = args.first, path.unicodeScalars.first != "-" else { usage() }   // scalar test: hasPrefix compares graphemes
 var algo: String? = nil, pubkey: String? = nil
+var strictPQ = false
 var k = 1
 while k < args.count {
     let flag = args[k]
+    if scalarEqual(flag, "--strict-pq") { strictPQ = true; k += 1; continue }
     guard scalarEqual(flag, "--algo") || scalarEqual(flag, "--pubkey"), k + 1 < args.count else { usage() }
     let v = args[k + 1]
     if v.unicodeScalars.first == nil || v.unicodeScalars.first == "-" { usage() }
@@ -77,4 +80,7 @@ guard let bytes = CryptoValidVerifier.readLedgerFile(atPath: path) else {   // a
 // Java); it used to be FILE_ERROR
 let r = CryptoValidVerifier.verify(ledgerBytes: bytes, algo: algo, expectedPubkeyHex: pubkey)
 let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-emit(String(data: try! enc.encode(r), encoding: .utf8)!, r.verdict == "PASS" ? 0 : 1)
+if r.pq_outcome == "not_checked" {   // SPEC §37 rules 2 to 4
+    _ = fputs("warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, SPEC 37); --strict-pq gives exit 3\n", stderr); _ = fflush(stderr)
+}
+emit(String(data: try! enc.encode(r), encoding: .utf8)!, r.verdict != "PASS" ? 1 : strictPQ ? 3 : 0)   // never `protected` here

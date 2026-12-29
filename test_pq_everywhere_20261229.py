@@ -3,7 +3,7 @@
 
 Every refusal is asserted by its reason, every layer is taken off alone and together with others, and what 0.34.0 wrote is
 verified as before."""
-import base64, contextlib, copy, io, itertools, json, os, shutil, sys, tempfile, unittest, unittest.mock
+import base64, contextlib, copy, io, itertools, json, os, shutil, subprocess, sys, tempfile, unittest, unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -492,7 +492,7 @@ class TestFrontEnd(Keys):
 
     def test_checkpoint(self):
         seed = os.path.join(self.d, "m44"); note = os.path.join(self.d, "n")
-        with open(seed, "w", encoding="utf-8") as f:
+        with open(seed, "w", encoding="utf-8", newline="") as f:
             f.write("11" * 32)
         os.chmod(seed, 0o600)
         name = "example.org/log"
@@ -651,6 +651,9 @@ class TestCoseAndJose(Keys):
         self.assertEqual(run(SC.main, "register", f["signed"], "--ledger", f["led"], "--issuer-pubkey", self.ed_pk, "--issuer-pq-pubkey", self.pq2_pk,
                              "--ts-key", self.ed2, "--ts-iss", "t", "--out", f["ts"])[0], 2)
         self.assertFalse(os.path.exists(f["led"]))
+        code, _, err = run(SC.main, "register", f["signed"], "--ledger", f["led"], "--issuer-pubkey", self.ed_pk, "--issuer-pq-pubkey", self.pq_pk,
+                           "--ts-key", self.ed2, "--ts-pq-key", self.pq2, "--ts-pq-kms", "alias/x", "--ts-iss", "t", "--out", f["ts"])
+        self.assertEqual((code, os.path.exists(f["led"])), (2, False), err)   # two keys for one signature
         self.assertEqual(run(SC.main, "register", f["signed"], "--ledger", f["led"], "--issuer-pubkey", self.ed_pk, "--issuer-pq-pubkey", self.pq_pk,
                              "--ts-key", self.ed2, "--ts-pq-key", self.pq2, "--ts-iss", "t", "--out", f["ts"])[0], 0)
         base = ("verify", f["ts"], "--issuer-pubkey", self.ed_pk, "--ts-pubkey", self.ed2_pk)
@@ -766,7 +769,7 @@ class TestCoseAndJose(Keys):
         r = J.verify(json.dumps(dict(d, extra=1)), self.ed_pk, self.pq_pk)                 # RFC 7515 7.2.1: ignored, and named here
         self.assertEqual((r["ok"], r["ignored"]), (True, ["extra"]))
         f = os.path.join(self.d, "j")
-        with open(f, "w", encoding="utf-8") as h:
+        with open(f, "w", encoding="utf-8", newline="") as h:
             h.write(good)
         for args, code in (((), 0), (("--strict-pq",), 3), (("--strict-pq", "--trusted-pq-pubkey", self.pq_pk), 0),
                            (("--trusted-pq-pubkey", self.pq2_pk), 1), (("--trusted-pq-pubkey", "AAAA"), 2)):
@@ -786,6 +789,27 @@ class TestCoseAndJose(Keys):
         self.assertEqual(run(A.main, "sign", "--tool", "t", "--decision", "allow", "--out", out)[0], 2)
         with self.assertRaisesRegex(ValueError, "issuer_id"):
             A.sign_receipt_pq({"issuer_id": "x"}, signer.FilePQBackend(self.pq))
+
+
+@NEEDS_PQ
+@unittest.skipUnless(shutil.which("go"), "needs go")
+class TestGoTip(Keys):
+    """SPEC §36 rule 8: `cvappend -pq-tipkey` signs the tip with the file `signer.py keygen --pq` writes"""
+
+    def test_tip_written_by_go(self):
+        exe = os.path.join(self.d, "cvappend.exe")
+        b = subprocess.run(["go", "build", "-o", exe, "./cmd/cvappend"], cwd=os.path.join(HERE, "verifiers", "go"), capture_output=True,
+                           text=True, encoding="utf-8")
+        self.assertEqual(b.returncode, 0, b.stderr[-400:])
+        led = os.path.join(self.d, "l.jsonl")
+        r = subprocess.run([exe, "-tipkey", self.ed, "-pq-tipkey", self.pq, led], input='{"a": 1}', capture_output=True, text=True, encoding="utf-8")
+        if "pq_unsupported" in r.stderr:   # a Go before 1.27: refused by name, nothing appended
+            self.assertEqual((r.returncode, os.path.exists(led)), (2, False))
+            return
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for pin, code, outcome in ((self.pq_pk, 0, "protected"), (self.pq2_pk, 1, "failed")):
+            got = run(V.main, led, "--trusted-pubkey", self.ed_pk, "--trusted-pq-pubkey", pin)
+            self.assertEqual((got[0], got[1]["pq_outcome"]), (code, outcome))
 
 
 if __name__ == "__main__":

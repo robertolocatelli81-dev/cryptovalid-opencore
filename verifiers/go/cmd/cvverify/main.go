@@ -1,4 +1,5 @@
 // cvverify — Go verifier for cryptovalid ledgers. Exit 0 = PASS, 1 = FAIL (an empty ledger is FAIL too), 2 = usage,
+// 3 = with -strict-pq, the checks hold and the post-quantum outcome is not `protected` (SPEC §37),
 // 74 = the receipt was not written whole (stdout full or a reader gone; 0.20.3), whatever the verdict.
 // With a signed chain tip (-tip, or <ledger>.tip.json next to the file) truncation / suffix rewrite / unsealed
 // appends are named failures; -trusted-pubkey <hex> is the log key the relying party trusts and makes the tip required
@@ -54,8 +55,9 @@ func main() {
 	rpq := flag.Bool("require-pq", false, "FAIL unless every entry carries a valid ML-DSA-65 signature by -pq-pubkey")
 	ecp := onceString("composite-pubkey", "composite key (base64, 2049 bytes) of the composite layer every entry must carry (SPEC §34)")
 	rcp := flag.Bool("require-composite", false, "FAIL unless every entry carries a valid composite signature by -composite-pubkey")
+	strictPQ := flag.Bool("strict-pq", false, "exit 3 when the checks hold but the post-quantum outcome is not protected: a layer not checked under a trusted key, or none (SPEC §37)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: cvverify [-tip f] [-trusted-pubkey hex] [-require-tip] [-tip-not-before iso] [-expect-ledger-id hex] <ledger.jsonl>")
+		fmt.Fprintln(os.Stderr, "usage: cvverify [-tip f] [-trusted-pubkey hex] [-require-tip] [-tip-not-before iso] [-expect-ledger-id hex] [-strict-pq] <ledger.jsonl>")
 	}
 	flag.Parse()
 	if flag.NArg() != 1 {
@@ -91,6 +93,13 @@ func main() {
 	if _, err := os.Stdout.Write(append(out, '\n')); err != nil {
 		fmt.Fprintf(os.Stderr, "receipt not written: %v\n", err)
 		os.Exit(74) // sysexits EX_IOERR
+	}
+	if v.PQOutcome == "not_checked" { // SPEC §37 rules 2 to 4
+		fmt.Fprintln(os.Stderr, "warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, SPEC 37); give the key, or -strict-pq to exit 3")
+	}
+	if v.Verdict == "PASS" && *strictPQ && v.PQOutcome != "protected" {
+		fmt.Fprintln(os.Stderr, "-strict-pq: the checks hold and the post-quantum outcome is not protected: exit 3")
+		os.Exit(3)
 	}
 	if v.Verdict == "PASS" {
 		os.Exit(0)

@@ -1162,10 +1162,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = Parser(prog="cryptovalid-acta", description=DRAFT)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sign", help="sign a protectmcp:decision receipt")
-    sk = s.add_mutually_exclusive_group(required=True)
-    sk.add_argument("--key", help="Ed25519 seed file (hex) — the cryptovalid signer keyfile")
-    sk.add_argument("--pq-key", help="ML-DSA-65 key file (signer.py keygen --pq): the receipt is signed with ML-DSA-65 (§5.9); for both, "
-                                     "sign twice with the same --issued-at")
+    # not a mutually exclusive group: its options skip the rules of verifier.Parser (a value given twice, an empty value)
+    s.add_argument("--key", help="Ed25519 seed file (hex) — the cryptovalid signer keyfile")
+    s.add_argument("--pq-key", help="ML-DSA-65 key file (signer.py keygen --pq), in the place of --key: signed with ML-DSA-65 (§5.9); for both, "
+                                    "sign twice with the same --issued-at")
     s.add_argument("--tool", required=True); s.add_argument("--decision", required=True, choices=DECISIONS)
     s.add_argument("--policy-dir", type=nonempty, help="directory of policy files: policy_digest per §5.8"); s.add_argument("--policy-ext", default=".cedar")
     s.add_argument("--session"); s.add_argument("--reason"); s.add_argument("--previous", help="preceding signed receipt (JSON file)")
@@ -1190,6 +1190,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     r = sub.add_parser("run-vectors", help="drive ScopeBlind/agent-governance-testvectors")
     r.add_argument("repo_root"); r.add_argument("out_dir"); r.add_argument("--seed", required=True, help="64-hex Ed25519 seed"); r.add_argument("--issued-at-base")
     a = p.parse_args(argv)
+    if a.cmd == "sign" and (a.key is None) == (a.pq_key is None):
+        s.error("one of the arguments --key and --pq-key is required, and not both")
     try:
         if a.cmd == "policy-digest":
             emit(policy_digest_from_dir(a.policy_dir, a.engine, a.ext)); return 0

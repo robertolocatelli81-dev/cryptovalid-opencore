@@ -1,6 +1,7 @@
 //! cvverify — CLI. Usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256], and built by ../rust-composite
 //! [--composite-pubkey <base64> [--require-composite]]; a build without it refuses the two flags (usage, exit 2).
-//! Exit 0 = PASS, 1 = FAIL, 2 = usage or an unreadable file, 74 = the receipt was not written whole (stdout full,
+//! Exit 0 = PASS, 1 = FAIL, 2 = usage or an unreadable file, 3 = with --strict-pq, the checks hold and the post-quantum
+//! outcome is not `protected` (SPEC §37), 74 = the receipt was not written whole (stdout full,
 //! closed, a file size limit or a reader gone; 0.20.3), whatever the verdict. A full non-blocking stdout is waited for.
 use std::io::Write;
 use std::process::exit;
@@ -16,9 +17,9 @@ fn say(msg: &str) {
 
 fn usage() -> ! {
     say(if cfg!(feature = "composite") {
-        "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256] [--composite-pubkey b64 [--require-composite]]"
+        "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256] [--composite-pubkey b64 [--require-composite]] [--strict-pq]"
     } else {
-        "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256]"
+        "usage: cvverify <ledger.jsonl> [--algo sha256|sha3_256] [--strict-pq]"
     });
     exit(2);
 }
@@ -107,6 +108,7 @@ fn main() {
     #[cfg_attr(not(feature = "composite"), allow(unused_mut))]
     let mut composite_pin: Option<&str> = None;
     let mut require_composite = false;
+    let mut strict_pq = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -124,6 +126,7 @@ fn main() {
                 _ => usage(),
             },
             "--require-composite" if cfg!(feature = "composite") => { require_composite = true; i += 1; }
+            "--strict-pq" => { strict_pq = true; i += 1; }
             _ => usage(),
         }
     }
@@ -143,5 +146,8 @@ fn main() {
         }
     };
     let r = cvverify::verify_ledger_composite(&text, algo, composite_pin);
-    emit(&r.to_json(), if r.verdict == "PASS" { 0 } else { 1 });
+    if r.pq_outcome == Some("not_checked") { // SPEC §37 rules 2 to 4
+        say("warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, SPEC 37); --strict-pq gives exit 3");
+    }
+    emit(&r.to_json(), if r.verdict != "PASS" { 1 } else if strict_pq && r.pq_outcome != Some("protected") { 3 } else { 0 });
 }

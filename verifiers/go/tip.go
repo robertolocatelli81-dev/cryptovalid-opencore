@@ -148,13 +148,22 @@ func looksLikeKey(arg string) bool {
 	return strings.Trim(filepath.Dir(arg), "/") == "" || err != nil || !st.IsDir()
 }
 
-// LoadTipKey reads the 32-byte Ed25519 seed (hex) used by signer.py / cryptovalid_tip.py.
-func LoadTipKey(keyfile string) (ed25519.PrivateKey, error) {
+// readKeyFile: the bytes of a key file; its argument is not repeated when it looks like the key itself.
+func readKeyFile(keyfile string) ([]byte, error) {
 	raw, err := readInput(keyfile, keyMaxBytes) // SPEC §22 rule 8: a regular file or a FIFO of at most 1 MiB, never a wait without end
 	if err != nil {
 		if looksLikeKey(keyfile) { // SPEC §32 rule 5: the key itself in the place of its path is not repeated
 			return nil, errors.New("tip key: the argument is the path of a file, never the key itself (not repeated here)")
 		}
+		return nil, err
+	}
+	return raw, nil
+}
+
+// LoadTipKey reads the 32-byte Ed25519 seed (hex) used by signer.py / cryptovalid_tip.py.
+func LoadTipKey(keyfile string) (ed25519.PrivateKey, error) {
+	raw, err := readKeyFile(keyfile)
+	if err != nil {
 		return nil, err
 	}
 	seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
@@ -164,9 +173,21 @@ func LoadTipKey(keyfile string) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
+// PQTipKey is the ML-DSA-65 log key of a hybrid tip, as LoadPQTipKey reads it.
+type PQTipKey struct {
+	PublicB64 string // as in log_pq_pubkey_b64
+	sign      func(msg []byte) ([]byte, error)
+}
+
 // SignTip signs the CURRENT tail of the ledger (entries = last idx + 1, tip = last self_hash) and writes the
 // sidecar atomically. Call it under the same lock as Append (AppendSigned does).
 func SignTip(ledger string, key ed25519.PrivateKey, ts time.Time) (*Tip, error) {
+	return SignTipPQ(ledger, key, nil, ts)
+}
+
+// SignTipPQ is SignTip with an ML-DSA-65 signature of the same bytes beside the Ed25519 one (SPEC §36 rule 8); a nil
+// pqKey writes the Ed25519-only tip.
+func SignTipPQ(ledger string, key ed25519.PrivateKey, pqKey *PQTipKey, ts time.Time) (*Tip, error) {
 	f, err := openRegularLedger(ledger, os.O_RDONLY)
 	if err != nil {
 		return nil, err
@@ -180,7 +201,7 @@ func SignTip(ledger string, key ed25519.PrivateKey, ts time.Time) (*Tip, error) 
 	if err != nil {
 		return nil, err
 	}
-	return writeTip(ledger, key, idx, first, last, ts)
+	return writeTip(ledger, key, pqKey, idx, first, last, ts)
 }
 
 // firstSelfHash reads ONLY the first line (the chain's identity); Genesis when the file is empty.
@@ -214,10 +235,17 @@ func firstSelfHash(f *os.File) (string, error) {
 	return h, nil
 }
 
-func writeTip(ledger string, key ed25519.PrivateKey, entries int, first, last string, ts time.Time) (*Tip, error) {
+func writeTip(ledger string, key ed25519.PrivateKey, pqKey *PQTipKey, entries int, first, last string, ts time.Time) (*Tip, error) {
 	t := &Tip{Kind: TipKind, Entries: entries, LedgerID: first, TipSHA256: last, TS: formatTS(ts),
 		LogPubkeyHex: hex.EncodeToString(key.Public().(ed25519.PublicKey))}
 	t.SignatureHex = hex.EncodeToString(ed25519.Sign(key, TipPayload(t.Entries, t.LedgerID, t.TipSHA256, t.TS)))
+	if pqKey != nil {
+		sig, err := pqKey.sign(TipPayload(t.Entries, t.LedgerID, t.TipSHA256, t.TS))
+		if err != nil {
+			return nil, err
+		}
+		t.PQFieldsPresent, t.SignaturePQHex, t.LogPQPubkeyB64 = true, hex.EncodeToString(sig), pqKey.PublicB64
+	}
 	doc, _ := json.Marshal(t)
 	// 0.20.3: a temporary of a name nobody can predict (O_EXCL; it was <tip>.tmp, where a planted symlink or FIFO was
 	// followed or blocked the run), written, fsynced and closed, then renamed; on failure removed, the old tip intact
@@ -252,12 +280,17 @@ func writeTip(ledger string, key ed25519.PrivateKey, entries int, first, last st
 
 // AppendSigned = Append + SignTip under ONE lock: the tip always describes the file as left by this append.
 func AppendSigned(path string, ts time.Time, data any, algo string, key ed25519.PrivateKey) (selfHash string, err error) {
+	return AppendSignedPQ(path, ts, data, algo, key, nil)
+}
+
+// AppendSignedPQ is AppendSigned with a hybrid tip (SignTipPQ).
+func AppendSignedPQ(path string, ts time.Time, data any, algo string, key ed25519.PrivateKey, pqKey *PQTipKey) (selfHash string, err error) {
 	return appendLocked(path, ts, data, algo, func(f *os.File, entries int, last string) error {
 		first, e := firstSelfHash(f)
 		if e != nil {
 			return e
 		}
-		_, e = writeTip(path, key, entries, first, last, ts)
+		_, e = writeTip(path, key, pqKey, entries, first, last, ts)
 		return e
 	})
 }
@@ -452,6 +485,9 @@ func LoadTip(path string) (*Tip, error) {
 		return nil, errors.New(TipUnreadableObject)
 	}
 	var t Tip
+	_, a := o.Vals["signature_pq_hex"]
+	_, b := o.Vals["log_pq_pubkey_b64"]
+	t.PQFieldsPresent = a || b
 	if why := tipShape(o); why != "" {
 		t.Shape = why
 		return &t, nil
@@ -465,9 +501,6 @@ func LoadTip(path string) (*Tip, error) {
 	t.TS, _ = o.Vals["ts"].(string)
 	t.SignatureHex, _ = o.Vals["signature_hex"].(string)
 	t.LogPubkeyHex, _ = o.Vals["log_pubkey_hex"].(string)
-	_, a := o.Vals["signature_pq_hex"]
-	_, b := o.Vals["log_pq_pubkey_b64"]
-	t.PQFieldsPresent = a || b
 	t.SignaturePQHex, _ = o.Vals["signature_pq_hex"].(string)
 	t.LogPQPubkeyB64, _ = o.Vals["log_pq_pubkey_b64"].(string)
 	return &t, nil

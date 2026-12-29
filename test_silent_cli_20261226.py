@@ -41,7 +41,7 @@ LEDGER = os.path.join(HERE, "examples", "sample_ledger.jsonl")
 # "" is the documented value of these four (their default); the command itself refuses it in the others, below
 DOCUMENTED = {("cryptovalid_witness serve", "--prefix"), ("dora_incident attest", "--incident-id"),
               ("dora_incident attest", "--as-of"), ("tx_evidence attest", "--as-of")}
-BY_THE_COMMAND = {("cryptovalid_ingest verify", "--pubkey"), ("verify_evidence", "--profile")} | {
+BY_THE_COMMAND = {("cryptovalid_ingest verify", "--pubkey"), ("cryptovalid_ingest verify", "--pq-pubkey"), ("verify_evidence", "--profile")} | {
     ("cryptovalid_tip check", x) for x in ("--tip", "--trusted-pubkey", "--not-before", "--expect-ledger-id", "--trusted-pq-pubkey")} | {
     ("verifier", x) for x in ("--tip", "--trusted-pubkey", "--trusted-pq-pubkey", "--tip-not-before", "--expect-ledger-id")}
 
@@ -132,7 +132,7 @@ class EveryOption(unittest.TestCase):
                 if a.option_strings and a.nargs != 0:
                     kinds.setdefault(type(a).__name__, []).append((name, a.option_strings[-1]))
         self.assertEqual(sorted(kinds), ["_AppendAction", "_Once"], {k: v[:3] for k, v in kinds.items()})
-        self.assertEqual((len(kinds["_Once"]), len(kinds["_AppendAction"])), (150, 25))
+        self.assertEqual((len(kinds["_Once"]), len(kinds["_AppendAction"])), (181, 25))
         p = V.Parser(prog="t")
         p.add_argument("--key")
         p.add_argument("--limit", type=float, default=2.0)     # a default is not a first value

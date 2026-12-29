@@ -7,6 +7,42 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag (0.33.1 was never tagged: its date is that of its text). Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.35.0 (unreleased): an ML-DSA signature beside every Ed25519 one, and a post-quantum layer that was not checked is said (SPEC v0.24)
+
+**What a caller must know.**
+
+- **A verdict changes.** An entry whose `signature_pq` or `signer_pq` is present and is `null`, `""` or `0` is a broken layer in
+  `signer.py`: `ok: false`. 0.34.0 took it as absent, `ok: true`; Go and Java already refused it.
+- **`pq_outcome`** (SPEC §37), a new member of the receipt of a signed object: `failed`, `not_checked`, `protected`,
+  `partial` or `none`. On 0.34.0 a hybrid ledger verified without its ML-DSA key gave `ok: true` and exit 0, and only
+  `pq_protected: null` deep in the receipt told. It is now `not_checked`, with a line on stderr.
+- **`--strict-pq`** (`-strict-pq` in Go and Java): exit **3** when every check holds and the outcome is not `protected`. Without
+  the option exit 0 stays as in 0.34.0. **Announced:** from the first minor release that is neither before 0.37.0 nor
+  before 2027-03-31, `not_checked` gives exit 3 without the option; a script can take 3 for "valid, post-quantum layer not
+  checked" from now on.
+- A verifier that is given no ML-DSA key cannot see that a layer was taken off with its declaration: the outcome is `none`.
+  Give the key, and the missing layer is a refusal.
+
+**An ML-DSA signature beside the Ed25519 one** (SPEC §36), each only when a key for it is given; without one the output has
+the form of 0.34.0.
+
+- Pack manifest: format 1.3, `evidence_pack.py build --pq-sign-key` / `--pq-sign-kms`, `verify --manifest-pq-signer`.
+- Ingestion: tree heads `cryptovalid-sth/3` and heads `cryptovalid-head/3`, `verify_archive(expected_pq_pubkey_b64=…)`,
+  `--pq-pubkey`; the MCP server reads `CRYPTOVALID_PQ_KEY` or `CRYPTOVALID_PQ_KMS`.
+- Checkpoints: `cryptovalid_checkpoint.py sign --mldsa44-key`, a C2SP `tlog-cosignature` line (ML-DSA-44).
+- SCITT: an RFC 9338 version 2 countersignature on the Signed Statement and a second Receipt with alg -49 (RFC 9964).
+- `cryptovalid_receipt`, `cryptovalid_monitor`: tree head `cryptovalid_sth/2`; a second COSE Receipt.
+- JWS: general JSON serialization of RFC 7515 with two signatures. ACTA: a receipt signed with `ML-DSA-65`.
+- Go: `cvappend -pq-tipkey` (Go 1.27 or later; an older build refuses it by name).
+
+**With 0.34.0** (measured on files of both versions). What 0.34.0 wrote is verified here with the same verdict (the null
+layer above aside). In the other direction 0.34.0 refuses a pack 1.3, an archive with `/3` heads, a tree head `/2` and a JWS
+with two signatures; it verifies a SCITT statement or receipt, a checkpoint and a ledger tip by their Ed25519 signature
+and does not say that another one is there.
+
+**Vectors.** `spec/vectors/aac-cll-ed25519/` is the copy of agent-action-capsule at `8309b817` (it was `92b8f214`, and the
+weekly control of the sources was red).
+
 ## 0.34.0 (2026-12-26): security, verdicts change — every member of the pack manifest has a form and NaN is not JSON; the options of the JavaScript `verifyLedger` are closed; the log is not its own witness (SPEC v0.23)
 
 The version released before this one is 0.32.0. **v0.33.0 was tagged and never released; 0.33.1 was neither tagged nor

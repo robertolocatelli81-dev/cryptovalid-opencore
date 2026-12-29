@@ -3508,5 +3508,7 @@ the receipt, told it from a ledger whose layer had been checked.
 4. **Migration.** Exit 0 of a `not_checked` object is what 0.34.0 gives and scripts rely on (API.md): 0.35.0 keeps it, with the
    warning. From the first minor release that is neither before 0.37.0 nor before 2027-03-31, `not_checked` gives exit 3 without the
    option too. A script can take 3 for "valid, post-quantum layer not checked" from now on. `none` keeps exit 0.
-5. The six verifiers answer alike for what they can check: one without ML-DSA, or without the option to pin a key, gives `not_checked` where another
-   gives `protected` or `failed`; it never gives `protected` in their place.
+5. The six verifiers answer alike for what they can check: one without ML-DSA, or without the option to pin a key, gives
+   `not_checked` where another gives `protected` or `failed`; it never gives `protected` in their place. Rust and Swift read no tip:
+   their outcome is the one of the entries alone. The differential oracle compares it over every pair (entries, tip) of a
+   layer that holds, is broken, is on some entries, is taken off or is absent, under every set of pins.

@@ -584,6 +584,85 @@ def build_java(tmp):
     return None
 
 
+def pq_outcome_oracle(available, tmp):
+    """SPEC v0.24 §37: `pq_outcome` and the exit with and without the strict option, over every pair (state of the entries'
+    ML-DSA layer, state of the tip's) and every set of pins. The expected value is written from the table of rule 1, not
+    taken from a verifier. Returns (cases, disagreements)."""
+    sys.path.insert(0, ROOT)
+    import base64
+    import signer as _signer
+    lines = [json.loads(x) for x in TIP_CASE["hybrid_full"].splitlines() if x.strip()]
+    pk, pq = TIP_CASE["pubkey"], TIP_CASE["pq_pubkey"]
+    pq_fields, all_fields = ("signature_pq", "signer_pq"), ("signature", "signer", "signature_pq", "signer_pq")
+
+    def without(ents, names, only=None):
+        return [{k: v for k, v in e.items() if k not in names or (only is not None and i != only)} for i, e in enumerate(ents)]
+    raw = bytearray(base64.b64decode(lines[1]["signature_pq"]))
+    raw[5] ^= 1
+    entries = {"hybrid": lines, "broken": [dict(e, signature_pq=base64.b64encode(bytes(raw)).decode()) if i == 1 else e for i, e in enumerate(lines)],
+               "null": [dict(e, signature_pq=None, signer_pq=None) if i == 1 else e for i, e in enumerate(lines)],
+               "some": without(lines, pq_fields, 1), "stripped": without(lines, pq_fields), "unsigned": without(lines, all_fields)}
+    tips = {"hybrid": TIP_CASE["tip_hybrid"], "broken": TIP_CASE["tip_hybrid_bad_pq"], "stripped": TIP_CASE["tip_classical"], "absent": None}
+    rank = ("failed", "not_checked", "protected", "none")
+
+    def worst(*layers):
+        return next(x for x in rank if x in layers + ("none",))
+    entry_layer = {"hybrid": ("not_checked", "protected"), "broken": ("failed", "failed"), "null": ("failed", "failed"),
+                   "some": ("not_checked", "failed"), "stripped": ("none", "failed"), "unsigned": ("none", "failed")}
+    tip_layer = {"hybrid": ("not_checked", "protected"), "broken": ("not_checked", "failed"), "stripped": ("none", "failed"), "absent": ("none", "failed")}
+    n = wrong = 0
+    p = os.path.join(tmp, "pq.jsonl")
+
+    def run(kind, args, strict):
+        first = kind in ("go", "java")
+        opt = (["-strict-pq"] if first else ["--strict-pq"]) if strict else []
+        cmd = available[kind] + (args + opt + [p] if first else [p] + args + opt)
+        o = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        try:
+            r = json.loads(o.stdout)
+        except ValueError:
+            return ("NONJSON", o.returncode, "")
+        return (r.get("pq_outcome"), o.returncode, r.get("verdict"), "warning: post-quantum layer not checked" in o.stderr)
+    for (en, ents), (tn, tip), pins in [(a, b, c) for a in entries.items() for b in tips.items() for c in ("none", "entries", "tip", "both")]:
+        pe, pt = pins in ("entries", "both"), pins in ("tip", "both")
+        for path, text in ((p, "".join(json.dumps(e) + "\n" for e in ents)), (p + ".tip.json", tip)):
+            if text is None:
+                if os.path.exists(path):
+                    os.remove(path)
+                continue
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        want = {k: worst(entry_layer[en][pe], tip_layer[tn][pt]) for k in ("go", "java") if k in available}
+        carried_e, carried_t = en in ("hybrid", "broken", "null", "some"), tn in ("hybrid", "broken")
+        want["js"] = "not_checked" if carried_e or carried_t else "none"                 # no ML-DSA-65: never protected
+        want.update({k: "not_checked" if carried_e else "none" for k in ("rust", "swift") if k in available})   # nor a tip
+        args = {k: (["-pubkey", pk, "-pq-pubkey", pq] if pe else []) + (["-trusted-pubkey", pk, "-trusted-pq-pubkey", pq] if pt else []) for k in ("go", "java")}
+        row, ok = {}, True
+        for k, w in want.items():
+            plain, strict = run(k, args.get(k, []), False), run(k, args.get(k, []), True)
+            named = en != "unsigned" or (tip is not None and k in ("go", "java", "js")) or bool(args.get(k))
+            got, code, verdict_, warned = plain if len(plain) == 4 else plain + (False,)
+            good = (got == (w if named else None) and warned == (w == "not_checked") and code == (0 if verdict_ == "PASS" else 1)
+                    and strict[:1] + strict[2:] == plain[:1] + plain[2:]
+                    and strict[1] == (1 if verdict_ != "PASS" else 0 if w == "protected" else 3)
+                    and not (w == "failed" and verdict_ == "PASS"))
+            row[k] = got if good else f"{plain}/{strict} want {w}"
+            ok = ok and good
+        # python: the entries are signer.py's, the tip verifier.py's (over the entries without signatures: the tip signs the chain)
+        py_e = _signer.verify_ledger_signatures(ents, pk if pe else None, pq if pe else None)["pq_outcome"] if en != "unsigned" or pe else "none"
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in without(ents, all_fields)))
+        py_t = run("python", ["--trusted-pubkey", pk, "--trusted-pq-pubkey", pq] if pt else [], False)[0] or "none"
+        row["python"] = worst(py_e, py_t)
+        ok = ok and (row["python"] == worst(entry_layer[en][pe], tip_layer[tn][pt]))
+        n += 1
+        wrong += not ok
+        if not ok:
+            print(f"  [DIFF] pq-outcome entries={en} tip={tn} pins={pins}: {row}")
+    print(f"  [{'OK ' if not wrong else 'DIFF'}] pq-outcome: {n} combinations of entries, tip and pins, {wrong} wrong")
+    return n, wrong
+
+
 def _matches(expected, got):
     return got in expected if isinstance(expected, (set, frozenset, tuple, list)) else got == expected
 
@@ -722,6 +801,10 @@ def main():
                 if not ok:
                     disagreements += 1
                 print(f"  [{'OK ' if ok else 'DIFF'}] {name:22} python={py_t} go={go_t} java={java_t} js_ed25519={js_ok}")
+        n_pq = 0
+        if TIP_CASE and TIP_CASE.get("pq_pubkey") and "go" in available:
+            n_pq, bad_pq = pq_outcome_oracle(available, tmp)
+            disagreements += bad_pq
         # ORDERING oracle: the three tip checkers must ORDER instants identically, not only accept identically
         if TIP_CASE:
             pk = TIP_CASE["pubkey"]
@@ -814,7 +897,7 @@ def main():
             if not ok:
                 disagreements += 1
             print(f"  [{'OK ' if ok else 'DIFF'}] {'input-fifo':22} expect PASS: {row}")
-    print(f"\ndisagreements: {disagreements}/{len(CORPUS) + (len(TIP_CASE['ordering']) if TIP_CASE else 0) + n_cli + n_fifo} (declared out-of-profile divergences: {declared})")
+    print(f"\ndisagreements: {disagreements}/{len(CORPUS) + (len(TIP_CASE['ordering']) if TIP_CASE else 0) + n_cli + n_fifo + n_pq} (declared out-of-profile divergences: {declared})")
     return 0 if disagreements == 0 else 1
 
 

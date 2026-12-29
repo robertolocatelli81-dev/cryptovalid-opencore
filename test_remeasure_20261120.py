@@ -320,8 +320,9 @@ class Rule5McpArgumentTypes(unittest.TestCase):
                                 self.assertIn(repr(prop), r["error"]["message"])
                                 self.assertEqual(ran, [], (name, prop, v))
                             checked += 1
-            # 6 tools, 14 properties (13 until SPEC §22 rule 5 gave verify_ledger expected_pubkey_hex), 17 values each
-            self.assertEqual(checked, 238)
+            # 6 tools, 15 properties (13 until SPEC §22 rule 5 gave verify_ledger expected_pubkey_hex, 14 until §36 gave
+            # verify_archive expected_pq_pubkey_b64), 17 values each
+            self.assertEqual(checked, 255)
         finally:
             for n, fn in saved.items():
                 MCP._TOOLS[n]["fn"] = fn

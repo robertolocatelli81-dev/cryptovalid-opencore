@@ -19,7 +19,7 @@ public time-stamping services, see [NOTICE](NOTICE)), offline once installed and
 `openssl`:
 
 ```bash
-pip install 'cryptovalid-opencore[sign]==0.34.0'
+pip install 'cryptovalid-opencore[sign]==0.35.0'
 git clone --depth 1 https://github.com/robertolocatelli81-dev/cryptovalid-opencore && cd cryptovalid-opencore/spec/vectors/beacon/nist
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030303.json --previous pulse_2030302.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['bounds']['not_before'], r['entry']['payment'])"
 cryptovalid-verify beacon ../payment_ledger.jsonl --entry 1 --pulse pulse_2030302.json --previous pulse_2030301.json --certificate certificate_5b6386e6ac8a993b.pem | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['status'], r['reason'])"
@@ -82,7 +82,8 @@ python3 verifier.py --quiet --trusted-pubkey <public_key_hex> --require-tip ledg
 Without `--quiet` the verifier prints a JSON receipt: the last run names `tail_truncated: file has 2 entries, the
 signed tip commits to 3`, and every receipt carries a `scope` field that says what a bare chain cannot see.
 Exit codes: 0 PASS, 1 FAIL, 2 usage, 74 the receipt could not be written whole (stdout or `--out` full, closed, or a
-reader gone), whatever the verdict.
+reader gone), whatever the verdict; 3, only with `--strict-pq`, the checks hold and the post-quantum layer is not verified under
+a key you gave (SPEC §37).
 
 ## Windows and macOS
 
@@ -215,6 +216,14 @@ requires both layers. The FIPS 204 context is empty, so the JDK, OpenSSL 3.5 and
 ML-DSA-65 layer of entries and tip is checked by Python, Go (≥ 1.27) and Java (JDK 24+); JS, Rust and Swift report it
 as unchecked.
 
+**Since 0.35.0 (SPEC §36, §37)** every signature this package writes with Ed25519 can carry an ML-DSA one beside it:
+the pack manifest (`evidence_pack.py build --pq-sign-key`), ingestion archives, checkpoints (`cryptovalid_checkpoint.py sign
+--mldsa44-key`, a C2SP ML-DSA-44 cosignature), SCITT statements and receipts, COSE receipts, JWS, and the tip of the Go writer
+(`cvappend -pq-tipkey`). It is a precaution for records kept for years. The receipt of a signed object says in one
+member what was checked: `pq_outcome` is `failed`, `not_checked`, `protected`, `partial` or `none`. A layer that is there
+and was not verified under a key you gave is `not_checked`, with a warning on stderr; `--strict-pq` makes it, and `none`,
+exit 3. Taking the layer off is seen only by who gives the key: give it.
+
 **Composite layer (opt-in, SPEC §34):** `keygen --composite` also writes an `id-MLDSA65-ECDSA-P384-SHA512` key of
 RFC 10073 (`<keyfile>.composite`); `sign --composite-key` adds `signature_composite` / `signer_composite` to every
 entry, over the same `self_hash`; `verify --composite-pubkey <b64> --require-composite` requires a valid composite
@@ -318,7 +327,8 @@ What a PASS means, and what it does not:
 - **Completeness:** an append-only log proves what it contains, never that everything that should have been recorded
   was.
 - **Post-quantum:** Ed25519 and the RSA/ECDSA signatures of TSA tokens do not survive a quantum adversary; the
-  ML-DSA-65 layer is opt-in and counts only when its key is pinned; the evidence-pack manifest signature is Ed25519.
+  ML-DSA-65 layer is opt-in and counts only when its key is pinned; a layer taken off together with its
+  declaration leaves no trace, so `pq_outcome: none` is not a proof that there never was one.
 - **What it is not:** not proof that the recorded facts are true, not an HSM, not a qualified trust service, not a
   conformity assessment or certification under any of the Regulations named above, and not legal advice.
 
@@ -348,7 +358,7 @@ listed in its `SHA256SUMS`; earlier releases are on GitHub and the index below o
 ### In a GitHub Actions workflow
 
 ```yaml
-- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.34.0
+- uses: robertolocatelli81-dev/cryptovalid-opencore@v0.35.0
   with:
     args: auto evidence/
 ```
