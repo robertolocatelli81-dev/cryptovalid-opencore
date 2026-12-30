@@ -146,6 +146,21 @@ class TestVerifyChecks(unittest.TestCase):
         arch2 = next(c for c in out2["checks"] if "archive RPC has the tx" in c["check"])
         self.assertFalse(arch2["ok"])
 
+    def test_version_1_is_asked_for(self):
+        # up to 0.34.0 the node was asked for version 0 at most, and refused an anchor in a transaction of version 1
+        import cryptovalid_pruning_probe as P
+        asked = []
+
+        def rpc(_url, method, params, _timeout):
+            asked.append((method, params))
+            return GEN if method == "getGenesisHash" else {"result": None}
+        with mock.patch.object(CS, "_rpc", rpc):
+            CS._fetch_one("r1", SIG, 1)
+        with mock.patch.object(P, "_rpc", rpc):
+            P.probe_retention(SIG, ["r1"])
+        got = [p[1]["maxSupportedTransactionVersion"] for m, p in asked if m == "getTransaction"]
+        self.assertEqual(got, [1, 1])
+
     def test_contraddizione_su_err(self):                # kills L175 (is None→is not None nel view su err)
         self._patch({
             "ok": {"rpc": "ok", "reachable": True, "genesis": GEN, "tx": _tx(err=None)},

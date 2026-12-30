@@ -927,7 +927,17 @@ def finite(v: str) -> float:
     x = float(v)
     if x - x != 0:
         raise argparse.ArgumentTypeError(f"a finite number is needed (got {v!r})")
+    if not re.fullmatch(r"-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?", v):   # float() also takes "1_0", " 1", "+1"
+        raise argparse.ArgumentTypeError(f"a number in ASCII digits is needed (got {v!r})")
     return x
+
+
+def ascii_int(text: str) -> int:
+    """The int of an option: ASCII digits, 18 at most, with one "-" or none. int() also takes "1_0", " 1", "+1" and the
+    digits of other scripts (up to 0.34.0 the options did)."""
+    if not re.fullmatch(r"-?[0-9]{1,18}", text):
+        raise ValueError(text)
+    return int(text)
 
 
 class Parser(argparse.ArgumentParser):
@@ -939,6 +949,7 @@ class Parser(argparse.ArgumentParser):
         """No option by its prefix, here and in every subparser (SPEC §17 rule 9): `--require-s` was an option."""
         kw.setdefault("allow_abbrev", False)
         super().__init__(*a, **kw)
+        self.register("type", int, ascii_int)   # every type=int, here and in every subparser
 
     def add_argument(self, *names, **kw):
         """Closed by construction (class C34): an option that takes a free string refuses "" while parsing, here and in
@@ -1041,7 +1052,28 @@ def _portable_int(x: str) -> int:
     interpreter's own conversion (3.9.14+, 3.10.7+, 3.11+); a Python without one (3.9.13) read such a number."""
     if len(x) - x.startswith("-") > MAX_INT_DIGITS:
         raise ValueError(f"integer of more than {MAX_INT_DIGITS} digits")
+    if not x.isascii():   # the scanner written in Python (no _json: PyPy) takes the digits of other scripts up to 3.11
+        raise ValueError("integer with a digit that is not ASCII")
     return int(x)
+
+
+def _portable_float(x: str) -> float:
+    """The same for a number with a fraction or an exponent: that scanner read 1.5\uff16 as 1.56."""
+    if not x.isascii():
+        raise ValueError("number with a digit that is not ASCII")
+    return float(x)
+
+
+# The same scanner reads the four characters after a backslash-u with int(x, 16): "\\u+041", "\\u 041", "\\u0_41" and the digits
+# of other scripts were "A" there and not JSON for every other reader (RFC 8259 section 7: four of 0-9, A-F, a-f)
+_ESCAPE_NOT_HEX = re.compile(r"(?<!\\)(?:\\\\)*\\u(?![0-9A-Fa-f]{4})")
+_ESCAPE_MAYBE = re.compile(r"\\u(?![0-9A-Fa-f]{4})")   # one fast pass: most texts have none, and the search above is slower
+
+
+def _escapes_are_hex(text: str) -> None:
+    """After json.loads has read `text`: ValueError when an escape \\u is not followed by four hexadecimal digits."""
+    if _ESCAPE_MAYBE.search(text) and _ESCAPE_NOT_HEX.search(text):
+        raise ValueError("an escape \\u without four hexadecimal digits is not JSON (RFC 8259 §7)")
 
 
 def _bounded_int(x):
@@ -1419,7 +1451,9 @@ class JsonTooDeepToRead(JsonTooDeep, RecursionError):
 
 
 def json_loads_bounded(s, **kw):
-    """json.loads, with an integer of more than MAX_INT_DIGITS digits refused (ValueError) and nesting deeper than MAX_JSON_DEPTH refused first by a linear scan (JsonTooDeepToRead). Bytes
+    """json.loads, with an integer of more than MAX_INT_DIGITS digits, a number with a digit that is not ASCII and an escape
+    \\u without four hexadecimal digits refused (ValueError: the json of a Python without its C module read the last two up
+    to Python 3.11) and nesting deeper than MAX_JSON_DEPTH refused first by a linear scan (JsonTooDeepToRead). Bytes
     are decoded first, as json.loads decodes them (UTF-8, UTF-16 or UTF-32, by json.detect_encoding): the scan reads
     characters. Scanned as bytes, a UTF-16 text hid its brackets behind a code unit with the byte 0x22 or 0x5C (U+2201):
     1 100 levels were read under Python 3.13 and a RecursionError under 3.9.
@@ -1430,8 +1464,12 @@ def json_loads_bounded(s, **kw):
     if isinstance(s, str) and json_nesting_depth(s) > MAX_JSON_DEPTH:
         raise JsonTooDeepToRead(f"JSON nested deeper than {MAX_JSON_DEPTH} levels")
     kw.setdefault("parse_int", _portable_int)
+    kw.setdefault("parse_float", _portable_float)
     kw.setdefault("parse_constant", _not_json)
-    return json.loads(s, **kw)
+    v = json.loads(s, **kw)
+    if isinstance(s, str):
+        _escapes_are_hex(s)
+    return v
 
 
 def _not_json(constant):
@@ -1490,8 +1528,10 @@ def _loads_strict(text):
     if has_lone_surrogate(text):
         raise ValueError("lone_surrogate: unpaired UTF-16 surrogate escape is outside the acceptance profile")
     with _RecursionHeadroom():
-        return json.loads(text, object_pairs_hook=_reject_dup, parse_float=_no_float, parse_int=_bounded_int,
-                          parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"JSON constant {c}")))
+        v = json.loads(text, object_pairs_hook=_reject_dup, parse_float=_no_float, parse_int=_bounded_int,
+                       parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"JSON constant {c}")))
+    _escapes_are_hex(text)
+    return v
 
 def canonical_payload(entry: Dict) -> bytes:
     """Stringa canonica dell'entry per ricomputare self_hash. Esclude self_hash E le attestazioni

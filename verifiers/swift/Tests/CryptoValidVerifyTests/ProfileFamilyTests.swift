@@ -303,7 +303,12 @@ final class CLIFamilyTests: XCTestCase {
     /// test, never a skip: a missing binary must not turn into a green suite.
     func binary() throws -> URL {
         if let p = ProcessInfo.processInfo.environment["CVVERIFY_BIN"] { return URL(fileURLWithPath: p) }
-        let u = Bundle.module.bundleURL.deletingLastPathComponent().appendingPathComponent("cvverify")
+        // Swift 6.4 (Xcode 27) puts the resources inside the .xctest bundle, whose parent holds the executable; before, beside both
+        var d = Bundle.module.bundleURL.deletingLastPathComponent()
+        if let i = d.pathComponents.lastIndex(where: { $0.hasSuffix(".xctest") }) {
+            for _ in i..<d.pathComponents.count { d.deleteLastPathComponent() }
+        }
+        let u = d.appendingPathComponent("cvverify")
         guard FileManager.default.isExecutableFile(atPath: u.path) else { XCTFail("cvverify not built at \(u.path)"); throw CocoaError(.fileNoSuchFile) }
         return u
     }

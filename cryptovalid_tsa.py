@@ -31,7 +31,7 @@ import urllib.request
 
 import cryptovalid_net as _net
 
-try:   # 0.33.0 (SPEC v0.21 §11 step 7): rule 6 of omega-nucleo-comune (0.11.0 from 0.35.0, with rules 9 and 10), the unmodified copy in cvo_nucleo/
+try:   # 0.33.0 (SPEC v0.21 §11 step 7): rule 6 of omega-nucleo-comune (0.11.1 from 0.35.0, with rules 9 and 10), the unmodified copy in cvo_nucleo/
     from cvo_nucleo import openssl as _nucleo, rfc3161 as _core
 except ImportError:   # python3 -m opencore.<module> from the parent directory
     from opencore.cvo_nucleo import openssl as _nucleo, rfc3161 as _core
@@ -561,7 +561,7 @@ def _token_certificates(token_der: bytes) -> list:
         return []
 
 
-# SPEC v0.21 §11 step 7, rule 6 of omega-nucleo-comune 0.11.0, a closed list: the one reason that leads to the second run
+# SPEC v0.21 §11 step 7, rule 6 of omega-nucleo-comune 0.11.1, a closed list: the one reason that leads to the second run
 # on the files as given, which tells whether the token was established only through such a key (then refused with
 # WEAK_NOTE); every other reason (`not_read`, `eddsa_point`, `rsa_key`, one a later core adds, and the pins' "not a file
 # of certificates alone") is the answer
@@ -1208,7 +1208,7 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
         return out
     d = _openssl_tmpdir()
     try:
-        # SPEC v0.21 §11 step 7 (rule 6 of omega-nucleo-comune 0.11.0): openssl is given first only the certificates whose
+        # SPEC v0.21 §11 step 7 (rule 6 of omega-nucleo-comune 0.11.1): openssl is given first only the certificates whose
         # key is admitted, of the token and of the pins, so a path it builds holds none of the others; a certificate
         # refused off the path changes nothing. When that check is refused and something was left out, the reasons decide:
         # each in SECOND_RUN, the check runs again on the files as given, and passing there is WEAK_NOTE (ETSI EN 319 102-1

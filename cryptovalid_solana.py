@@ -115,11 +115,11 @@ def _fetch_one(rpc, signature, timeout):
     """Fetch (genesis, tx) from one RPC. Returns dict with what this RPC asserts, or an error."""
     try:
         genesis = _rpc(rpc, "getGenesisHash", [], timeout)
-        # maxSupportedTransactionVersion=0 covers legacy + v0 txs (every tx type that exists on
-        # Solana today). A future v1+ would need this bumped — documented limit, not silent.
+        # 1 covers legacy, v0 and v1 (481 of the 1001 txs of mainnet slot 487887618, 2026-12-30; in jsonParsed the memo and
+        # the first account key are where v0 has them). A later version needs this bumped: the node refuses it by name.
         tx = _rpc(rpc, "getTransaction",
                   [signature, {"encoding": "jsonParsed", "commitment": "finalized",
-                               "maxSupportedTransactionVersion": 0}], timeout)
+                               "maxSupportedTransactionVersion": 1}], timeout)
         return {"rpc": rpc, "genesis": genesis, "tx": tx, "reachable": True}
     except Exception as e:  # noqa: BLE001 - one RPC down must not sink the verdict
         return {"rpc": rpc, "reachable": False, "error": f"{type(e).__name__}: {str(e)[:80]}"}
@@ -160,8 +160,8 @@ def verify_solana_anchor(signature, expected_sha3_hex, rpcs=DEFAULT_RPCS, timeou
     N independent confirmations. TRUE fault-independence needs HETEROGENEOUS anchors (e.g. Solana +
     OpenTimestamps/Bitcoin + an eIDAS QTSP), not more same-chain RPCs.
 
-    Scope of tx support: legacy + v0 transactions (every tx type on Solana today); a future v1+
-    would need the RPC's maxSupportedTransactionVersion bumped — a documented limit, not silent.
+    Scope of tx support: legacy, v0 and v1 transactions; a later version would need the RPC's
+    maxSupportedTransactionVersion bumped — a documented limit, not silent.
 
     On the N-of-M question (the design review): free public RPCs PRUNE historical txs, so
     "N independent confirmations" is unattainable for months-old anchors. The realistic, honest

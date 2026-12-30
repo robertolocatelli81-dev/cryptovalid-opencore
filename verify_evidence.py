@@ -625,7 +625,8 @@ def _v_pq(v, where, _base):
     import base64
     import binascii
     try:
-        ok = isinstance(v, str) and len(base64.b64decode(v.encode("ascii"), validate=True)) == 1952
+        raw = base64.b64decode(v.encode("ascii"), validate=True) if isinstance(v, str) else b""
+        ok = len(raw) == 1952 and base64.b64encode(raw).decode() == v   # one spelling for each key
     except (ValueError, binascii.Error, UnicodeEncodeError):
         ok = False
     if not ok:

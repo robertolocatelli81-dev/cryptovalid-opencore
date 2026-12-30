@@ -60,6 +60,15 @@ class TestMicrofinance(unittest.TestCase):
         self.assertAlmostEqual(par30["par_pct"], 500 / 1100 * 100, places=2)
         self.assertEqual(M.portfolio_at_risk(p, 90)["at_risk"], "0")            # nessuno oltre 90 giorni
 
+    def test_days_that_cannot_be_read_are_at_risk(self):
+        # "1e999" and "inf" ended the whole portfolio with an OverflowError; the comment in the code says they must not
+        for days, at_risk in (("0", "0"), ("30", "0"), ("30.9", "0"), ("31", "100"), ("", "0"), ("n/a", "100"), ("30+", "100"),
+                              ("nan", "100"), ("inf", "100"), ("-inf", "100"), ("1e999", "100"), ("1e1001", "100"),
+                              ("9" * 400, "100"), ("\uff14\uff15", "100"), ("1_0", "100")):
+            p = M.LoanPortfolio("m", "2026-06-30", "s", [M.LoanRecord("a", "h", "100", "100", days_overdue=days)])
+            with self.subTest(days=days[:12]):
+                self.assertEqual(M.portfolio_at_risk(p)["at_risk"], at_risk)
+
     def test_reconcile_mfi_vs_donor(self):
         mfi = _portfolio()
         donor = copy.deepcopy(mfi)

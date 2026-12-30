@@ -9,6 +9,7 @@ Esperimento killer: (1) DETERMINISMO — riordino + riformatto la notazione → 
 cambio una quantità → digest diverso (il differ dice cosa). Regressione esplicita sul bug della notazione.
 """
 import os
+import subprocess
 import sys
 import unittest
 
@@ -67,6 +68,87 @@ class TestFundcert(unittest.TestCase):
     def test_quantita_non_numerica_rifiutata(self):
         with self.assertRaises(ValueError):
             F._canon_quantity("N/A")
+
+    def test_exponent_out_of_range(self):
+        """the same refusal, without a gigabyte of zeros, on the C decimal and on a Python built without libmpdec"""
+        code = ("import sys\n"
+                "if sys.argv[1] == 'pure': sys.modules['_decimal'] = None\n"
+                "import fundcert_canonical as F, committed_attestation as C, decimal\n"
+                "assert (sys.argv[1] == 'pure') == (decimal.Decimal is not getattr(sys.modules.get('_decimal'), 'Decimal', None))\n"
+                "par = lambda x: C._is_at_risk_30({'days_overdue': x})\n"
+                "for m in ('0', '1', '-1.5', '99.' + '9' * 20):\n"
+                "    for e in ('e2', 'E+30', 'e-30', 'e1030', 'e-1030', 'e999999999', 'E+' + '9' * 17, 'e-' + '9' * 18, 'e' + '9' * 25):\n"
+                "        for f in (F._canon_quantity, par):\n"
+                "            try: r = str(f(m + e))\n"
+                "            except ValueError as x: r = 'refused ' + str(x)\n"
+                "            print(m, e, r)\n")
+        out = [subprocess.run([sys.executable, "-c", code, k], cwd=os.path.dirname(os.path.abspath(F.__file__)),
+                              capture_output=True, text=True, encoding="utf-8", timeout=60) for k in ("c", "pure")]
+        self.assertEqual([o.returncode for o in out], [0, 0], out[0].stderr[-300:] + out[1].stderr[-300:])
+        self.assertEqual(out[0].stdout.count("\n"), 72)
+        self.assertEqual(out[0].stdout.count(" refused "), 48)
+        self.assertEqual(out[0].stdout, out[1].stdout)
+
+    def test_unreadable_days_overdue_is_refused(self):
+        import committed_attestation as C
+        self.assertTrue(C._is_at_risk_30({"days_overdue": "31"}))
+        self.assertFalse(C._is_at_risk_30({"days_overdue": "30"}))
+        self.assertFalse(C._is_at_risk_30({}))
+        for bad in ("", "many", None, "NaN", "1e999999999"):
+            with self.assertRaises(ValueError, msg=bad):
+                C._is_at_risk_30({"days_overdue": bad})
+
+    def test_the_bounds_of_a_written_number(self):
+        """1000 is the last exponent read; one text for each number, whatever decimal the Python has; whole days"""
+        import committed_attestation as C
+        self.assertEqual(F._canon_quantity("1e1000"), "1" + "0" * 1000)
+        self.assertEqual(F._canon_quantity("1e-1000"), "0")
+        self.assertEqual(F._canon_quantity("9" * 1000), "9" * 1000)
+        self.assertEqual(F._canon_quantity(" +1,234.50 "), "1234.5")
+        self.assertEqual(F._canon_quantity("1234567890123456789012.5"), "1234567890123456789012.5")
+        bad = ("1e1001", "1e-1001", "9" * 1001, "1" + "0" * 5000, "1_0", "1e1_0", "\u0661\u0662", "\uff11",
+               "12345678901234567890123.5")
+        for x in bad:
+            with self.subTest(x=x[:24]), self.assertRaises(ValueError):
+                F._canon_quantity(x)
+        self.assertEqual(C.to_minor("12.345"), 1234)
+        with self.assertRaises(ValueError):
+            C.to_minor("1e30")
+        # the Python decimal, the only one of a build without libmpdec, gives the same answers
+        code = ("import sys; sys.modules['_decimal'] = None\n"
+                "import fundcert_canonical as F\n"
+                "for x in sys.argv[1:]:\n"
+                "    try: print(len(F._canon_quantity(x)))\n"
+                "    except ValueError: print('refused')\n")
+        asked = ["1e1000", "9" * 1000, "9" * 1001, "1" + "0" * 5000, "1_0", "12345678901234567890123.5"]
+        out = subprocess.run([sys.executable, "-c", code] + asked, cwd=os.path.dirname(os.path.abspath(F.__file__)),
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(out.stdout.split(), ["1001", "1000", "refused", "refused", "refused", "refused"], out.stderr[-300:])
+        # days: 30.9 is 30 whole days, as 0.34.0 and microfinance.portfolio_at_risk count them
+        self.assertFalse(C._is_at_risk_30({"days_overdue": "30.9"}))
+        self.assertTrue(C._is_at_risk_30({"days_overdue": "31.0"}))
+        self.assertTrue(C._is_at_risk_30({"days_overdue": "1e1000"}))
+
+    def test_run_as_a_package_from_the_parent_folder(self):
+        """`from opencore import committed_attestation`, as cldma_confidential.py and the tests fall back to: 0.34.0 ran so"""
+        import glob
+        import shutil
+        import tempfile
+        here = os.path.dirname(os.path.abspath(F.__file__))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.mkdir(os.path.join(d, "opencore"))
+        for p in glob.glob(os.path.join(here, "*.py")):
+            if not os.path.basename(p).startswith("test_"):
+                shutil.copy(p, os.path.join(d, "opencore"))
+        shutil.copytree(os.path.join(here, "cvo_nucleo"), os.path.join(d, "opencore", "cvo_nucleo"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        code = ("from opencore import committed_attestation as C, cldma_confidential\n"
+                "print(C.to_minor('1.5'), C.__name__)\n")
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        out = subprocess.run([sys.executable, "-c", code], cwd=d, env=env, capture_output=True, text=True, encoding="utf-8",
+                             timeout=60)
+        self.assertEqual((out.returncode, out.stdout.split()), (0, ["150", "opencore.committed_attestation"]), out.stderr[-400:])
 
     def test_audit_skips_footer_vs_materiale(self):
         # trovato dal killer-experiment su dati reali: un cert tool NON deve droppare in silenzio.

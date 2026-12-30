@@ -328,7 +328,7 @@ class TestProfileIsClosed(Tmp):
         self.assertEqual(len(prof["require"]["ledger"]), 4)
         for bad in ("2026-01-01", "2026-02-30T00:00:00Z", "yesterday", "2026-01-01T00:00:00"):
             self.refused(_profile({"ledger": {"log_key": "c" * 64, "tip_not_before": bad}}))
-        for bad in (PQ[:-4], PQ + "\n", "@" * len(PQ), PQ[:-4] + "AAAA" + "AAAA"):
+        for bad in (PQ[:-4], PQ[:-2] + "B=", PQ + "\n", "@" * len(PQ), PQ[:-4] + "AAAA" + "AAAA"):
             self.refused(_profile({"ledger": {"log_key": "c" * 64, "log_pq_key": bad}}))
 
     def test_cli_refusals_write_nothing_on_stdout(self):

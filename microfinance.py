@@ -100,8 +100,8 @@ def portfolio_at_risk(p: LoanPortfolio, days: int = 30) -> Dict:
         # un valore days_overdue sporco ("n/a", "30+") NON deve abbattere l'intero
         # portafoglio: fail-closed sul singolo record (conta come a-rischio, segnala)
         try:
-            overdue = int(float(loan.days_overdue or "0"))
-        except (ValueError, TypeError):
+            overdue = int(F.written_number(loan.days_overdue or "0"))   # float(): "1e999" and "inf" were an OverflowError
+        except ValueError:
             overdue = days + 1        # non-parsabile → prudenza: a rischio
         if overdue > days:
             at_risk += o

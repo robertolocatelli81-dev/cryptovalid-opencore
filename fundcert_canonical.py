@@ -107,21 +107,41 @@ def audit_skips(h: "Holdings") -> Dict:
             "by_reason": dict(sorted(Counter(s.get("reason", "not_said") for s in h.skipped).items()))}
 
 
+EXPONENT_MAX = 1000
+
+
+def written_number(raw) -> Decimal:
+    """The Decimal of a number somebody else wrote; ValueError when it is not one, when its exponent is beyond
+    EXPONENT_MAX, or when its text (commas and outer white space apart) is longer than EXPONENT_MAX characters, has "_"
+    or a character that is not ASCII. Up to 0.34.0 an exponent of 10**17 ("1e100000000000000000") asked format() for
+    10**17 digits (MemoryError; one of 10**9 for 10**9 digits), and "0e" with 19 digits was refused by the C decimal and
+    read as 0 by the Python one, the only one of a build without libmpdec. The length: the Python decimal refuses a
+    coefficient of more than 4300 digits (the limit of int()), the C one reads it."""
+    text = str(raw).strip().replace(",", "")
+    try:
+        d = Decimal(text) if len(text) <= EXPONENT_MAX and text.isascii() and "_" not in text else None
+    except InvalidOperation:
+        d = None
+    if d is None or d.is_finite() and abs(d.as_tuple().exponent) > EXPONENT_MAX:
+        raise ValueError(f"quantity not numeric, or with an exponent beyond {EXPONENT_MAX}: {str(raw)[:80]!r}")
+    if not d.is_finite():
+        raise ValueError(f"quantity not a finite number: {raw!r}")
+    return d
+
+
 def _canon_quantity(raw) -> str:
     """Normalizza una quantità a forma canonica deterministica: niente notazione scientifica, intero se
     intero, altrimenti `QUANTITY_DP` decimali con arrotondamento BANKERS. Solleva su input non numerico."""
-    try:
-        d = Decimal(str(raw).strip().replace(",", ""))
-    except (InvalidOperation, AttributeError):
-        raise ValueError(f"quantity not numeric: {raw!r}")
-    if not d.is_finite():
-        raise ValueError(f"quantity not a finite number: {raw!r}")
+    d = written_number(raw)
     if d == d.to_integral_value():
         # BUG-FIX (trovato su SPY reale 18/08): str(to_integral_value()) preserva l'esponente su interi in
         # notazione scientifica ('1.275099E7' → '1.275099E+7'), rompendo il determinismo. format(...,'f')
         # lo espande SEMPRE a forma decimale piena ('12750990'). È il cuore ostile della canonicalizzazione.
         return format(d.to_integral_value(), "f")              # '2.99181969E8' → '299181969'
-    q = d.quantize(Decimal(1).scaleb(-QUANTITY_DP), rounding=ROUND_HALF_EVEN)
+    try:
+        q = d.quantize(Decimal(1).scaleb(-QUANTITY_DP), rounding=ROUND_HALF_EVEN)
+    except InvalidOperation:   # a fraction and more than 22 digits before the point: it was this error, not a ValueError
+        raise ValueError(f"quantity with a fraction and more than 22 digits before the point: {str(raw)[:80]!r}") from None
     return format(q.normalize(), "f")                          # niente esponente, decimali fissi
 
 
@@ -417,7 +437,7 @@ def attest_valuation(v: Valuation, tol_abs: str = "1", tol_rel: str = "0") -> Di
     Ritorna gli esiti + il digest dell'intero pack. CONFINE: verifica i numeri FORNITI, NON prezza né calcola
     il NAV (quello è del fund administrator). Un NAV sbagliato ma internamente coerente supera l'attestazione:
     è proof-of-consistency, non proof-of-veracity — lo stesso confine di CryptoValid."""
-    ta, tl, na = Decimal(str(v.total_assets)), Decimal(str(v.total_liabilities)), Decimal(str(v.net_assets))
+    ta, tl, na = map(written_number, (v.total_assets, v.total_liabilities, v.net_assets))
     tol = max(Decimal(tol_abs), abs(na) * Decimal(tol_rel))
     identity_gap = (ta - tl) - na
     out = {
@@ -429,7 +449,7 @@ def attest_valuation(v: Valuation, tol_abs: str = "1", tol_rel: str = "0") -> Di
         "attests": "coerenza interna dei numeri forniti; NON un calcolo/prezzatura del NAV",
     }
     if v.securities_value not in ("", None):
-        sec = Decimal(str(v.securities_value))
+        sec = written_number(v.securities_value)
         non_sec = ta - sec
         out["coverage_ok"] = bool(sec <= ta + tol and non_sec >= -tol)   # titoli ≤ attivo, cash/crediti ≥ 0
         out["non_security_assets"] = str(non_sec)
@@ -525,7 +545,7 @@ def asset_class_exposure(h: Holdings) -> Dict:
             unknown += 1
             continue
         cls = _ASSET_CLASS_LABEL.get((p.asset_class or "").strip().upper(), (p.asset_class or "unclassified").strip() or "unclassified")
-        exp[cls] = exp.get(cls, Decimal(0)) + Decimal(str(p.value))
+        exp[cls] = exp.get(cls, Decimal(0)) + written_number(p.value)
     total = sum(exp.values()) or Decimal(1)
     return {"by_class": {k: str(v) for k, v in sorted(exp.items(), key=lambda kv: -kv[1])},
             "pct": {k: round(float(v / total) * 100, 3) for k, v in exp.items()},
@@ -544,7 +564,7 @@ def currency_exposure(h: Holdings) -> Dict:
             unknown += 1
             continue
         cur = (p.currency or "UNSPECIFIED").strip().upper()
-        exp[cur] = exp.get(cur, Decimal(0)) + Decimal(str(p.value))
+        exp[cur] = exp.get(cur, Decimal(0)) + written_number(p.value)
     total = sum(exp.values()) or Decimal(1)
     return {"by_currency": {k: str(v) for k, v in sorted(exp.items(), key=lambda kv: -kv[1])},
             "pct": {k: round(float(v / total) * 100, 3) for k, v in exp.items()},
@@ -750,7 +770,7 @@ def parse_nport_valuation(text: str) -> Valuation:
         return m.group(1).strip()
     sid = re.search(r"<seriesId>([^<]*)</seriesId>", text)
     per = re.search(r"<repPdDate>([^<]*)</repPdDate>", text)
-    sec_sum = sum(Decimal(v) for v in re.findall(r"<valUSD>([^<]*)</valUSD>", text)) if "<valUSD>" in text else ""
+    sec_sum = sum(written_number(v) for v in re.findall(r"<valUSD>([^<]*)</valUSD>", text)) if "<valUSD>" in text else ""
     return Valuation(fund_id=sid.group(1).strip() if sid else "", as_of=per.group(1).strip() if per else "",
                      total_assets=_first("totAssets"), total_liabilities=_first("totLiabs"),
                      net_assets=_first("netAssets"), securities_value=str(sec_sum), source="nport")

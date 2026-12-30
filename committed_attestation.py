@@ -56,6 +56,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Callable, Dict, List, Optional, Tuple
 
+try:
+    from fundcert_canonical import written_number
+except ImportError:   # python3 -m opencore.<module> from the parent directory, as 0.34.0 could be run
+    from opencore.fundcert_canonical import written_number
+
 SPEC_VERSION = "CLDMA-2"   # 2026-08-21: totali legati ESPLICITAMENTE alla radice (buco A)
 
 
@@ -71,7 +76,10 @@ def _enc(*parts) -> str:
 
 def to_minor(x) -> int:
     """Decimale -> unita' minori intere (2 dp, half-even). Aritmetica esatta, niente float."""
-    return int((Decimal(str(x)).quantize(Decimal("0.01")) * 100).to_integral_value())
+    try:
+        return int((written_number(x).quantize(Decimal("0.01")) * 100).to_integral_value())
+    except ArithmeticError:   # more than 26 digits before the point: it was decimal.InvalidOperation
+        raise ValueError(f"amount of more than 28 digits in minor units: {str(x)[:80]!r}") from None
 
 
 def canonical_record(rec: Dict) -> str:
@@ -99,10 +107,8 @@ def _outstanding(r: Dict) -> int:
 
 
 def _is_at_risk_30(r: Dict) -> bool:
-    try:
-        overdue = int(Decimal(str(r.get("days_overdue", "0"))))
-    except Exception:
-        overdue = 0
+    # unreadable: ValueError; up to 0.34.0 it counted as 0, not at risk. Whole days, as 0.34.0 and microfinance count them
+    overdue = int(written_number(r.get("days_overdue", "0")))
     status = str(r.get("status", "")).strip().lower()
     return overdue > 30 or status in ("renegotiated", "restructured", "rescheduled")
 

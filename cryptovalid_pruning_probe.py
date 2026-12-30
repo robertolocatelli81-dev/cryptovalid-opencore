@@ -70,7 +70,7 @@ def probe_retention(signature, rpcs=PROBE_RPCS, timeout=20):
         try:
             r = _rpc(url, "getTransaction",
                      [signature, {"encoding": "json", "commitment": "finalized",
-                                  "maxSupportedTransactionVersion": 0}], timeout)
+                                  "maxSupportedTransactionVersion": 1}], timeout)
             entry["reachable"] = True
             if r.get("result"):
                 entry["has_tx"] = True

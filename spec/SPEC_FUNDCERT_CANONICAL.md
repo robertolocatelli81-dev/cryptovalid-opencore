@@ -38,6 +38,11 @@ del calcolo è responsabilità del fund admin / dell'auditor, non dell'ancora.
    diventa `12750990` (`format(Decimal, 'f')` — **non** `str(to_integral_value())`, che preserva l'esponente:
    è il bug che rompe il determinismo, trovato su SPY reale). Le quantità frazionarie sono quantizzate a
    `QUANTITY_DP=6` decimali con arrotondamento **BANKERS (ROUND_HALF_EVEN)**, dichiarato.
+   Dal 2026-12-30 (0.35.0) un numero scritto da altri è letto solo se: il testo, tolte le virgole e gli spazi esterni, ha
+   al più 1000 caratteri, tutti ASCII e senza `_`; l'esponente è fra -1000 e 1000; con una parte frazionaria, le cifre
+   prima del punto sono al più 22. Ogni altro è `ValueError` (`written_number`, `EXPONENT_MAX`). Fino alla 0.34.0 un
+   esponente di 10^17 finiva in `MemoryError`, e l'esito di un esponente di 19 cifre o di un numero di più di 4300 cifre
+   dipendeva da come era costruito il Python (decimal in C o in Python).
 3. **identifier** normalizzato (upper, trim); **id_scheme** esplicito (CUSIP | SEDOL | ISIN | LEI | TICKER).
 4. **Ordine irrilevante.** Le posizioni sono ordinate per `(id_scheme, identifier)` — l'ordine di
    pubblicazione della fonte non entra nel digest.

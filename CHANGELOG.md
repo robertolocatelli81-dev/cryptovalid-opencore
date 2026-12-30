@@ -26,6 +26,28 @@ run by the same author, not by a third party.
   alone, and that signature does not cover them. `verify_note`, `cryptovalid-verify checkpoint` and `tiles` say `OK` as 0.34.0
   did, with the new member `extensions_unsigned: true` and a line on stderr; the outcome is `partial` (SPEC §16 rule 5).
   A relying party with witnesses, and `tlog-proof`, refuse such a checkpoint.
+- **Numbers written by somebody else** (`fundcert_canonical`, `microfinance`, `tx_evidence`, `committed_attestation`): an
+  exponent beyond 1000 is a `ValueError`, and so is a number of more than 1000 characters, or with `_` or a digit that is
+  not ASCII (`1_0` was 10). Up to 0.34.0 a quantity with an exponent of 10^17 (`1e100000000000000000`) ended in a
+  `MemoryError` and one of 10^9 asked for a text of 10^9 digits; an exponent of 19 digits was refused or read as 0, and a
+  number of more than 4300 digits was read or refused, depending on how Python had been built. A quantity with a fraction
+  and more than 22 digits before the point, and an amount of `committed_attestation` of more than 26, are a `ValueError`
+  (they were a `decimal.InvalidOperation`).
+- **`committed_attestation`**: a `days_overdue` that is not a number is a `ValueError`. Up to 0.34.0 it counted as 0, and the loan
+  as not at risk. **`microfinance.portfolio_at_risk`**: a `days_overdue` of `inf` or `1e999` counts as at risk, as every other
+  one that cannot be read; up to 0.34.0 it ended the whole portfolio with an `OverflowError`. Both count whole days, as before.
+- **Options that take an integer** take ASCII digits, 18 at most, with one `-` or none. Up to 0.34.0 `1_0` was 10, and " 1", `+1` and
+  the digits of other scripts were numbers. Options that take a number with decimals (`--age-days`, `--max-silence-h`,
+  `--alpha`, `--t`) take ASCII digits too, with a point and an exponent: `1_0` was 10.0.
+- **A number written with a digit that is not ASCII, and an escape `\u` without four hexadecimal digits,** are refused on
+  every Python by the two JSON readers of `verifier.py`: the one of a ledger line and `json_loads_bounded`, which the other
+  modules read JSON through. Up to 0.34.0 a Python 3.9 to 3.11 without the `_json` module in C (PyPy 3.10 is one) read
+  `1０5` as 105, `1.5６` as 1.56 and `"\u+041"`, `"\u 041"`, `"\u0_41"` and `"\u００４１"` as `"A"`, and said PASS for a
+  ledger with one of them, where CPython as it is distributed says FAIL. So do the JavaScript, Go and Java verifiers for
+  the integer, and JavaScript's `JSON.parse` for the fraction and the escapes (Go and Java were not run on those).
+  Measured on CPython 3.9 and 3.11 with `_json` taken away.
+- **Solana**: an anchor in a transaction of version 1 is read. Up to 0.34.0 the node was asked for version 0 at most and refused it.
+- **`verify_evidence`**: the ML-DSA-65 key of a profile has one base64 spelling; the unused bits of the last character must be 0.
 - A verifier that is given no ML-DSA key cannot see that a layer was taken off with its declaration: the outcome is `none`.
   Give the key, and the missing layer is a refusal.
 
@@ -39,7 +61,8 @@ run by the same author, not by a third party.
 - *A token was taken that names a certificate that is on no path* (0.27.0 to 0.34.0, a signing-certificate attribute that lists more
   than one): now `not_issued_by_pinned_tsa`. Only an authority the caller pinned can make one. A certificate named twice after
   the signer's is no longer a refusal by itself, and neither is an order of the certificates that `openssl ts -verify` does not follow.
-- The rule is one for the author's verifiers: rule 10 of omega-nucleo-comune, now 0.11.0 (commit `22a86ad`) in `cvo_nucleo/`.
+- The rule is one for the author's verifiers: rule 10 of omega-nucleo-comune 0.11.0; the copy in `cvo_nucleo/` is 0.11.1 (commit `0c018bd`), whose one change, to
+  `json_loads_strict`, is in a function this repository does not call: no answer changes by it.
 
 **The `ap2` extra needs ap2-evidence-pack 1.16.0 or later, below 2** (it was 1.6.0). `pip` keeps an installed version that is in
 the range, so a caller could stay on one with defects corrected since: security ones in 1.11.2, 1.11.3 and 1.15.1, and the
