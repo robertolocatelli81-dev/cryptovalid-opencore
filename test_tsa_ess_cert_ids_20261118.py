@@ -169,22 +169,20 @@ LISTS = {
 
 
 def expected(ids, is_mode, pin):
-    """SPEC v0.11 §11 step 7 for one attribute: (status, reason). ids: [(cert, wrong)] as LISTS; is_mode: None, "ok",
+    """SPEC v0.24 §11 step 7 for one attribute (until v0.23: a name on no path added nothing, a repeated one was refused): (status, reason). ids: [(cert, wrong)] as LISTS; is_mode: None, "ok",
     "first_bad", "later_bad" (the issuerSerial of the second ESSCertID wrong)"""
     refused = ("invalid", "not_issued_by_pinned_tsa")
-    if len(set(ids)) != len(ids):
-        return refused                                     # the same certificate listed twice (closed)
     if ids[0] != ("S", False) or is_mode == "first_bad":
         return refused                                     # the first ESSCertID is the signer's, or the token is refused
-    pool = {"S", "I", "R", pin}                            # the token's certificates and the pinned one
-    if is_mode == "later_bad" and ids[1][0] in pool:
-        return refused                                     # an issuerSerial that does not name the certificate it hashes
-    if pin == "X":
+    if is_mode == "later_bad" or pin == "X":
+        return refused                                     # an issuerSerial that names no certificate; no path at all
+    path, named = "SIR", {c for c, _ in ids[1:]}
+    if not named:
+        return ("verified", None)
+    if not named <= set(path[1:]) | {pin}:                 # X is on no path; the signer again only as the pinned one
         return refused
-    allowed = None if len(ids) == 1 else {c for c, _ in ids}
-    if pin == "R" and allowed is not None and "I" not in allowed:
-        return refused                                     # the path needs I, which the list leaves out
-    return ("verified", None)
+    top = max(path.index(c) for c in named | {pin})        # the path goes up to the last of the pin and the names
+    return ("verified", None) if set(path[1:top + 1]) <= named | {pin} else refused   # every issuer named, but the pin
 
 
 @NEEDS
@@ -266,7 +264,7 @@ class EssCertIdLists(unittest.TestCase):
                               + integer(issuer_serial_of(p.cert["I"])[1])))
         not_seq = der(0x04, hashlib.sha256(p.cert["I"]).digest())
         for sid in ("ias", "ski"):     # pinned I: the path S -> I needs no later ESSCertID, so only the shape refuses
-            ok = T.verify_token(p.token(sid, [("v2", [good, p.ess_id("X", "sha256", "ok")])]), DIGEST, "sha256",
+            ok = T.verify_token(p.token(sid, [("v2", [good, p.ess_id("I", "sha256", "ok")])]), DIGEST, "sha256",
                                 [pem(p.cert["I"])])
             self.assertEqual(ok["status"], "verified", ok)                 # control
             for later in (short, unknown_alg, two_names, not_seq):

@@ -29,6 +29,22 @@ run by the same author, not by a third party.
 - A verifier that is given no ML-DSA key cannot see that a layer was taken off with its declaration: the outcome is `none`.
   Give the key, and the missing layer is a refusal.
 
+**Time-stamp tokens: verdicts change, in both directions** (SPEC §11 steps 3 and 7).
+
+- *A valid token was refused.* 0.23.0 to 0.34.0 answered `malformed` to a token with an extension of the TSTInfo that writes
+  `critical` out as FALSE, the default value that DER leaves out. The qualified time stamps of Sectigo are so:
+  `sectigo_qualified.tsr` of `spec/vectors/rfc3161/` is refused by each tag from v0.23.0 to v0.34.0 (measured on 2026-12-29). It is now
+  `verified` with its certificate pinned, and its qualified statement is read.
+  An extension marked critical stays refused, qcStatements too.
+- *A token was taken that names a certificate that is on no path* (0.27.0 to 0.34.0, a signing-certificate attribute that lists more
+  than one): now `not_issued_by_pinned_tsa`. Only an authority the caller pinned can make one. A certificate named twice after
+  the signer's is no longer a refusal by itself, and neither is an order of the certificates that `openssl ts -verify` does not follow.
+- The rule is one for the author's verifiers: rule 10 of omega-nucleo-comune, now 0.11.0 (commit `22a86ad`) in `cvo_nucleo/`.
+
+**The `ap2` extra needs ap2-evidence-pack 1.16.0 or later, below 2** (it was 1.6.0). `pip` keeps an installed version that is in
+the range, so a caller could stay on one with defects corrected since: security ones in 1.11.2, 1.11.3 and 1.15.1, and the
+time-stamp verdicts of 1.16.0. The floor job of the CI installs 1.16.0 and runs every suite with it.
+
 **An ML-DSA signature beside the Ed25519 one** (SPEC §36), each only when a key for it is given; without one the output has
 the form of 0.34.0.
 

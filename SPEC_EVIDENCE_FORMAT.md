@@ -513,8 +513,10 @@ format 1.3, `sig_domain` /3 of an archive, tree head `cryptovalid_sth/2`, RFC 93
 for COSE and JWS) and names the post-quantum outcome of a verification (§37: `pq_outcome`, `--strict-pq` with exit 3, the
 migration of the default exit); it reads C2SP tlog-proofs (§38) and says when nothing verified covers the extension lines
 of a checkpoint (§16 rule 5). Every document written without an ML-DSA key is the one of v0.23, and a document of v0.23
-keeps its verdict and its exit, but for two that are now refused: a ledger entry whose `signature_pq` or `signer_pq` is
-present and null, empty or 0 (some verifiers already refused it), and a C2SP note with non-canonical base64 (§38 rule 5). A verifier of v0.23 refuses the new forms by name (`format_unsupported`,
+keeps its verdict and its exit, but for two forms that are now refused: a ledger entry whose `signature_pq` or `signer_pq` is
+present and null, empty or 0 (some verifiers already refused it), and a C2SP note with non-canonical base64 (§38 rule 5); and but
+for some time-stamp tokens, in both directions (§11 steps 3 and 7: `critical` written FALSE, the certificates
+the token names). A verifier of v0.23 refuses the new forms by name (`format_unsupported`,
 `..._signature_domain_mismatch`). The ledger format (§2–§5) and its vectors do not change.
 
 ## 7. Conformance (normative)
@@ -697,7 +699,8 @@ first that fails gives the outcome:
    order, `accuracy` (SEQUENCE), `ordering` (BOOLEAN, DER: 00 or FF), `nonce` (INTEGER of either sign, v0.12: RFC 3161
    §2.4.2 writes `nonce INTEGER OPTIONAL` and sets no sign), `tsa` ([0]), `extensions`
    ([1], Extensions of RFC 5280 §4.1); any other element, a repeated one or one out of order, and any extension marked
-   critical (none is understood here), is `tstinfo_unknown_element`. genTime is
+   critical is `tstinfo_unknown_element` (a choice of this format: no RFC asks it of a token). `critical` may be written with its DEFAULT value,
+   FALSE: DER leaves it out, and until v0.23 such a token was `malformed` (since v0.24 it is read). genTime is
    `YYYYMMDDhhmmss[.f+]Z` (RFC 3161 §2.4.2: UTC, no trailing zero in the fraction) and a real calendar time.
 4. **Hash algorithm, closed list.** sha256, sha384, sha512, sha3-256, sha3-384, sha3-512 (NIST OIDs
    2.16.840.1.101.3.4.2.{1,2,3,8,9,10}); any other (SHA-1 included) is `hash_algorithm_not_allowed`. hashedMessage MUST
@@ -744,7 +747,8 @@ first that fails gives the outcome:
      `tsa` field against the signer's name, chain to a pinned certificate (`-partial_chain`; the pinned certificates are
      also given as `-untrusted`), validity at genTime (`-attime`); it passes on exit 0 with `Verification: OK` on stdout.
    - **issuerAndSerialNumber, a signing-certificate attribute listing more than one ESSCertID** (v0.11, 2026-11-18): the
-     checks of the next form, (a) to (c), on the signer certificate of step 6. OpenSSL's `ts -verify` asks every
+     checks of the next form, (a) to (c), on the signer certificate of step 6, and then those of "What a good signature and
+     a good path do not say" (v0.24). OpenSSL's `ts -verify` asks every
      ESSCertID of the list to identify a certificate of the chain it built, the first at the signer's place and the others
      elsewhere in it (`OSSL_ESS_check_signing_certs` and its `find`, the same in the OpenSSL 3.0 branch and in master,
      read on 2026-11-18); RFC 2634 §5.4 and RFC 5035 §3 do not ask that (below). With a pinned CA below the last
@@ -784,25 +788,15 @@ first that fails gives the outcome:
      ESSCertID's `certHash` is the hash of the signer certificate, and its `issuerSerial` (SHOULD in the RFCs, not
      required here), when present, is exactly one directoryName equal (as above) to the certificate's issuer and a
      serial number equal to the certificate's (compared as integers); otherwise the token is refused (so is an empty
-     list). The RFCs do not
-     say how the later ESSCertIDs limit the path; this format's reading (v0.11): every ESSCertID, the later ones too, is
+     list). Every ESSCertID, the later ones too, is
      `{certHash, issuerSerial OPTIONAL}` (ESSCertIDv2 `{hashAlgorithm OPTIONAL, certHash, issuerSerial OPTIONAL}`, the
      algorithm one of SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-384, SHA3-512 with absent or NULL
-     parameters), `certHash` of that algorithm's length, `issuerSerial` of that same shape, and no two with the same
-     algorithm and `certHash` (the signer listed again, or any certificate listed twice: OpenSSL refuses the first case
-     too, "ess cert id wrong order"), else refused; a later
-     ESSCertID whose hash is the hash of a certificate of the token or a pinned one and whose `issuerSerial` does not
-     name that certificate is refused; with more than one ESSCertID, the certificates of the token that (c) may use to
-     build the path are the ones some later ESSCertID identifies by its hash (with both attributes listing more than one,
-     the ones both identify); the pinned certificates are the trust anchors the verifier chose and stay usable; a later
-     ESSCertID that identifies no certificate here (an attribute certificate, a certificate the token does not carry)
-     adds no certificate to the path and is not an error. With one ESSCertID the path is not limited. Until v0.11 this form
-     refused more than one ESSCertID ("not evaluated here"); OpenSSL also accepts a path through a certificate the list
-     leaves out (it asks the opposite inclusion), which this format refuses. (b) the TSTInfo `tsa` field, when present:
+     parameters), `certHash` of that algorithm's length, `issuerSerial` of that same shape, else refused. What the later
+     ones ask of the path is said below, "What a good signature and a good path do not say" (v0.24). (b) the TSTInfo `tsa` field, when present:
      a directoryName equal (as above) to the signer's subject, or one of the names of its subjectAltName (a
      directoryName compared as above, another name of the same type with the same bytes, as `GENERAL_NAME_cmp`); (c)
      openssl `verify -purpose timestampsign -partial_chain -attime <genTime> -CAfile <pinned> -no-CApath -no-CAstore
-     -untrusted <pinned and the token's certificates (a) allows>` over the signer certificate, exit 0: the extended key
+     -untrusted <pinned and the token's certificates>` over the signer certificate, exit 0: the extended key
      usage timeStamping (OpenSSL's purpose: present, critical, the only one), the chain to a pinned certificate and the
      validity at genTime, with the same OpenSSL chain building as `ts -verify`.
      Closed shapes (v0.10, measured on 2026-11-17 against the generative bench of omega-cra-evol's port of this step,
@@ -816,6 +810,20 @@ first that fails gives the outcome:
      no token was accepted by §11 for it). An openssl whose `verify` does not know an option this step gives (before
      OpenSSL 3.0, `-no-CAstore`: it answers "Unknown option") is a check not run here (`CheckNotRun`, exit 74), not a
      refusal: until this correction it was `not_issued_by_pinned_tsa`.
+
+   **What a good signature and a good path do not say (v0.24, 2026-12-29).** For both forms of `sid`, a token whose signature and
+   path passed must also hold rule 10 of omega-nucleo-comune 0.11.0 (`rfc3161.token_problem`, copied unmodified; its README
+   has the sources and the valid tokens it does not take): the first ESSCertID of each attribute names the signer; and, when
+   an attribute lists more than one, there is a valid path for which every issuer that is not a pinned certificate is named
+   (RFC 5035 §3; that a pinned one may be left out is a reading) and every certificate named is on that path (NOT in the
+   RFC: a choice of that core, and what OpenSSL 3 does). An attribute certificate is on no path. At most 8 ESSCertIDs after
+   the first. The paths are found by (c). A token that `ts -verify` or (a) to (c) refuse is `verified` when that core's own
+   check (`token_check`, rule 9, under the same pinned certificates and only with admitted keys) verifies it, unless a pin
+   is a `TRUSTED CERTIFICATE` block: `ts -verify` refuses some valid tokens by the order of their certificates. No answer from
+   it is a check not run (`CheckNotRun`), never a refusal. With a list of more than one ESSCertID two outcomes change: a
+   token that names a certificate that is on no path was `verified` from v0.11 to v0.23 (the name added nothing and was no
+   error) and is `not_issued_by_pinned_tsa`; one that names a certificate twice after the signer's was refused and can be
+   `verified`.
    Failure is `not_issued_by_pinned_tsa`. Without `tsa_certs` there is no anchor (step 8). In both forms, a pinned leaf
    (the TSA certificate itself) does not end the chain: OpenSSL continues it with the certificates the token carries and
    checks the CA above the leaf too (a CA expired at genTime, not a CA, or without keyCertSign makes the token refused),
@@ -853,8 +861,8 @@ first that fails gives the outcome:
    this list, neither refused nor reported: ripemd160WithRSA 1.3.36.3.3.1.2, which OpenSSL 3.0.22 and 4.1.0 accept in
    the signature of a TSA certificate (measured on 2026-12-10).
 
-   **The keys of the path (v0.21, 2026-12-23).** Rule 6 of omega-nucleo-comune 0.10.0 (v0.23; 0.9.1 in v0.22, 0.9.0 in v0.21; its
-   README, the copy in `cvo_nucleo/`, checked in CI against the signed tag v0.10.0), on the day of the check (UTC; a token's genTime is the
+   **The keys of the path (v0.21, 2026-12-23).** Rule 6 of omega-nucleo-comune 0.11.0 (v0.24; 0.10.0 in v0.23, 0.9.1 in v0.22, 0.9.0 in v0.21; its
+   README, the copy in `cvo_nucleo/`, checked in CI against the signed tag v0.11.0), on the day of the check (UTC; a token's genTime is the
    TSA's word, not a proof of existence of the token). Before any check of this step, the certificates of the token
    (`token_with_admitted_certificates`) and the pins (`admitted_certificates`) are read by the core, and openssl is given
    first only those whose key the core admits. When that check passes, the outcome is the one of this step, whatever
@@ -971,8 +979,8 @@ reason: the statement is the TSA's claim, the list is the check. Until v0.10 the
 a QTST service without it was `qualified`. Measured on 2026-11-17 on tokens requested that day
 (`spec/vectors/rfc3161/`): those of `tsa.belgium.be/connect`, `tsa.izenpe.com` and `tss.accv.es:8318/tsa` carry the
 statement as above; the one of `timestamp.sectigo.com/qualified` carries it in an Extension that writes `critical`
-FALSE, a DEFAULT value DER leaves out, so step 1 refuses that token as `malformed` (RFC 3161 §2.4.2: "The eContent
-SHALL be the DER-encoded value of TSTInfo"; a verdict this version does not change, and OpenSSL reads the token); the
+FALSE, a DEFAULT value DER leaves out, and until v0.23 that token was refused as `malformed` (RFC 3161 §2.4.2: "The eContent
+SHALL be the DER-encoded value of TSTInfo"); since v0.24 it is read, as OpenSSL reads it, and carries the statement; the
 tokens of 2026-11-13 (freetsa, DigiCert, Sectigo, GlobalSign) carry no statement. Whether those signers are granted QTST
 services is read from a trusted list the caller gives, not assumed here.
 
@@ -1713,7 +1721,7 @@ otherwise; a `drand-quicknet` value has one file and no predecessor, rule 16).
 4. **Certificate.** The caller pins one or more beacon certificates (each a PEM file of at most 64 KiB holding exactly
    one PEM block, a certificate, or DER; anything else is refused, `certificate_malformed`). The one whose SHA-512 over
    the DER equals `certificateId` is used; none is `certificate_mismatch`; its key MUST be RSA of at least 2048 bits
-   (`certificate_key_not_supported`), and admitted by rule 6 of omega-nucleo-comune 0.10.0 (`path_key_problem` on the
+   (`certificate_key_not_supported`), and admitted by rule 6 of omega-nucleo-comune 0.11.0 (`path_key_problem` on the
    certificate alone) on the UTC day of the check (v0.22): an RSA key that fails NIST SP 800-89 §5.3.3 tests 3 to 5 or
    has e = 1 (`rsa_key`), or outside the sizes of rule 6 on that day (`weak_key`: e outside 2^16 < e < 2^256, and from
    2029-01-01 fewer than 3000 bits) is `certificate_key_not_supported`, with the core's message (the conformance cases
@@ -2616,7 +2624,7 @@ maintainer, outside this repository.
      `xmldsig_algorithm`, `xmldsig_digest_mismatch`, `xmldsig_signing_certificate`, `xmldsig_untrusted_signer`,
      `xmldsig_certificate_not_valid`, `xmldsig_key_refused`, `xmldsig_signature_invalid`, `xmldsig_malformed`,
      `tl_next_update_passed`. `xmldsig_key_refused` (v0.22): the key of the signing certificate, valid at `at`, is
-     not admitted by rule 6 of omega-nucleo-comune 0.10.0 (`path_key_problem` on the certificate alone) on the UTC day
+     not admitted by rule 6 of omega-nucleo-comune 0.11.0 (`path_key_problem` on the certificate alone) on the UTC day
      of `at` (an RSA modulus that is a prime, a power or has a small factor, e = 1, a key outside the sizes of rule 6
      on that day, RSA of fewer than 3000 bits from 2029-01-01 included); decided before the signature. The instant the list is checked at (`at`,
      default now) is a timezone-aware datetime: another value is a `ValueError`.
@@ -3364,9 +3372,9 @@ written before the code.
    lie in the subgroup of order L (`[L]A` neutral); R (the first 32 bytes of the signature) MUST decode and MUST NOT be
    of small order. The reason is one of `key_not_decodable`, `small_order_key`, `mixed_order_key`, `r_not_decodable`,
    `small_order_r`, the first that applies in that order (the names of §22 rule 2 row 15). The code is
-   `ed25519_order.key_problem`, `r_problem` and `strict_problem` of omega-nucleo-comune 0.10.0 (the same as in 0.8.0,
+   `ed25519_order.key_problem`, `r_problem` and `strict_problem` of omega-nucleo-comune 0.11.0 (the same as in 0.8.0,
    0.9.0 and 0.9.1, which v0.20, v0.21 and v0.22 named), copied unmodified by its `nucleo_sync.py` into `cvo_nucleo/` (the version and the SHA-256 of
-   every file in `cvo_nucleo/NUCLEO_MANIFEST.json`, checked in CI against the signed tag v0.10.0); `ed25519_order.py` keeps the import
+   every file in `cvo_nucleo/NUCLEO_MANIFEST.json`, checked in CI against the signed tag v0.11.0); `ed25519_order.py` keeps the import
    name, and from v0.22 keeps the core's answer for each key of 32 octets for the process (the same answer, computed
    once for a key that signs many items of one input). Not constant time: keys and signatures are public values.
 2. **Where, and what the refusal says.** A refusal is the verification's own failure, with the reason in its text

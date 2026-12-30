@@ -173,12 +173,15 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
 
     def test_real_token_that_section_11_does_not_read_binds_as_before(self):
         # SPEC §10: without a pin a token §11 refuses is `tsa_not_checked`, the pack valid. Sectigo's qualified TSA
-        # (spec/vectors/rfc3161, real, 17/11/2026) writes a DEFAULT value in an Extension: not DER, bound on 0.29.1
+        # (spec/vectors/rfc3161, real, 17/11/2026) writes `critical` FALSE, refused by §11 until 0.34.0; here it is made TRUE, which
+        # §11 refuses (the signature no longer holds, and is not looked at here)
         vec = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spec", "vectors", "rfc3161")
         with open(os.path.join(vec, "data.txt"), "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
         with open(os.path.join(vec, "sectigo_qualified.tsr"), "rb") as f:
             tsr = f.read()
+        self.assertEqual(tsr.count(b"\x01\x01\x00\x04"), 1)
+        tsr = tsr.replace(b"\x01\x01\x00\x04", b"\x01\x01\xff\x04")
         v = _M._verify_rfc3161(base64.b64encode(tsr).decode(), digest)
         self.assertEqual((v["verified"], v["granted"], v["imprint_ok"], v["imprint_read"]), (True, True, True, True), v)
         v = _M._verify_rfc3161(base64.b64encode(tsr).decode(), hashlib.sha256(b"x").hexdigest())

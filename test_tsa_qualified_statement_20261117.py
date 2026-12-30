@@ -32,8 +32,8 @@ VEC = os.path.join(ROOT, "spec", "vectors", "rfc3161")
 OID_QC = "1.3.6.1.5.5.7.1.3"
 OID_QTST = "0.4.0.19422.1.1"
 OID_QCS_COMPLIANCE = "0.4.0.1862.1.1"   # ETSI EN 319 412-5 esi4-qcStatement-1: a statement of certificates, not of tokens
-REAL_QUALIFIED = ("bosa_qualified", "izenpe_qualified", "accv_qualified")
-REAL_NOT_DER = "sectigo_qualified"        # its qcStatements Extension writes critical FALSE: not DER, malformed (§11 step 1)
+REAL_QUALIFIED = ("bosa_qualified", "izenpe_qualified", "accv_qualified", "sectigo_qualified")
+# the Extension of sectigo_qualified writes the default critical FALSE: malformed from 0.23.0 to 0.34.0, read since 0.35.0
 REAL_WITHOUT = ("freetsa", "digicert", "sectigo", "globalsign")   # the vectors of 13/11/2026
 
 
@@ -108,10 +108,7 @@ class RealTokens(unittest.TestCase):
             self.assertIsNone(L.qualified_statement_problem(_read(f"{name}.tsr")), name)
         for name in REAL_WITHOUT:
             self.assertEqual(L.qualified_statement_problem(_read(f"{name}.tsr")), "qualified_statement_missing", name)
-        self.assertEqual(L.qualified_statement_problem(_read(f"{REAL_NOT_DER}.tsr")), "qualified_statement_malformed")
-        with self.assertRaises(T.TokenError) as e:
-            T.parse_token(_read(f"{REAL_NOT_DER}.tsr"))
-        self.assertEqual(e.exception.reason, "malformed")
+        self.assertIn(b"\x01\x01\x00\x04", _read("sectigo_qualified.tsr"))   # critical FALSE, written
 
     @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
     def test_qualification_of_real_tokens(self):
@@ -125,15 +122,11 @@ class RealTokens(unittest.TestCase):
             self.assertEqual(L.qualification(tok, {"ab" * 32}, {}), ("not_qualified", None), name)   # not listed
             v = T.verify_token(tok, digest, "sha256", [os.path.join(VEC, f"{name}.signer.pem")])
             self.assertEqual(v["status"], "verified", (name, v))   # the verdict of §11 does not depend on the statement
-        tok, signer = _read(f"{REAL_NOT_DER}.tsr"), _signer_sha256(f"{REAL_NOT_DER}.signer.pem")
-        self.assertEqual(L.qualification(tok, {signer}, {}, signer_sha256=signer), ("not_qualified", "qualified_statement_malformed"))
-        v = T.verify_token(tok, digest, "sha256", [os.path.join(VEC, f"{REAL_NOT_DER}.signer.pem")])
-        self.assertEqual((v["status"], v["reason"]), ("invalid", "malformed"), v)
 
     def test_manifest_lists_them(self):
         with open(os.path.join(VEC, "manifest.json"), encoding="utf-8") as f:
             files = {v["file"] for v in json.load(f)["vectors"]}
-        for name in REAL_QUALIFIED + (REAL_NOT_DER,):
+        for name in REAL_QUALIFIED:
             self.assertIn(f"{name}.tsr", files)
 
 

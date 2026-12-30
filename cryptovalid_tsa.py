@@ -31,10 +31,10 @@ import urllib.request
 
 import cryptovalid_net as _net
 
-try:   # 0.33.0 (SPEC v0.21 §11 step 7): rule 6 of omega-nucleo-comune (0.10.0 from 0.34.0), the unmodified copy in cvo_nucleo/
-    from cvo_nucleo import openssl as _nucleo
+try:   # 0.33.0 (SPEC v0.21 §11 step 7): rule 6 of omega-nucleo-comune (0.11.0 from 0.35.0, with rules 9 and 10), the unmodified copy in cvo_nucleo/
+    from cvo_nucleo import openssl as _nucleo, rfc3161 as _core
 except ImportError:   # python3 -m opencore.<module> from the parent directory
-    from opencore.cvo_nucleo import openssl as _nucleo
+    from opencore.cvo_nucleo import openssl as _nucleo, rfc3161 as _core
 
 # ── minimal DER ──
 def _der_len(n):
@@ -282,11 +282,12 @@ def parse_token(der: bytes) -> dict:
             _check(exts and all(et == 0x30 for et, _ in exts), "malformed", "extensions is not SEQUENCE SIZE (1..MAX) OF Extension")
             for _et, ev in exts:
                 e = _der_items(ev, "Extension")
-                _check(len(e) in (2, 3) and e[0][0] == 0x06 and e[-1][0] == 0x04 and (len(e) == 2 or e[1] == (0x01, b"\xff")),
-                       "malformed", "Extension is not {OID, critical TRUE (DER: absent when FALSE), OCTET STRING}")
-                if len(e) == 3:
-                    raise TokenError("tstinfo_unknown_element", f"critical extension {_der_oid(e[0][1], 'extnID')} not understood")
-                extensions.append((_der_oid(e[0][1], "extnID"), False, e[-1][1]))   # v0.10: read by the qualified statement
+                _check(len(e) in (2, 3) and e[0][0] == 0x06 and e[-1][0] == 0x04 and (len(e) == 2 or e[1] in ((0x01, b"\xff"), (0x01, b"\x00"))),
+                       "malformed", "Extension is not {OID, critical BOOLEAN DEFAULT FALSE, OCTET STRING}")
+                ext_oid, critical = _der_oid(e[0][1], "extnID"), len(e) == 3 and e[1][1] == b"\xff"
+                if critical:
+                    raise TokenError("tstinfo_unknown_element", f"critical extension {ext_oid} not understood")
+                extensions.append((ext_oid, critical, e[-1][1]))   # v0.10: read by the qualified statement
     mi = _der_items(tst[2][1], "messageImprint")
     _check(len(mi) == 2 and mi[0][0] == 0x30 and mi[1][0] == 0x04, "malformed", "messageImprint is not {alg, OCTET STRING}")
     alg = _der_items(mi[0][1], "hashAlgorithm")
@@ -560,7 +561,7 @@ def _token_certificates(token_der: bytes) -> list:
         return []
 
 
-# SPEC v0.21 §11 step 7, rule 6 of omega-nucleo-comune 0.10.0, a closed list: the one reason that leads to the second run
+# SPEC v0.21 §11 step 7, rule 6 of omega-nucleo-comune 0.11.0, a closed list: the one reason that leads to the second run
 # on the files as given, which tells whether the token was established only through such a key (then refused with
 # WEAK_NOTE); every other reason (`not_read`, `eddsa_point`, `rsa_key`, one a later core adds, and the pins' "not a file
 # of certificates alone") is the answer
@@ -908,8 +909,6 @@ def _ess_cert_ids(o: str, certs: bytes):
                     and names[0][0] == 0xA4):
                 return f"ESSCertID {n}: issuerSerial is not {{one directoryName, serialNumber}}"
             isr = (names[0][1], int.from_bytes(iss[1][1], "big", signed=True))
-        if any(alg == a and cid[0][1] == h for a, h, _ in out):   # closed: an identifier listed twice is refused
-            return f"ESSCertID {n}: the same certificate hash as an earlier ESSCertID"
         out.append((alg, cid[0][1], isr))
     return out
 
@@ -925,9 +924,8 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
     """SPEC §11 step 7, the checks made one by one (a signer named by subjectKeyIdentifier, and since v0.11 any signer
     whose signing-certificate attribute lists more than one ESSCertID): None when the token is established under the
     pinned certificates, else why not. (a) ESS signing-certificate attribute(s): the first ESSCertID identifies the signer
-    certificate, the ones after it limit the certificates of the path; (b) the `tsa` field; (c) openssl verify with the
-    timestampsign purpose, the chain to a pinned certificate (through the certificates (a) allows) and the validity at
-    genTime."""
+    certificate (the ones after it are the core's question, `_core_problem`); (b) the `tsa` field; (c) openssl verify with
+    the timestampsign purpose, the chain to a pinned certificate and the validity at genTime."""
     import hashlib
     try:
         ci = _der_items(_der_one(token_der, "ContentInfo", 0x30), "ContentInfo")
@@ -957,9 +955,6 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
         found = [o for o in (OID_SIGNING_CERTIFICATE, OID_SIGNING_CERTIFICATE_V2) if o in attrs]
         if not found:
             return "no signingCertificate or signingCertificateV2 attribute (ESS)"
-        token_certs = _token_certificates(token_der)
-        pool = token_certs + _pem_ders(pins_pem)
-        allowed = None                                  # None: no attribute limits the path (one ESSCertID each)
         for o in found:
             vals = attrs[o]
             if len(vals) != 1 or len(_der_items(vals[0], "attrValues")) != 1:
@@ -975,15 +970,6 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
                 return "ESS certHash is not the hash of the signer certificate"
             if isr is not None and not _ess_names(isr, signer_der):
                 return "ESS issuerSerial does not name the signer certificate's issuer and serial number"
-            if len(ids) > 1:                            # the ones after it "limit the set of certificates" (SPEC v0.11)
-                ok = {signer_der}
-                for n, (alg, h, isr) in enumerate(ids[1:], 2):
-                    for c in pool:
-                        if hashlib.new(alg, c).digest() == h:
-                            if isr is not None and not _ess_names(isr, c):
-                                return f"ESSCertID {n}: issuerSerial does not name the certificate whose hash it carries"
-                            ok.add(c)
-                allowed = ok if allowed is None else allowed & ok
     # (b) the tsa field
         tsa = [v for tag, v in tst[5:] if tag == 0xA0]
         if tsa:   # ts_check_signer_name: the subject (a directoryName), then each name of the subjectAltName
@@ -993,11 +979,15 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
                 return "the TSTInfo tsa field names neither the signer's subject nor one of its subjectAltName"
     except (TokenError, IndexError, ValueError) as e:
         return f"signer certificate or attributes not read: {e}"[:160]
-    # (c) chain, purpose, validity at genTime: the OpenSSL chain building of ts -verify
+    return _path_problem(signer_der, pins_pem, _token_certificates(token_der), at, tmp)
+
+
+def _path_problem(signer_der: bytes, pins_pem: bytes, below, at: int, tmp: str):
+    """SPEC §11 step 7 (c): chain, purpose, validity at genTime: the OpenSSL chain building of ts -verify"""
     sp, cp, up = (os.path.join(tmp, n) for n in ("ski_signer.pem", "ski_pinned.pem", "ski_untrusted.pem"))
     _tmp_write(sp, _pem(signer_der))
     _tmp_write(cp, pins_pem)
-    _tmp_write(up, pins_pem + b"".join(_pem(c) for c in token_certs if allowed is None or c in allowed))
+    _tmp_write(up, pins_pem + b"".join(_pem(c) for c in below))
     p = _run_openssl(["openssl", "verify", "-purpose", "timestampsign", "-partial_chain", "-attime", str(at),
                       "-CAfile", cp, "-no-CApath", "-no-CAstore", "-untrusted", up, sp], capture_output=True, timeout=30)
     if _crashed(p.returncode):
@@ -1006,6 +996,40 @@ def _key_id_anchor(token_der: bytes, signer_der: bytes, pins_pem: bytes, at: int
         return _last_line(p.stderr or p.stdout, "openssl verify refused the signer certificate")
     return None
 
+
+
+_CORE = {"not_read": "a member of the token is not in the form of RFC 3161",
+         "gen_time": "genTime is not in the form of RFC 3161 §2.4.2",
+         "critical_extension": "the token has a critical extension that is not known",
+         "named_certificate": "the certificates the token names are not its signer and the path up from it"}
+
+
+def _core_problem(token_der: bytes, signer_der: bytes, pins: bytes, signer: str, at: int, tmp: str):
+    """SPEC v0.24 §11 step 7, rule 10 of omega-nucleo-comune, for a token whose signature and path passed: what neither says
+    of it, or None. The paths are found here, by (c)"""
+    given = os.path.join(tmp, "core_pins.pem")
+    _tmp_write(given, pins)
+    p = _run_openssl(["openssl", "crl2pkcs7", "-nocrl", "-certfile", given, "-outform", "DER"], capture_output=True, timeout=30)
+    if _crashed(p.returncode):
+        raise _not_run("cannot run openssl here", OSError(_crash_text(p.returncode)))
+    # as openssl reads the file, a TRUSTED CERTIFICATE block too
+    anchors = _token_certificates(p.stdout) if p.returncode == 0 and p.stdout else []
+
+    def stands(tops, below) -> bool:
+        return any(_path_problem(signer_der, some, below, at, tmp) is None
+                   for some in _pin_sets(b"".join(_pem(c) for c in tops), signer))
+    why = _core.token_problem(token_der, signer_der, anchors, _token_certificates(token_der), stands)
+    return None if why is None else _CORE[why]
+
+
+def _core_verifies(t: dict, token: bytes, pins: bytes, at: int) -> bool:
+    """SPEC v0.24 §11 step 7, rule 9 of omega-nucleo-comune, for a token refused so far: `openssl ts -verify` does not read every
+    valid token. CheckNotRun when the core has no answer"""
+    got, why = _core.token_check(pins, env=dict(os.environ), timeout=30)(
+        token, t["hash_algorithm"].replace("-", "_"), t["hashed_message"], at)
+    if why == "not_run":
+        raise _not_run("cannot run openssl here", OSError("no answer to the check of the common core"))
+    return got == _core.VERIFIED
 
 
 SHA1_SIGNATURE_OIDS = {"1.2.840.113549.1.1.5", "1.3.14.3.2.29", "1.2.840.10045.4.1", "1.2.840.10040.4.3", "1.3.14.3.2.27"}
@@ -1184,7 +1208,7 @@ def verify_token(token_der: bytes, digest: bytes, hash_alg: str = None, tsa_cert
         return out
     d = _openssl_tmpdir()
     try:
-        # SPEC v0.21 §11 step 7 (rule 6 of omega-nucleo-comune 0.10.0): openssl is given first only the certificates whose
+        # SPEC v0.21 §11 step 7 (rule 6 of omega-nucleo-comune 0.11.0): openssl is given first only the certificates whose
         # key is admitted, of the token and of the pins, so a path it builds holds none of the others; a certificate
         # refused off the path changes nothing. When that check is refused and something was left out, the reasons decide:
         # each in SECOND_RUN, the check runs again on the files as given, and passing there is WEAK_NOTE (ETSI EN 319 102-1
@@ -1275,10 +1299,12 @@ def _chain(t: dict, token: bytes, pins: bytes, signer: str, at: int, d: str):
             break
         first = first or why
     else:
-        return first, None
+        # the core refuses a link signed with MD5 or SHA-1 itself
+        return (None, _token_signer(token, pins)[1]) if _core_verifies(t, token, pins, at) else (first, None)
     if signer_der is None:
         state6, signer_der, _why = _token_signer(token, pins)
-    why = "signer certificate not read again" if signer_der is None else _broken_link(signer_der, pins, token, d)
+    why = "signer certificate not read again" if signer_der is None else _broken_link(signer_der, pins, token, d) \
+        or _core_problem(token, signer_der, pins, signer, at, d)
     return (None, signer_der) if why is None else (why, None)
 
 

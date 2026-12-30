@@ -105,7 +105,8 @@ class ClosedShapes(unittest.TestCase):
 
     def test_every_change_of_an_attribute_is_refused(self):
         """the bench of omega-cra-evol: the step never raises; every change inside the ESS attribute, and every signed
-        attribute retagged or given a stranger, is refused (dropping the ESSCertIDv2's OPTIONAL issuerSerial excepted)"""
+        attribute retagged or given a stranger, is refused. Two are not changes of the meaning: the ESSCertIDv2 without its OPTIONAL issuerSerial, and the same
+        ESSCertIDv2 twice (rule 10 of omega-nucleo-comune: each certificate named has to be on the path, and the signer is)"""
         base = K.tree(self.ski)
         si = K.signer_info(base)
         attrs_path = (1, 0, len(base[1][1][1][0][1]) - 1, 0, 3)
@@ -117,7 +118,8 @@ class ClosedShapes(unittest.TestCase):
             why = self.anchor(tok)
             self.assertTrue(why is None or isinstance(why, str), (path, how, why))
             n += 1
-            in_ess = path[:len(ess_path)] == ess_path and (path, how) != (ess_path + (1, 0, 0, 0, 1), "drop")
+            in_ess = path[:len(ess_path)] == ess_path and (path, how) not in (
+                (ess_path + (1, 0, 0, 0, 1), "drop"), (ess_path + (1, 0, 0, 0), "dup"))
             attr_shape = path[:len(attrs_path)] == attrs_path and len(path) == len(attrs_path) + 1 and how in ("retag", "stranger")
             if (in_ess or attr_shape) and why is None:
                 accepted.append((path[len(attrs_path):], how))

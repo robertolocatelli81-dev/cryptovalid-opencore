@@ -169,9 +169,11 @@ class HandBuiltTokens(unittest.TestCase):
         crit = tlv(0xA1, seq(oid("1.2.3.4.99"), b"\x01\x01\xff", tlv(0x04, NULL)))
         tok = self.token(self.k, self.c, self.tstinfo(crit))
         self.assertEqual(self.outcome(tok, self.pin), ("invalid", "tstinfo_unknown_element"))
-        false_explicit = tlv(0xA1, seq(oid("1.2.3.4.99"), b"\x01\x01\x00", tlv(0x04, NULL)))   # DEFAULT FALSE written: not DER
-        self.assertEqual(self.outcome(self.token(self.k, self.c, self.tstinfo(false_explicit)), self.pin),
-                         ("invalid", "malformed"))
+        false_explicit = tlv(0xA1, seq(oid("1.2.3.4.99"), b"\x01\x01\x00", tlv(0x04, NULL)))   # DEFAULT FALSE written: malformed until 0.34.0
+        self.assertEqual(self.outcome(self.token(self.k, self.c, self.tstinfo(false_explicit)), self.pin), ("verified", None))
+        for member in (b"\x01\x01\x01", b"\x01\x00", b"\x02\x01\xff", b"\x01\x01\x00" * 2):   # not DEFAULT FALSE, nor TRUE
+            bad = self.tstinfo(tlv(0xA1, seq(oid("1.2.3.4.99"), member, tlv(0x04, NULL))))
+            self.assertEqual(self.outcome(self.token(self.k, self.c, bad), self.pin), ("invalid", "malformed"), member)
         self.assertEqual(self.outcome(self.token(self.k, self.c, self.tstinfo(tlv(0xA1, b""))), self.pin),
                          ("invalid", "malformed"))
 
