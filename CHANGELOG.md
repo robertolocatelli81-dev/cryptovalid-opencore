@@ -7,7 +7,7 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag (0.33.1 was never tagged: its date is that of its text). Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
-## 0.35.0 (unreleased): an ML-DSA signature beside every Ed25519 one, and a post-quantum layer that was not checked is said (SPEC v0.24)
+## 0.35.0 (2026-12-31): an ML-DSA signature beside every Ed25519 one, and a post-quantum layer that was not checked is said (SPEC v0.24)
 
 **What a caller must know.**
 
