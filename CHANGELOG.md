@@ -61,7 +61,7 @@ run by the same author, not by a third party.
 - *A token was taken that names a certificate that is on no path* (0.27.0 to 0.34.0, a signing-certificate attribute that lists more
   than one): now `not_issued_by_pinned_tsa`. Only an authority the caller pinned can make one. A certificate named twice after
   the signer's is no longer a refusal by itself, and neither is an order of the certificates that `openssl ts -verify` does not follow.
-- The rule is one for the author's verifiers: rule 10 of omega-nucleo-comune 0.11.0; the copy in `cvo_nucleo/` is 0.11.1 (commit `0c018bd`), whose one change, to
+- The rule is one for the author's verifiers: rule 10 of omega-nucleo-comune 0.11.0; the copy in `cvo_nucleo/` is 0.11.1 (commit `0eb237f`), whose one change, to
   `json_loads_strict`, is in a function this repository does not call: no answer changes by it.
 
 **The `ap2` extra needs ap2-evidence-pack 1.16.0 or later, below 2** (it was 1.6.0). `pip` keeps an installed version that is in
