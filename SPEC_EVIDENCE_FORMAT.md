@@ -3271,8 +3271,20 @@ review of 0.29.0 for this one class.
    (32 bytes or more) is replaced by a fixed text. `/` is a digit of standard base64 and the separator of a path: a run
    with `/` in it is kept when the folder it names exists, and replaced otherwise. A key given in the place of the path
    of its file, or of the selector of a signing backend, is refused without repeating it. The error for another path
-   that names no file (a ledger, a statement) still names the path as given. An argument of a command line is visible
-   to other processes of the machine whatever the command does with it.
+   that names no file (a ledger, a statement) names the path as given, unless it has the form of a private key.
+   Since 0.35.1 a command in Python that is given an argument of that form, where it takes none as public, stops before it reads or
+   writes anything: exit 2, and no piece of 20 characters or more of the argument in the error. It does not cut it out of an outcome: a seed and a digest
+   have the same form, and an outcome without a digest it computed is a wrong outcome. `cvverify` and `cvappend` in Go (standard error, and
+   `tip_path`) and `CvVerify.java` (`tip_path`) put the same fixed text in the place of the argument and keep their exit code.
+   The forms: from `-----BEGIN` to the END line, with its line breaks or (Python) as separate arguments; 43 or more hexadecimal digits in
+   groups divided by white space, or 32 or more pairs divided by `:`, `,` or white space; 43 or more hexadecimal or base64 digits, alone, inside other text (a
+   JWK) or in lines of one length. Not of that form: a run that a `.` precedes, or that a `.` and an extension follow (the
+   name of a file); a path that exists, or whose folder does (`./NAME`); a run with `/` whose letters are all of one case; in Python, a run
+   whose letters are all of one case and that has not 43 hexadecimal digits. A value without white space that the command takes as public (a public
+   key, a digest, an identifier, a name, a pattern, a URL, the selector of a backend) and a JSON value of `--proof` and `--deployment` are
+   taken as such, also when a seed was typed there. Not covered: base64 without its BEGIN line given as separate arguments; the bytes
+   `cryptovalid_worm get` returns.
+   An argument of a command line is visible to other processes of the machine whatever the command does with it.
 6. **What is signed is not the key.** `cryptovalid_scitt sign` refuses an attached statement that contains the key it is
    to be signed with (32 bytes, or their hexadecimal digits); `cryptovalid_jws sign` refuses a private key as an `x5c`
    certificate. Otherwise `scitt sign` and `cryptovalid_worm put` take any bytes, by contract: another secret given to them

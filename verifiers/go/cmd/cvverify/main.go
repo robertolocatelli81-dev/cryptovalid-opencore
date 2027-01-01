@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	cv "github.com/robertolocatelli81-dev/cryptovalid-opencore/verifiers/go"
+	"github.com/robertolocatelli81-dev/cryptovalid-opencore/verifiers/go/internal/noecho"
 )
 
 // onceString: a value flag given twice is a usage error, exit 2 (flag keeps the last value, so the first expectation would be
@@ -57,8 +58,9 @@ func main() {
 	rcp := flag.Bool("require-composite", false, "FAIL unless every entry carries a valid composite signature by -composite-pubkey")
 	strictPQ := flag.Bool("strict-pq", false, "exit 3 when the checks hold but the post-quantum outcome is not protected: a layer not checked under a trusted key, or none (SPEC §37)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: cvverify [-tip f] [-trusted-pubkey hex] [-require-tip] [-tip-not-before iso] [-expect-ledger-id hex] [-strict-pq] <ledger.jsonl>")
+		fmt.Fprintln(noecho.Stderr, "usage: cvverify [-tip f] [-trusted-pubkey hex] [-require-tip] [-tip-not-before iso] [-expect-ledger-id hex] [-strict-pq] <ledger.jsonl>")
 	}
+	flag.CommandLine.SetOutput(noecho.Stderr) // the errors of package flag repeat the argument (SPEC §32 rule 5)
 	flag.Parse()
 	if flag.NArg() != 1 {
 		flag.Usage()
@@ -66,39 +68,39 @@ func main() {
 	}
 	flag.Visit(func(f *flag.Flag) { // a value flag given with "" (or a flag as its value) would silently mean "not given": usage error (21/09/2026, one grammar in the four)
 		if v := f.Value.String(); v == "" || strings.HasPrefix(v, "-") { // boolean flags print "true": never caught here
-			fmt.Fprintf(os.Stderr, "usage: -%s needs a value (got %q)\n", f.Name, v)
+			fmt.Fprintf(noecho.Stderr, "usage: -%s needs a value (got %q)\n", f.Name, v)
 			os.Exit(2)
 		}
 	})
 	if *lid != "" && !cv.ValidLedgerID(*lid) { // SPEC v0.9 §17: a value that can match no ledger is a usage error
-		fmt.Fprintf(os.Stderr, "usage: -expect-ledger-id needs 64 lowercase hex characters, the self_hash of entry 0 (the value given is not repeated)\n")
+		fmt.Fprintf(noecho.Stderr, "usage: -expect-ledger-id needs 64 lowercase hex characters, the self_hash of entry 0 (the value given is not repeated)\n")
 		os.Exit(2)
 	}
 	// a Windows named pipe is not looked at before it is opened: os.Stat opens it, which takes one of its instances
 	pipe := runtime.GOOS == "windows" && isPipeName(flag.Arg(0))
 	if !pipe {
 		if _, err := os.Stat(flag.Arg(0)); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(noecho.Stderr, err)
 			os.Exit(2)
 		}
 	}
 	v := cv.VerifyLedgerFullComposite(flag.Arg(0), *tip, *pk, *pq, *epk, *epq, *rpq, *req, *nb, *lid, *ecp, *rcp)
 	if pipe && len(v.Failures) == 1 && strings.HasPrefix(v.Failures[0], "open: ") { // absent, as os.Stat says of a file
-		fmt.Fprintln(os.Stderr, v.Failures[0])
+		fmt.Fprintln(noecho.Stderr, v.Failures[0])
 		os.Exit(2)
 	}
 	out, _ := json.MarshalIndent(v, "", " ")
 	// 0.20.3: fmt.Println's error was dropped, so a full disk exited with the verdict's code and no receipt. os.Stdout is
 	// unbuffered: Write returning nil means every byte was taken.
-	if _, err := os.Stdout.Write(append(out, '\n')); err != nil {
-		fmt.Fprintf(os.Stderr, "receipt not written: %v\n", err)
+	if _, err := os.Stdout.WriteString(noecho.Hide(string(out), *tip) + "\n"); err != nil {
+		fmt.Fprintf(noecho.Stderr, "receipt not written: %v\n", err)
 		os.Exit(74) // sysexits EX_IOERR
 	}
 	if v.PQOutcome == "not_checked" { // SPEC §37 rules 2 to 4
-		fmt.Fprintln(os.Stderr, "warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, SPEC 37); give the key, or -strict-pq to exit 3")
+		fmt.Fprintln(noecho.Stderr, "warning: post-quantum layer not checked: no trusted ML-DSA key verified it here (pq_outcome not_checked, SPEC 37); give the key, or -strict-pq to exit 3")
 	}
 	if v.Verdict == "PASS" && *strictPQ && v.PQOutcome != "protected" {
-		fmt.Fprintln(os.Stderr, "-strict-pq: the checks hold and the post-quantum outcome is not protected: exit 3")
+		fmt.Fprintln(noecho.Stderr, "-strict-pq: the checks hold and the post-quantum outcome is not protected: exit 3")
 		os.Exit(3)
 	}
 	if v.Verdict == "PASS" {

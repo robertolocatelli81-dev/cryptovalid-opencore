@@ -7,6 +7,25 @@ one level down), under the release that shipped them. Dates in the moved heading
 next to each version is the date of its git tag (0.33.1 was never tagged: its date is that of its text). Where these sections call a review or a red-team "independent", it was
 run by the same author, not by a third party.
 
+## 0.35.1 (2027-01-01): a private key given on the command line by mistake is not repeated
+
+- **Security.** A private key typed, or expanded by the shell from its file, in the place of the name of a file, of a value or of a subcommand
+  was repeated whole or in part on stdout, on stderr and in the `--out` receipt of `verifier.py` (the `path` of FILE_NOT_FOUND, `invalid choice`
+  of argparse), and so could stay in a log or in a receipt given to others. In the Python commands from 0.9.0, the first tagged release, to
+  0.35.0, and in the Go and Java verifiers; not in the JavaScript, Rust and Swift ones. §32 of the SPEC promises that no key comes out, and its rule 5 excepted
+  the path that names no file. No signature and no verdict was affected. If it happened with a real key, treat that key as disclosed and
+  replace it.
+- **What a caller must know: exit 2.** A Python command that finds an argument with the form of a private key (a PEM, or 43 or more hexadecimal
+  or base64 digits) where it takes none as public stops before it reads or writes anything: exit 2, one line, the argument not repeated.
+  Until 0.35.0 such a name of a ledger that is not there was FILE_NOT_FOUND, exit 1, and such a name of an output was written. A path that exists, or
+  whose folder exists, is read and written as before: for a new file with a name of 64 hexadecimal digits write `./` before it.
+- **An outcome is never cut.** A public key, a digest, a key id, a pattern of `cryptovalid_monitor --match` or the selector of a
+  signing backend stays in it as given. `cvverify`, `cvappend` and `CvVerify.java` replace such an argument by `<long value, not repeated>`, with the
+  same exit code as before.
+- **Limits.** A seed typed where a public value of the same form goes is taken as that value. Not recognised: a key without its BEGIN line that the shell
+  split into arguments, a run with a `.` beside it (the name of a file), a path with a `/` and letters of one case only. An argument is
+  visible to other processes of the machine whatever the command does with it.
+
 ## 0.35.0 (2026-12-31): an ML-DSA signature beside every Ed25519 one, and a post-quantum layer that was not checked is said (SPEC v0.24)
 
 **What a caller must know.**

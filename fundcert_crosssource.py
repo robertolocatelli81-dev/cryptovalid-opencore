@@ -48,7 +48,7 @@ def _load(path: str, kind: str):
         return parse_nport_xml(read_text_regular(path))   # SPEC §5 step 0: opened once without blocking
     if kind == "csv":
         return parse_holdings_csv(read_text_regular(path))
-    raise SystemExit(f"unknown type: {kind} (use ssga-xlsx | csv | nport-xml)")
+    raise SystemExit("unknown type (use ssga-xlsx | csv | nport-xml)")   # not repeated: SPEC §32 rule 5
 
 
 try:   # 0.20.3: the one writer of every command (verifier.py): an outcome is written whole, or exit 74

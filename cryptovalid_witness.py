@@ -792,7 +792,7 @@ def main(argv=None) -> int:
     ap = Parser(description="witness for C2SP checkpoints of cryptovalid ledgers")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cosign"); c.add_argument("note"); c.add_argument("--state", required=True); c.add_argument("--log-vkey", required=True)
-    c.add_argument("--name", required=True); c.add_argument("--key", required=True); c.add_argument("--proof", type=nonempty, help="JSON list of base64 hashes")
+    c.add_argument("--name", required=True); c.add_argument("--key", required=True); c.add_argument("--proof", type=nonempty, help="JSON list of base64 hashes").public = r"\s*\[.*"
     c.add_argument("--pq-key", type=nonempty, help="FILE holding the 32-byte hex seed of an ML-DSA-44 cosigner key (a path, as --key: never the seed itself on the command line): adds a type-0x06 line beside the Ed25519 one")
     c.add_argument("--out", required=True)
     w = sub.add_parser("verify"); w.add_argument("note"); w.add_argument("--log-vkey", required=True); w.add_argument("--witness-vkey", action="append", default=[])

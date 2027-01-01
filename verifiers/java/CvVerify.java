@@ -484,6 +484,23 @@ public class CvVerify {
     // a value flag given twice: usage (the first value would be dropped: SPEC v0.9 \u00a717, NEMESIS 16/11/2026)
     static String once(String current, String[] args, int k) { if (!current.isEmpty()) usage(); return val(args, k); }
     static String val(String[] args, int k) { if (k >= args.length || args[k].isEmpty() || args[k].startsWith("-")) usage(); return args[k]; }
+    /** SPEC \u00a732 rule 5: a private key typed in the place of the tip's file is not repeated (a PEM starts with "-": usage). The shapes of verifier.py. */
+    static final java.util.regex.Pattern KEY = java.util.regex.Pattern.compile("-----BEGIN|(?<![0-9A-Za-z])(?:0x)?[0-9A-Fa-f]{2}(?:[:,\\s]+(?:0x)?[0-9A-Fa-f]{2}){31}"
+        + "|(?<![A-Za-z0-9+/=_.-])[A-Za-z0-9+/=_-]{43,}(?!\\.?[A-Za-z0-9+/=_-])");   // a PEM, openssl pkey -text, a run (also in a JWK)
+    static String hide(String arg) {
+        try {
+            Path dir = Path.of(arg).getParent();
+            if (Files.exists(Path.of(arg)) || (dir != null && dir.getNameCount() > 0 && Files.isDirectory(dir))) return arg;
+        } catch (java.nio.file.InvalidPathException e) { }   // Windows: a line feed or ":" is in no name, and the exception holds the argument
+        String hidden = "<long value, not repeated>";
+        java.util.regex.Matcher m = KEY.matcher(arg);
+        while (m.find()) if (!onePath(m.group())) return hidden;
+        String[] f = arg.trim().split("\\s+"); String all = String.join("", f);
+        if (!all.matches("[0-9A-Za-z+/=_-]{43,}") || f.length < 2 || onePath(all)) return arg;
+        if (!all.matches("[0-9A-Fa-f]+")) for (int k = 1; k < f.length; k++) if (f[k].length() > f[0].length() || (k < f.length - 1 && f[k].length() < f[0].length())) return arg;
+        return hidden;
+    }
+    static boolean onePath(String s) { return s.contains("/") && (s.equals(s.toLowerCase(Locale.ROOT)) || s.equals(s.toUpperCase(Locale.ROOT))); }
     static void usage() { System.err.println("usage: java CvVerify.java <ledger.jsonl> [-tip F] [-trusted-pubkey HEX] [-trusted-pq-pubkey B64] [-require-tip] [-tip-not-before ISO] [-expect-ledger-id HEX] [-pubkey HEX] [-pq-pubkey B64] [-require-pq] [-composite-pubkey B64 [-require-composite]] [-strict-pq]"); System.exit(2); }
 
     /** SPEC v0.24 \u00a737 rule 1: pq_outcome over the layers of the entries and of the tip, on every return of verify0 that read the file. */
@@ -615,7 +632,7 @@ public class CvVerify {
         } else {
             Map<String, Object> tc = new LinkedHashMap<>(); tc.put("ok", false); tc.put("checked", false);
             if (tpk.isEmpty()) {
-                tc.put("why", "tip_untrusted: a signed tip is present but no trusted log key was given (-trusted-pubkey); the tail limit applies in full"); tc.put("trusted", false); tc.put("tip_path", tipPath); tc.put("pq_protected", null);
+                tc.put("why", "tip_untrusted: a signed tip is present but no trusted log key was given (-trusted-pubkey); the tail limit applies in full"); tc.put("trusted", false); tc.put("tip_path", hide(tipPath)); tc.put("pq_protected", null);
                 if (reqTip) { v.put("verdict", "FAIL"); failures.add("entry " + i + ": " + tc.get("why")); }
             } else {
                 tc = checkTip(tipPath, i, first.isEmpty() ? GENESIS : first, i == 0 ? GENESIS : prev, tpk, tpq, nb, lid);
@@ -791,7 +808,7 @@ public class CvVerify {
     }
 
     static Map<String, Object> checkTip(String path, int entries, String first, String last, String tpk, String tpq, String nb, String lid) {
-        Map<String, Object> tc = new LinkedHashMap<>(); tc.put("ok", false); tc.put("checked", true); tc.put("trusted", false); tc.put("tip_path", path); tc.put("pq_protected", false);
+        Map<String, Object> tc = new LinkedHashMap<>(); tc.put("ok", false); tc.put("checked", true); tc.put("trusted", false); tc.put("tip_path", hide(path)); tc.put("pq_protected", false);
         // SPEC \u00a722 rule 2: the table of the reasons of a tip, rows 1-15 in order, the same words as Python, JS and Go
         byte[] rawTip;
         try { rawTip = readTipFile(Path.of(path)); }   // row 1: a regular file of at most MAX_INPUT_BYTES, as Python's read_regular

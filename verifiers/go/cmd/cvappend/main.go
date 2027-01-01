@@ -18,6 +18,7 @@ import (
 	"time"
 
 	cv "github.com/robertolocatelli81-dev/cryptovalid-opencore/verifiers/go"
+	"github.com/robertolocatelli81-dev/cryptovalid-opencore/verifiers/go/internal/noecho"
 )
 
 // onceString: a value flag given twice is a usage error, exit 2 (flag keeps the last value, so the tip was signed with the
@@ -47,8 +48,9 @@ func main() {
 	tipkey := onceString("tipkey", "Ed25519 seed (hex file): sign the chain tip after the append")
 	pqTipkey := onceString("pq-tipkey", "ML-DSA-65 key (file of signer.py keygen --pq): sign the tip with it too (needs -tipkey)")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: cvappend [-tipkey seed.hex [-pq-tipkey key.pq]] <ledger.jsonl> [RFC3339-ts] < data.json")
+		fmt.Fprintln(noecho.Stderr, "usage: cvappend [-tipkey seed.hex [-pq-tipkey key.pq]] <ledger.jsonl> [RFC3339-ts] < data.json")
 	}
+	flag.CommandLine.SetOutput(noecho.Stderr) // the errors of package flag repeat the argument (SPEC §32 rule 5)
 	flag.Parse()
 	if flag.NArg() < 1 || flag.NArg() > 2 {
 		flag.Usage()
@@ -56,19 +58,19 @@ func main() {
 	}
 	flag.Visit(func(f *flag.Flag) { // SPEC §17 rule 9: -tipkey "" (an unset variable) appended without signing the tip, exit 0
 		if f.Value.String() == "" {
-			fmt.Fprintf(os.Stderr, "usage: -%s needs a value\n", f.Name)
+			fmt.Fprintf(noecho.Stderr, "usage: -%s needs a value\n", f.Name)
 			os.Exit(2)
 		}
 	})
 	if *pqTipkey != "" && *tipkey == "" { // hybrid means both: an ML-DSA signature alone is no tip
-		fmt.Fprintln(os.Stderr, "usage: -pq-tipkey needs -tipkey")
+		fmt.Fprintln(noecho.Stderr, "usage: -pq-tipkey needs -tipkey")
 		os.Exit(2)
 	}
 	ts := time.Now()
 	if flag.NArg() > 1 {
 		t, err := time.Parse(time.RFC3339, flag.Arg(1))
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(noecho.Stderr, err)
 			os.Exit(2)
 		}
 		ts = t
@@ -77,18 +79,18 @@ func main() {
 	// was read until no memory was left: the same class as the key file of SPEC §22 rule 8)
 	raw, _ := io.ReadAll(io.LimitReader(os.Stdin, cv.MaxLineBytes+1))
 	if int64(len(raw)) > cv.MaxLineBytes {
-		fmt.Fprintf(os.Stderr, "data: input_too_large: more than %d bytes\n", cv.MaxLineBytes)
+		fmt.Fprintf(noecho.Stderr, "data: input_too_large: more than %d bytes\n", cv.MaxLineBytes)
 		os.Exit(2)
 	}
 	var data any
 	dec := json.NewDecoder(bytesReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&data); err != nil {
-		fmt.Fprintln(os.Stderr, "data:", err)
+		fmt.Fprintln(noecho.Stderr, "data:", err)
 		os.Exit(2)
 	}
 	if _, err := dec.Token(); err != io.EOF { // `{"a":1}{"b":2}`: the second value was dropped, exit 0
-		fmt.Fprintln(os.Stderr, "data: more than one JSON value")
+		fmt.Fprintln(noecho.Stderr, "data: more than one JSON value")
 		os.Exit(2)
 	}
 	var h string
@@ -96,13 +98,13 @@ func main() {
 	if *tipkey != "" {
 		key, kerr := cv.LoadTipKey(*tipkey)
 		if kerr != nil {
-			fmt.Fprintln(os.Stderr, kerr)
+			fmt.Fprintln(noecho.Stderr, kerr)
 			os.Exit(2)
 		}
 		var pqKey *cv.PQTipKey
 		if *pqTipkey != "" {
 			if pqKey, kerr = cv.LoadPQTipKey(*pqTipkey); kerr != nil {
-				fmt.Fprintln(os.Stderr, kerr)
+				fmt.Fprintln(noecho.Stderr, kerr)
 				os.Exit(2)
 			}
 		}
@@ -112,15 +114,15 @@ func main() {
 	}
 	var nw *cv.NotWrittenError
 	if errors.As(err, &nw) { // 0.20.3: the line (truncated back) or the signed tip was not written whole: 74
-		fmt.Fprintf(os.Stderr, "receipt not written: %v\n", err)
+		fmt.Fprintf(noecho.Stderr, "receipt not written: %v\n", err)
 		os.Exit(74) // sysexits EX_IOERR
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(noecho.Stderr, err)
 		os.Exit(1)
 	}
 	if _, err := fmt.Fprintln(os.Stdout, h); err != nil {
-		fmt.Fprintf(os.Stderr, "receipt not written: %v (the entry is appended)\n", err)
+		fmt.Fprintf(noecho.Stderr, "receipt not written: %v (the entry is appended)\n", err)
 		os.Exit(74) // sysexits EX_IOERR
 	}
 }

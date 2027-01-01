@@ -383,7 +383,7 @@ class CliErrors(unittest.TestCase):
                 self.assertEqual(json.loads(out)["error"].split(": ")[0], "unreadable")
                 self.assertIn(path, json.loads(out)["error"].split(": ", 2)[2])
         rc, out, err = cli("sign", "ab" * 40, "o.jsonl", "k", cwd=self.d)   # SPEC §32 rule 5: a long run is not repeated
-        self.assertEqual(rc, 1, err)
+        self.assertEqual(rc, 2, err)     # 0.35.1: an error of use, as it has the form of a key
         self.assertNotIn("abab", out + err)
 
     @unittest.skipUnless(HAVE, "cryptography (with ML-DSA) is not installed")

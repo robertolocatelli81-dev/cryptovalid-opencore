@@ -1174,7 +1174,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     v.add_argument("files", nargs="+", help="receipt files; every input must be a regular file (a FIFO or device is refused, "
                                             "so a pipe or /dev/stdin is not accepted: use a redirect, `verify /dev/stdin < r.json`)")
     v.add_argument("--key", action="append", default=[],
-                                                       help="kid=<64 hex Ed25519 | file>; unusable key material is refused at load (exit 2)")
+                                                       help="kid=<64 hex Ed25519 | file>; unusable key material is refused at load (exit 2)").public = r"\S+"   # the pin of a key id, not the seed file of `sign --key`
     v.add_argument("--jwks", help="JWKS file: the relying party's Ed25519 key set, with valid_from/valid_until when it declares them "
                                   "(§5.6). Keys of another type or use (kty/crv/alg/use, key_ops without verify) are ignored and named on stderr "
                                   "(RFC 7517 §5); duplicate kids, a malformed Ed25519 key or window are refused (exit 2)")

@@ -906,6 +906,76 @@ def redact(text: str) -> str:
     return _WORD.sub(word, text)
 
 
+# SPEC §32 rule 5, 0.35.1: a private key typed (or `$(cat key.pem)`) in the place of a file's name or of a subcommand ends the
+# command before it reads or writes anything (Parser.parse_args). Never cut out of an outcome: a seed and a digest have one form, and
+# a signed tip whose `tip_sha256` was also the name of its file was printed without it. receipt_cli() gives the command line.
+_ARGV: List[str] = []       # the arguments of this run, less the paths; of --option=value, the two apart
+_DECLARED: List[str] = []   # those the command takes as public: the outcome repeats them, by contract
+_PART = 20                  # characters: a shorter piece is also a word of an error
+_GAP = re.compile(r"\\+[nrt]|\s")   # white space, and as JSON and repr() write it
+_PEM = re.compile(r"-----BEGIN.*?(?:-----END[^-]*-----|\Z)", re.S)
+_HEX_GROUPS = re.compile(r"(?<![^\s=:])[0-9A-Fa-f]+(?:\s+[0-9A-Fa-f]+)+(?!\S)")
+_HEX_PAIRS = re.compile(r"(?<![0-9A-Za-z])(?:0x)?[0-9A-Fa-f]{2}(?:[:,\s]+(?:0x)?[0-9A-Fa-f]{2}){31,}(?![0-9A-Za-z])")   # openssl pkey -text
+_RUN = re.compile(r"(?<![A-Za-z0-9+/=_.-])[A-Za-z0-9+/=_-]{43,}(?!\.?[A-Za-z0-9+/=_-])")   # "." before or after it: a file's name
+KEY_AS_ARGUMENT = ("an argument has the form of a private key (a PEM, or 43 or more hexadecimal or base64 digits): it is not repeated here and "
+                   "nothing was read or written; for a file with such a name write ./ before it")
+_PUBLIC = frozenset("""--pubkey --pq-pubkey --composite-pubkey --trusted-pubkey --trusted-pq-pubkey --issuer-pubkey --issuer-pq-pubkey
+    --ts-pubkey --ts-pq-pubkey --manifest-signer --manifest-pq-signer --signer --solana-signer --log-vkey --witness-vkey --vkey
+    --log-origin --key-b64 --leaf-hash --expect-ledger-id --trusted-root-1 --origin --name --subject --title --reason --session --tool
+    --provider --incident-id --cty --iss --sub --ts-iss --url --tsa --rpc --prefix --engine --actor-key --match --backend
+    --pq-kms --pq-kms-region --pq-kms-profile --ts-pq-kms --pq-sign-kms --pq-sign-kms-region --pq-sign-kms-profile
+    --resource-key --require-disclosure trusted_pubkey_hex digest_hex digest_sha3_hex expected_sha3_hex signature token_b64 key""".split())
+
+
+def _is_path(arg: str) -> bool:
+    """there before the command runs; a Windows named pipe is known by its name: looking at it takes one of its instances"""
+    folder = os.path.dirname(arg)
+    return _is_windows_pipe(arg) or os.path.lexists(arg) or bool(folder.strip("/") and os.path.isdir(folder))
+
+
+def _is_key(run: str) -> bool:
+    """43 hexadecimal digits, or letters of both cases: 43 random base64 digits are of one case less than once in 10**9"""
+    if run.lower() != run and run.upper() != run:
+        return True
+    return "/" not in run and re.search("[0-9A-Fa-f]{43}", re.sub("[-_]", "", run)) is not None
+
+
+def _secrets() -> List[str]:
+    """what of the command line has the form of a private key and was not declared public, without its white space"""
+    public = _DECLARED[:]
+    args = [a for a in _ARGV if a not in public or public.remove(a)]   # each once: `worm get SEED SEED` names a folder too
+    line = " ".join(args)
+    found = _PEM.findall(line) + _HEX_GROUPS.findall(line) + _HEX_PAIRS.findall(line)
+    for a in args:
+        lines = a.split()
+        if len(lines) > 1 and len({len(x) for x in lines[:-1]}) == 1 and len(lines[-1]) <= len(lines[0]):   # a key without its BEGIN line
+            found += _RUN.findall("".join(lines))
+        found += filter(_is_key, _RUN.findall(a))
+    return [w for w in (_GAP.sub("", f) for f in found) if len(w) >= 43]
+
+
+def hide(text: str) -> str:
+    """`text` without any piece of 20 characters or more of a private key given on the command line, however the text
+    breaks its lines. Without one, `text` itself."""
+    secrets = _secrets() if _ARGV else []
+    if not secrets:
+        return text
+    parts = {w[i:i + _PART] for w in secrets for i in range(len(w) - _PART + 1)}
+    gaps = {i for m in _GAP.finditer(text) for i in range(*m.span())}
+    at = [i for i in range(len(text)) if i not in gaps]   # where each character of `flat` is in `text`
+    flat = "".join(text[i] for i in at)
+    spans: List[List[int]] = []
+    for i in range(len(flat) - _PART + 1):
+        if flat[i:i + _PART] in parts:
+            if spans and i <= spans[-1][1]:
+                spans[-1][1] = i + _PART
+            else:
+                spans.append([i, i + _PART])
+    for a, b in reversed(spans):
+        text = text[:at[a]] + NOT_REPEATED + text[at[b - 1] + 1:]
+    return text
+
+
 def nonempty(v: str) -> str:
     """argparse type: an empty value is refused (exit 2), never read as \"option absent\" (class C34: `f(a.x) if a.x
     else None` turned `--pq-key \"\"` into an unsigned PQ line and `--lotl-ms \"\"` into no restriction)."""
@@ -968,10 +1038,20 @@ class Parser(argparse.ArgumentParser):
         self._given = set()   # the value options met in this run of the parser (_Once)
         return super().parse_known_args(args, namespace)
 
+    def parse_args(self, args=None, namespace=None):
+        """SPEC §32 rule 5: a private key where none is taken as public is an error of use, before the command does anything"""
+        found = super().parse_args(args, namespace)
+        if _secrets():
+            self.error(KEY_AS_ARGUMENT)
+        return found
+
     def _get_values(self, action, arg_strings):
         """CPython 3.9 to 3.11 drops a value that is "--" (`--pubkey=--`): the option then read as absent, so a pin
         vanished (PASS, exit 0) and a signing key was left out; a path given as a second "--" became a list. An
         argument that takes one value, and an option that takes a list of them, is refused when it got none."""
+        # of an argument in _PUBLIC, a value without white space: a PEM is no public key; `action.public`: a form of its own
+        form = getattr(action, "public", r"\S+" if (action.option_strings or [action.dest])[0] in _PUBLIC else None)
+        _DECLARED.extend(a for a in arg_strings if form and re.fullmatch(form, a, re.S))
         given = bool(arg_strings)   # before the call: it takes "--" out of this very list
         values = super()._get_values(action, arg_strings)
         if values == [] and given and (action.nargs is None or action.option_strings):
@@ -987,7 +1067,8 @@ class Parser(argparse.ArgumentParser):
             raise SystemExit(receipt_lost(str(e)))
 
     def error(self, message):   # SPEC §32 rule 5: a secret given where a public value or a path goes is not repeated
-        super().error(redact(message))
+        _DECLARED.clear()   # here nothing is repeated by contract
+        super().error(redact(hide(message)))
 
     def _print_message(self, message, file=None):   # argparse's only writer: error() and exit() print through it
         if not message:
@@ -1005,6 +1086,17 @@ def receipt_cli(main_fn):
 
     @functools.wraps(main_fn)
     def wrapper(*a, **kw):
+        argv = a[0] if a else kw.get("argv")
+        before = _ARGV[:], _DECLARED[:]   # cryptovalid-verify runs the main() of another module
+        _DECLARED.clear()
+        _ARGV[:] = [x for t in (sys.argv[1:] if argv is None else argv)
+                    for x in (t.split("=", 1) if re.match(r"--[a-z][a-z0-9-]*=", t) else [t]) if not _is_path(x)]
+        try:
+            return _run(*a, **kw)
+        finally:
+            _ARGV[:], _DECLARED[:] = before
+
+    def _run(*a, **kw):
         try:
             return main_fn(*a, **kw)
         except ReceiptNotWritten as e:
@@ -1019,7 +1111,7 @@ def receipt_cli(main_fn):
             here = os.path.dirname(os.path.abspath(__file__))     # the last line of this package, not of the library it called
             frames = traceback.extract_tb(e.__traceback__)
             at = next((f for f in reversed(frames) if os.path.dirname(os.path.abspath(f.filename)) == here), frames[-1])
-            text = redact(f"{type(e).__name__}: {os_error_text(e)}")[:500]
+            text = redact(hide(f"{type(e).__name__}: {os_error_text(e)}"))[:500]
             text = "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
             say(f"error: {text} ({os.path.basename(at.filename)}:{at.lineno})\n")
             return 1
