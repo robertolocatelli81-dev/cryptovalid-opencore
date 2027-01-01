@@ -203,9 +203,12 @@ class Hide(unittest.TestCase):
 
     def test_a_windows_pipe_is_not_looked_at(self):
         """looking at it takes one of its instances: the ledger, or the receipt, then finds no server"""
-        pipe = "\\\\.\\pipe\\ledger"
-        with mock.patch.object(verifier, "_is_windows_pipe", lambda p: p == pipe), mock.patch.object(verifier.os.path, "lexists") as look:
+        pipe, hexa = "\\\\.\\pipe\\ledger", hashlib.sha256(b"pipe").hexdigest()
+        with mock.patch.object(verifier, "_is_windows_pipe", lambda p: p.startswith(pipe[:9])), mock.patch.object(verifier.os.path, "lexists") as look:
             self.assertEqual(self.run_with([pipe], "x"), "x")
+            self.assertEqual(self.run_with([pipe[:9] + hexa], hexa), hexa)      # a name like another, as in a folder
+            for arg in (pipe + " " + hexa, pipe[:9] + " " + hexa, pipe + "," + hexa):      # a key after the name
+                self.assertNotIn(hexa[:20], self.run_with([arg], hexa), arg)
         look.assert_not_called()
 
     def clean(self, key, out, msg):

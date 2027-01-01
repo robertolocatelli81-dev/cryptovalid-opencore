@@ -929,12 +929,14 @@ _PUBLIC = frozenset("""--pubkey --pq-pubkey --composite-pubkey --trusted-pubkey 
 
 def _is_path(arg: str) -> bool:
     """there before the command runs, or one name in a folder that is (a key can follow a name: `FOLDER/a.json KEY`, `FOLDER/a.json,KEY`);
-    a Windows named pipe is known by its name: looking at it takes one of its instances"""
-    return _is_windows_pipe(arg) or os.path.lexists(arg) or re.search(r"[^\w.+=~-]", _in_folder(arg)) is None
+    a Windows named pipe is not looked at, since that takes one of its instances: it is a name in a folder that is there"""
+    return not _is_windows_pipe(arg) and os.path.lexists(arg) or re.search(r"[^\w.+=~-]", _in_folder(arg)) is None
 
 
 def _in_folder(arg: str) -> str:
     """what follows the folder of `arg` when that folder is there, else `arg`: the names of a folder are no key"""
+    if _is_windows_pipe(arg):
+        return arg[len("\\\\.\\pipe\\"):]
     folder, name = os.path.split(arg)
     return name if folder.strip("/") and os.path.isdir(folder) else arg + "/"   # "/": in no name, and `arg` is no path
 
