@@ -24,7 +24,7 @@ run by the same author, not by a third party.
   signing backend stays in it as given. `cvverify`, `cvappend` and `CvVerify.java` replace such an argument by `<long value, not repeated>`, with the
   same exit code as before.
 - **Limits.** A seed typed where a public value of the same form goes is taken as that value. Not recognised: a key without its BEGIN line that the shell
-  split into arguments, a run with a `.` beside it (the name of a file), a path with a `/` and letters of one case only. An argument is
+  split into arguments, a run with a `.` beside it (the name of a file), a path with a `/` and letters of one case only, a seed written as words (BIP-39). An argument is
   visible to other processes of the machine whatever the command does with it.
 
 ## 0.35.0 (2026-12-31): an ML-DSA signature beside every Ed25519 one, and a post-quantum layer that was not checked is said (SPEC v0.24)

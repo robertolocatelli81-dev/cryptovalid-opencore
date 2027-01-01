@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -223,8 +224,12 @@ class Hide(unittest.TestCase):
 
     def test_words_are_no_key(self):
         for arg in ("Compliance evidence of the third quarter of 2026 for the main ledger", "2026-12-31T21:00:00+01:00",
-                    "arn:aws:kms:eu-central-1:000000000000:key/8f1c2d3e-0000-4000-8000-000000000000", "IT DE ES FR", "f" * 42):
+                    "arn:aws:kms:eu-central-1:000000000000:key/8f1c2d3e-0000-4000-8000-000000000000", "IT DE ES FR", "f" * 42,
+                    "abandon " * 23 + "art", "evidence-of-the-third-quarter 2026-final-version"):   # words of one length: lines of no key
             self.assertEqual(self.run_with([arg], arg), arg)
+        start = time.monotonic()
+        self.run_with(["-----BEGIN " + "\\" * (1 << 15)], "x")      # 5 s here, and the square of its length, when each "\\" started a search
+        self.assertLess(time.monotonic() - start, 2)
 
     def test_every_argument_is_sorted(self):
         """A new option is in _PUBLIC (its value may have the form of a key and stays) or here (such a value ends the command)"""

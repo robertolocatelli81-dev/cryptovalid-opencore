@@ -912,7 +912,7 @@ def redact(text: str) -> str:
 _ARGV: List[str] = []       # the arguments of this run, less the paths; of --option=value, the two apart
 _DECLARED: List[str] = []   # those the command takes as public: the outcome repeats them, by contract
 _PART = 20                  # characters: a shorter piece is also a word of an error
-_GAP = re.compile(r"\\+[nrt]|\s")   # white space, and as JSON and repr() write it
+_GAP = re.compile(r"(?<!\\)\\+[nrt]|\s")   # white space, and as JSON and repr() write it
 _PEM = re.compile(r"-----BEGIN.*?(?:-----END[^-]*-----|\Z)", re.S)
 _HEX_GROUPS = re.compile(r"(?<![^\s=:])[0-9A-Fa-f]+(?:\s+[0-9A-Fa-f]+)+(?!\S)")
 _HEX_PAIRS = re.compile(r"(?<![0-9A-Za-z])(?:0x)?[0-9A-Fa-f]{2}(?:[:,\s]+(?:0x)?[0-9A-Fa-f]{2}){31,}(?![0-9A-Za-z])")   # openssl pkey -text
@@ -955,7 +955,7 @@ def _secrets() -> List[str]:
     for a in args:
         lines = a.split()
         if len(lines) > 1 and len({len(x) for x in lines[:-1]}) == 1 and len(lines[-1]) <= len(lines[0]):   # a key without its BEGIN line
-            found += _RUN.findall("".join(lines))
+            found += filter(_is_key, _RUN.findall("".join(lines)))
         found += filter(_is_key, _RUN.findall(a))
     return [w for w in (_GAP.sub("", f) for f in found) if len(w) >= 43]
 
