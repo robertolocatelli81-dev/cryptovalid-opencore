@@ -47,13 +47,19 @@ func TestHide(t *testing.T) {
 	}
 	folder := t.TempDir()
 	for _, key := range []string{seed, body, seed[:8] + " " + seed[8:16] + " " + seed[16:40] + " " + seed[40:]} { // after the name of a file, in a folder that exists
-		a := filepath.Join(folder, "name.json") + " " + key
-		if got := Hide("open "+a, a); strings.Contains(got, key[:8]) || strings.Contains(got, key[len(key)-8:]) {
-			t.Errorf("a key after a name: %q", got)
+		for _, gap := range []string{" ", "\n", ",", ":", ";"} {
+			a := filepath.Join(folder, "name.json") + gap + key
+			if got := Hide("open "+a, a); strings.Contains(got, key[:8]) || strings.Contains(got, key[len(key)-8:]) {
+				t.Errorf("a key after a name: %q", got)
+			}
 		}
 	}
 	there := filepath.Join(folder, strings.Repeat("n", 50))
-	for _, a := range []string{"absent.jsonl", "/no/such/folder/" + strings.Repeat("n", 50) + ".jsonl", there, "2026-12-31T00:00:00Z", strings.Repeat("nN", 25) + ".jsonl", "./" + strings.Repeat("nN", 25), strings.Repeat("aB", 25),
+	long := filepath.Join(folder, "AcmeCorporation", "AuditYear2026", "SecondQuarter", "FinalVersion")
+	if err := os.MkdirAll(long, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"absent.jsonl", "/no/such/folder/" + strings.Repeat("n", 50) + ".jsonl", there, filepath.Join(long, "My Report, v2.json"), "2026-12-31T00:00:00Z", strings.Repeat("nN", 25) + ".jsonl", "./" + strings.Repeat("nN", 25), strings.Repeat("aB", 25),
 		"Compliance evidence of the third quarter of 2026 for Acme and its ledger",
 		"/data/ledgers/of/two/thousand/twentysix/acme/main", "my reports of the third quarter of twenty twentysix/ledger"} {
 		if got := Hide(a, a); got != a {

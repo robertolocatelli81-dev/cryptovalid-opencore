@@ -3279,8 +3279,8 @@ review of 0.29.0 for this one class.
    The forms: from `-----BEGIN` to the END line, with its line breaks or (Python) as separate arguments; 43 or more hexadecimal digits in
    groups divided by white space, or 32 or more pairs divided by `:`, `,` or white space; 43 or more hexadecimal or base64 digits, alone, inside other text (a
    JWK) or in lines of one length. Not of that form: a run that a `.` precedes, or that a `.` and an extension follow (the
-   name of a file); a path that exists, or a name without white space in a folder that exists (`./NAME`; a key can follow
-   the name of a file in one argument); a run with `/` whose letters are all of one case; in Python, a run
+   name of a file); a path that exists, or one name of letters, digits and `.` `_` `+` `=` `~` `-` in a folder that exists (`./NAME`;
+   of a name with another character, as `FOLDER/a.json KEY` or `FOLDER/a.json,KEY`, what follows the folder is looked at); a run with `/` whose letters are all of one case; in Python, a run
    whose letters are all of one case and that has not 43 hexadecimal digits. A value without white space that the command takes as public (a public
    key, a digest, an identifier, a name, a pattern, a URL, the selector of a backend) and a JSON value of `--proof` and `--deployment` are
    taken as such, also when a seed was typed there. Not covered: base64 without its BEGIN line given as separate arguments, or in lines under 43 digits after

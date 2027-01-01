@@ -487,11 +487,16 @@ public class CvVerify {
     /** SPEC \u00a732 rule 5: a private key typed in the place of the tip's file is not repeated (a PEM starts with "-": usage). The shapes of verifier.py. */
     static final java.util.regex.Pattern KEY = java.util.regex.Pattern.compile("-----BEGIN|(?<![0-9A-Za-z])(?:0x)?[0-9A-Fa-f]{2}(?:[:,\\s]+(?:0x)?[0-9A-Fa-f]{2}){31}"
         + "|(?<![A-Za-z0-9+/=_.-])[A-Za-z0-9+/=_-]{43,}(?!\\.?[A-Za-z0-9+/=_-])");   // a PEM, openssl pkey -text, a run (also in a JWK)
-    static final java.util.regex.Pattern SPACE = java.util.regex.Pattern.compile("\\s"), GROUPS = java.util.regex.Pattern.compile("[0-9A-Fa-f]++(?:\\s++[0-9A-Fa-f]++)++");
+    static final java.util.regex.Pattern BESIDE = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}_.+=~-]"), GROUPS = java.util.regex.Pattern.compile("[0-9A-Fa-f]++(?:\\s++[0-9A-Fa-f]++)++");
     static String hide(String arg) {
         try {
             Path dir = Path.of(arg).getParent();
-            if (Files.exists(Path.of(arg)) || (dir != null && dir.getNameCount() > 0 && Files.isDirectory(dir) && !SPACE.matcher(Path.of(arg).getFileName().toString()).find())) return arg;   // a key can follow a name
+            if (Files.exists(Path.of(arg))) return arg;
+            if (dir != null && dir.getNameCount() > 0 && Files.isDirectory(dir)) {
+                String name = Path.of(arg).getFileName().toString();
+                if (!BESIDE.matcher(name).find()) return arg;
+                if (hide(name).equals(name)) return arg; else return "<long value, not repeated>";   // a key can follow a name; the names of the folder are no key
+            }
         } catch (java.nio.file.InvalidPathException e) { }   // Windows: a line feed or ":" is in no name, and the exception holds the argument
         String hidden = "<long value, not repeated>";
         java.util.regex.Matcher m = KEY.matcher(arg);

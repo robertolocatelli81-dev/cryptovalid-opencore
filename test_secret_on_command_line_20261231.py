@@ -109,11 +109,10 @@ class CommandLine(unittest.TestCase):
             self.assertNotEqual(self.cli("verifier.py", HEX)[0], 2)      # there: a name like another
             os.unlink(os.path.join(self.d, HEX))
 
-    @unittest.skipUnless(HAVE, "cryptography is not installed: no key file is made")
     def test_a_key_after_the_name_of_a_file(self):
         """one argument, `FOLDER/name.json KEY`: the folder exists, and the whole was taken for a path"""
         for name in ("one line", "short last line", "crlf", "hex", "base64", "groups", "pairs", "jwk"):
-            for gap in (" ", "\n"):
+            for gap in (" ", "\n", "\u00a0", ",", ":", ";"):
                 arg = os.path.join(self.d, "name.json") + gap + KEYS[name]
                 for argv in (("verifier.py", arg), ("cryptovalid_acta.py", "verify", arg), ("evidence_pack.py", "verify", arg)):
                     with self.subTest(key=name, command=argv[0]):
@@ -121,6 +120,17 @@ class CommandLine(unittest.TestCase):
                         self.assertEqual(rc, 2, out[:300])
                         self.clean(KEYS[name], out, argv[0])
 
+    def test_a_name_with_spaces_in_a_folder_that_is_there(self):
+        """a new file: the names of its folder, long and in letters of both cases, are no key"""
+        folder = os.path.join(self.d, "Ledgers Of The Company", "AcmeCorporation", "AuditYear2026", "SecondQuarter")
+        os.makedirs(folder)
+        for name in ("My Report.json", "Report, v2 (1).json", "Report " + HEX + ".json"):
+            with self.subTest(name=name):
+                out = os.path.join(folder, name)
+                rc, said = self.cli("verifier.py", LEDGER, "--out", out)
+                self.assertEqual((rc, os.path.exists(out)), (0, True), said)
+
+    @unittest.skipUnless(HAVE, "cryptography is not installed: no key file is made")
     def test_an_outcome_is_never_changed(self):
         """A digest and a seed have one form: cutting the argument out of the outcome took `tip_sha256` out of a signed tip"""
         self.assertEqual(self.cli("signer.py", "keygen", "k")[0], 0)
@@ -165,17 +175,17 @@ class CommandLine(unittest.TestCase):
         source = os.path.join(HERE, "verifiers", "java", "CvVerify.java")
         absent = "/data/ledgers/of/two/thousand/twentysix/acme/main"
         after = os.path.join(self.d, "name.json") + " "
-        for k in (HEX, SLASHED, KEYS["pairs"], KEYS["jwk"], KEYS["only the body"], after + HEX, after + KEYS["groups"], absent):
+        for k in (HEX, SLASHED, KEYS["pairs"], KEYS["jwk"], KEYS["only the body"], after + HEX, after + KEYS["groups"], after + "," + HEX, absent):
             r = subprocess.run(["java", source, LEDGER, "-tip", k], capture_output=True, cwd=self.d, stdin=subprocess.DEVNULL, timeout=120)
             path = json.loads(r.stdout)["tip"]["tip_path"]
             self.assertEqual(path, absent if k == absent else verifier.NOT_REPEATED)
-            self.clean("" if k == absent else k.replace(after, ""), r.stderr.decode("utf-8", "replace"), k)
+            self.clean("" if k == absent else k.replace(after, "").lstrip(","), r.stderr.decode("utf-8", "replace"), k)
 
     def test_what_is_no_key_stays(self):
         folder = os.path.join(self.d, "a folder")
         os.mkdir(folder)
         for path in ("absent.jsonl", "n" * 60 + ".jsonl", "/no/such/folder/" + "ledger_of_the_main_account_2026" * 2 + ".jsonl", "/data/ledgers/of/two/thousand/twentysix/acme/main",
-                     os.path.join(folder, "m" * 50), "./" + "k" * 50 + ".jsonl", "signed_tip_of_the_ledger_of_the_main_account_2026", "/no/such/folder/" + HEX):
+                     os.path.join(folder, "m" * 50), os.path.join(folder, HEX[:32] + "-" + HEX[32:]), "./" + "k" * 50 + ".jsonl", "signed_tip_of_the_ledger_of_the_main_account_2026", "/no/such/folder/" + HEX):
             rc, out = self.cli("verifier.py", path)
             self.assertEqual((rc, json.loads(out)["path"]), (1, path))
         with open(LEDGER, encoding="utf-8") as f:

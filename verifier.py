@@ -928,10 +928,15 @@ _PUBLIC = frozenset("""--pubkey --pq-pubkey --composite-pubkey --trusted-pubkey 
 
 
 def _is_path(arg: str) -> bool:
-    """there before the command runs, or a name without white space (a key can follow a name) in a folder that is; a Windows
-    named pipe is known by its name: looking at it takes one of its instances"""
+    """there before the command runs, or one name in a folder that is (a key can follow a name: `FOLDER/a.json KEY`, `FOLDER/a.json,KEY`);
+    a Windows named pipe is known by its name: looking at it takes one of its instances"""
+    return _is_windows_pipe(arg) or os.path.lexists(arg) or re.search(r"[^\w.+=~-]", _in_folder(arg)) is None
+
+
+def _in_folder(arg: str) -> str:
+    """what follows the folder of `arg` when that folder is there, else `arg`: the names of a folder are no key"""
     folder, name = os.path.split(arg)
-    return _is_windows_pipe(arg) or os.path.lexists(arg) or bool(folder.strip("/") and os.path.isdir(folder) and not re.search(r"\s", name))
+    return name if folder.strip("/") and os.path.isdir(folder) else arg + "/"   # "/": in no name, and `arg` is no path
 
 
 def _is_key(run: str) -> bool:
@@ -944,7 +949,7 @@ def _is_key(run: str) -> bool:
 def _secrets() -> List[str]:
     """what of the command line has the form of a private key and was not declared public, without its white space"""
     public = _DECLARED[:]
-    args = [a for a in _ARGV if a not in public or public.remove(a)]   # each once: `worm get SEED SEED` names a folder too
+    args = [_in_folder(a).rstrip("/") for a in _ARGV if a not in public or public.remove(a)]   # each once: `worm get SEED SEED` names a folder too
     line = " ".join(args)
     found = _PEM.findall(line) + _HEX_GROUPS.findall(line) + _HEX_PAIRS.findall(line)
     for a in args:
