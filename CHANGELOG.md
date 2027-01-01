@@ -23,6 +23,8 @@ run by the same author, not by a third party.
 - **An outcome is never cut.** A public key, a digest, a key id, a pattern of `cryptovalid_monitor --match` or the selector of a
   signing backend stays in it as given. `cvverify`, `cvappend` and `CvVerify.java` replace such an argument by `<long value, not repeated>`, with the
   same exit code as before.
+- **omega-nucleo-comune 0.11.2** (was 0.11.1) in `cvo_nucleo/`. Its new module for such arguments comes from this version's `verifier.py`, which
+  keeps its own; its new function on tokens is not called here. No answer changes.
 - **Limits.** A seed typed where a public value of the same form goes is taken as that value. Not recognised: a key without its BEGIN line that the shell
   split into arguments, a run with a `.` beside it (the name of a file), a path with a `/` and letters of one case only, a seed written as words (BIP-39). An argument is
   visible to other processes of the machine whatever the command does with it.

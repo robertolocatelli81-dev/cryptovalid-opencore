@@ -812,7 +812,7 @@ first that fails gives the outcome:
      refusal: until this correction it was `not_issued_by_pinned_tsa`.
 
    **What a good signature and a good path do not say (v0.24, 2026-12-29).** For both forms of `sid`, a token whose signature and
-   path passed must also hold rule 10 of omega-nucleo-comune 0.11.1 (`rfc3161.token_problem`, copied unmodified; its README
+   path passed must also hold rule 10 of omega-nucleo-comune 0.11.2 (`rfc3161.token_problem`, copied unmodified; its README
    has the sources and the valid tokens it does not take): the first ESSCertID of each attribute names the signer; and, when
    an attribute lists more than one, there is a valid path for which every issuer that is not a pinned certificate is named
    (RFC 5035 §3; that a pinned one may be left out is a reading) and every certificate named is on that path (NOT in the
@@ -861,8 +861,8 @@ first that fails gives the outcome:
    this list, neither refused nor reported: ripemd160WithRSA 1.3.36.3.3.1.2, which OpenSSL 3.0.22 and 4.1.0 accept in
    the signature of a TSA certificate (measured on 2026-12-10).
 
-   **The keys of the path (v0.21, 2026-12-23).** Rule 6 of omega-nucleo-comune 0.11.1 (v0.24; 0.10.0 in v0.23, 0.9.1 in v0.22, 0.9.0 in v0.21; its
-   README, the copy in `cvo_nucleo/`, checked in CI against the signed tag v0.11.1), on the day of the check (UTC; a token's genTime is the
+   **The keys of the path (v0.21, 2026-12-23).** Rule 6 of omega-nucleo-comune 0.11.2 (0.11.1 in v0.24 until 0.35.0; 0.10.0 in v0.23, 0.9.1 in v0.22, 0.9.0 in v0.21; its
+   README, the copy in `cvo_nucleo/`, checked in CI against the signed tag v0.11.2), on the day of the check (UTC; a token's genTime is the
    TSA's word, not a proof of existence of the token). Before any check of this step, the certificates of the token
    (`token_with_admitted_certificates`) and the pins (`admitted_certificates`) are read by the core, and openssl is given
    first only those whose key the core admits. When that check passes, the outcome is the one of this step, whatever
@@ -1724,7 +1724,7 @@ otherwise; a `drand-quicknet` value has one file and no predecessor, rule 16).
 4. **Certificate.** The caller pins one or more beacon certificates (each a PEM file of at most 64 KiB holding exactly
    one PEM block, a certificate, or DER; anything else is refused, `certificate_malformed`). The one whose SHA-512 over
    the DER equals `certificateId` is used; none is `certificate_mismatch`; its key MUST be RSA of at least 2048 bits
-   (`certificate_key_not_supported`), and admitted by rule 6 of omega-nucleo-comune 0.11.1 (`path_key_problem` on the
+   (`certificate_key_not_supported`), and admitted by rule 6 of omega-nucleo-comune 0.11.2 (`path_key_problem` on the
    certificate alone) on the UTC day of the check (v0.22): an RSA key that fails NIST SP 800-89 §5.3.3 tests 3 to 5 or
    has e = 1 (`rsa_key`), or outside the sizes of rule 6 on that day (`weak_key`: e outside 2^16 < e < 2^256, and from
    2029-01-01 fewer than 3000 bits) is `certificate_key_not_supported`, with the core's message (the conformance cases
@@ -2627,7 +2627,7 @@ maintainer, outside this repository.
      `xmldsig_algorithm`, `xmldsig_digest_mismatch`, `xmldsig_signing_certificate`, `xmldsig_untrusted_signer`,
      `xmldsig_certificate_not_valid`, `xmldsig_key_refused`, `xmldsig_signature_invalid`, `xmldsig_malformed`,
      `tl_next_update_passed`. `xmldsig_key_refused` (v0.22): the key of the signing certificate, valid at `at`, is
-     not admitted by rule 6 of omega-nucleo-comune 0.11.1 (`path_key_problem` on the certificate alone) on the UTC day
+     not admitted by rule 6 of omega-nucleo-comune 0.11.2 (`path_key_problem` on the certificate alone) on the UTC day
      of `at` (an RSA modulus that is a prime, a power or has a small factor, e = 1, a key outside the sizes of rule 6
      on that day, RSA of fewer than 3000 bits from 2029-01-01 included); decided before the signature. The instant the list is checked at (`at`,
      default now) is a timezone-aware datetime: another value is a `ValueError`.
@@ -3394,9 +3394,9 @@ written before the code.
    lie in the subgroup of order L (`[L]A` neutral); R (the first 32 bytes of the signature) MUST decode and MUST NOT be
    of small order. The reason is one of `key_not_decodable`, `small_order_key`, `mixed_order_key`, `r_not_decodable`,
    `small_order_r`, the first that applies in that order (the names of §22 rule 2 row 15). The code is
-   `ed25519_order.key_problem`, `r_problem` and `strict_problem` of omega-nucleo-comune 0.11.1 (the same as in 0.8.0,
+   `ed25519_order.key_problem`, `r_problem` and `strict_problem` of omega-nucleo-comune 0.11.2 (the same as in 0.8.0,
    0.9.0 and 0.9.1, which v0.20, v0.21 and v0.22 named), copied unmodified by its `nucleo_sync.py` into `cvo_nucleo/` (the version and the SHA-256 of
-   every file in `cvo_nucleo/NUCLEO_MANIFEST.json`, checked in CI against the signed tag v0.11.1); `ed25519_order.py` keeps the import
+   every file in `cvo_nucleo/NUCLEO_MANIFEST.json`, checked in CI against the signed tag v0.11.2); `ed25519_order.py` keeps the import
    name, and from v0.22 keeps the core's answer for each key of 32 octets for the process (the same answer, computed
    once for a key that signs many items of one input). Not constant time: keys and signatures are public values.
 2. **Where, and what the refusal says.** A refusal is the verification's own failure, with the reason in its text
