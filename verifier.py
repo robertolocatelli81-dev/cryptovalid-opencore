@@ -928,9 +928,10 @@ _PUBLIC = frozenset("""--pubkey --pq-pubkey --composite-pubkey --trusted-pubkey 
 
 
 def _is_path(arg: str) -> bool:
-    """there before the command runs; a Windows named pipe is known by its name: looking at it takes one of its instances"""
-    folder = os.path.dirname(arg)
-    return _is_windows_pipe(arg) or os.path.lexists(arg) or bool(folder.strip("/") and os.path.isdir(folder))
+    """there before the command runs, or a name without white space (a key can follow a name) in a folder that is; a Windows
+    named pipe is known by its name: looking at it takes one of its instances"""
+    folder, name = os.path.split(arg)
+    return _is_windows_pipe(arg) or os.path.lexists(arg) or bool(folder.strip("/") and os.path.isdir(folder) and not re.search(r"\s", name))
 
 
 def _is_key(run: str) -> bool:

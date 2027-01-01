@@ -18,11 +18,12 @@ var (
 	digits = regexp.MustCompile(`^[0-9A-Za-z+/=_-]{43,}$`)
 	hex    = regexp.MustCompile(`^[0-9A-Fa-f]{43,}$`)
 	run    = regexp.MustCompile(`[0-9A-Za-z+/=_-]{43,}`)
+	groups = regexp.MustCompile(`[0-9A-Fa-f]+(?:\s+[0-9A-Fa-f]+)+`)
 	pairs  = regexp.MustCompile(`\b(?:0x)?[0-9A-Fa-f]{2}(?:[:,\s]+(?:0x)?[0-9A-Fa-f]{2}){31}`) // openssl pkey -text
 )
 
 // isKey: a PEM; 43 or more hexadecimal or base64 digits, alone, in lines of one length or inside other text (a JWK); hexadecimal
-// digits in any groups. A path that exists, or whose folder does, is a path; a run with a "." before it, or an extension, a name.
+// digits in any groups. A path that exists is a path, and a name without white space in a folder that does; a run with a "." before it, or an extension, a name.
 func isKey(arg string) bool {
 	if strings.Contains(arg, "-----BEGIN") || pairs.MatchString(arg) {
 		return true
@@ -31,13 +32,18 @@ func isKey(arg string) bool {
 		return false
 	}
 	if d := filepath.Dir(arg); strings.Trim(d, "./") != "" {
-		if st, err := os.Stat(d); err == nil && st.IsDir() {
+		if st, err := os.Stat(d); err == nil && st.IsDir() && !strings.ContainsFunc(filepath.Base(arg), unicode.IsSpace) {
 			return false
 		}
 	}
 	for _, at := range run.FindAllStringIndex(arg, -1) {
 		name := at[0] > 0 && arg[at[0]-1] == '.' || at[1]+1 < len(arg) && arg[at[1]] == '.' && digit(arg[at[1]+1])
 		if !name && !onePath(arg[at[0]:at[1]]) {
+			return true
+		}
+	}
+	for _, g := range groups.FindAllString(arg, -1) {
+		if hex.MatchString(strings.Join(strings.Fields(g), "")) {
 			return true
 		}
 	}

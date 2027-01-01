@@ -45,7 +45,14 @@ func TestHide(t *testing.T) {
 	if err := os.WriteFile(strings.Repeat("aB", 25), nil, 0o600); err != nil { // a file there under a name of that shape
 		t.Fatal(err)
 	}
-	there := filepath.Join(t.TempDir(), strings.Repeat("n", 50))
+	folder := t.TempDir()
+	for _, key := range []string{seed, body, seed[:8] + " " + seed[8:16] + " " + seed[16:40] + " " + seed[40:]} { // after the name of a file, in a folder that exists
+		a := filepath.Join(folder, "name.json") + " " + key
+		if got := Hide("open "+a, a); strings.Contains(got, key[:8]) || strings.Contains(got, key[len(key)-8:]) {
+			t.Errorf("a key after a name: %q", got)
+		}
+	}
+	there := filepath.Join(folder, strings.Repeat("n", 50))
 	for _, a := range []string{"absent.jsonl", "/no/such/folder/" + strings.Repeat("n", 50) + ".jsonl", there, "2026-12-31T00:00:00Z", strings.Repeat("nN", 25) + ".jsonl", "./" + strings.Repeat("nN", 25), strings.Repeat("aB", 25),
 		"Compliance evidence of the third quarter of 2026 for Acme and its ledger",
 		"/data/ledgers/of/two/thousand/twentysix/acme/main", "my reports of the third quarter of twenty twentysix/ledger"} {

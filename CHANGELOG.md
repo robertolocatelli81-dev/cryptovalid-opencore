@@ -18,7 +18,7 @@ run by the same author, not by a third party.
 - **What a caller must know: exit 2.** A Python command that finds an argument with the form of a private key (a PEM, or 43 or more hexadecimal
   or base64 digits) where it takes none as public stops before it reads or writes anything: exit 2, one line, the argument not repeated.
   Until 0.35.0 such a name of a ledger that is not there was FILE_NOT_FOUND, exit 1, and such a name of an output was written. A path that exists, or
-  whose folder exists, is read and written as before: for a new file with a name of 64 hexadecimal digits write `./` before it.
+  whose folder exists and whose name has no white space, is read and written as before: for a new file with a name of 64 hexadecimal digits write `./` before it.
 - **An outcome is never cut.** A public key, a digest, a key id, a pattern of `cryptovalid_monitor --match` or the selector of a
   signing backend stays in it as given. `cvverify`, `cvappend` and `CvVerify.java` replace such an argument by `<long value, not repeated>`, with the
   same exit code as before.
